@@ -1,0 +1,109 @@
+:root {
+  color-scheme: dark;
+
+  /* Surfaces (obsidian slate) */
+  --bg-canvas: #0b0d12;
+  --bg-surface: #12161f;
+  --bg-elevated: #181e2b;
+  --bg-hover: #21293a;
+  --bg-node: #141925;
+
+  /* Borders (>= 3:1 non-text contrast against surface where needed) */
+  --border-subtle: #2a3346;
+  --border-strong: #4b5a78;
+  --border-gold: #c99a45;
+
+  /* Text (>= 4.5:1 contrast) */
+  --text-primary: #eef2f7;
+  --text-secondary: #b2bfd4;
+  --text-muted: #8b9ab4;
+  --text-inverse: #0b0d12;
+
+  /* Brand & semantic accents (paired with icons + text, never color alone) */
+  --gold: #dfb35c;
+  --gold-soft: #3a2d15;
+  --cyan: #58c4dd;
+  --cyan-soft: #14323d;
+  --amber: #f0a84b;
+  --amber-soft: #3a2711;
+  --emerald: #52c98e;
+  --emerald-soft: #133124;
+  --crimson: #ef6a6a;
+  --crimson-soft: #3c171a;
+  --violet: #b694f6;
+  --violet-soft: #261b40;
+
+  /* Scrollbars */
+  --scrollbar-thumb: #5c6b8a;
+  --scrollbar-track: #12161f;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  accent-color: var(--gold);
+
+  /* Typography & rhythm */
+  --font-sans: "Segoe UI", "Microsoft JhengHei UI", "Noto Sans TC", system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Code", "Consolas", monospace;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --shadow-card: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+
+@supports not (scrollbar-color: auto) {
+  * {
+    scrollbar-width: auto;
+  }
+  *::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 5px;
+  }
+  *::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  .policy-node,
+  .step-card,
+  .btn,
+  .badge,
+  .panel,
+  dialog {
+    border: 1px solid CanvasText;
+  }
+}
