@@ -34,7 +34,7 @@ export interface ResolvedGoalContext {
   readonly blockerSide: readonly AffixSide[];
   /** Per target: whether junk blocking it counts as low-level for Omen of Whittling. */
   readonly blockerIsLow: readonly boolean[];
-  /** Whether abyss junk (assumed level 65) counts as low-level for Omen of Whittling. */
+  /** Whether abyss junk counts as low-level for Omen of Whittling. */
   readonly desJunkIsLow: boolean;
   /** Index of the target an abyss modifier blocks, or -1. */
   desJams(m: ResolvedMod): number;
@@ -178,8 +178,9 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
   });
 
   const nonDesTargets = targets.filter((t) => !t.isDesecrated);
-  const whittleRefReq =
-    nonDesTargets.length > 0 ? Math.min(...nonDesTargets.map((t) => t.minReq)) : 65;
+  const whittleRefReq = Math.min(...(nonDesTargets.length > 0 ? nonDesTargets : targets).map((t) => t.minReq));
+  // Abyss modifiers are level 65 on gear but level 1 on jewels, like everything else on a jewel.
+  const desJunkIsLow = lowLevelShare([...pool.desecratedPrefixes, ...pool.desecratedSuffixes], whittleRefReq) === 1;
 
   // Junk that shares a group with a target keeps that target from rolling.
   const sideMods = (side: AffixSide) => (side === 'P' ? pool.prefixes : pool.suffixes);
@@ -410,7 +411,7 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
     whittleRefReq,
     blockerSide,
     blockerIsLow,
-    desJunkIsLow: 65 < whittleRefReq,
+    desJunkIsLow,
     canRollWithMinLevel,
     getRollDist,
     desJams,

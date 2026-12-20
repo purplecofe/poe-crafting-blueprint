@@ -121,6 +121,9 @@ describe('Concrete items never get stuck on the solved policy', () => {
     ],
     'low tiers of a target hold its group': [SWORD, [t('LocalPhysicalDamagePercent', 'P', 75), t('LightningDamage', 'P', 75)]],
     'Time-Lost Ruby 2P+1S with Preserved Cranium': [TIMELOST_RUBY, TIMELOST_RUBY_TARGETS],
+    'only a level 1 abyss modifier wanted on a jewel': [
+      'Metadata/Items/Jewels/JewelStr', [{ ...abyss('AbyssJewelMod', 'P'), modId: 'AbyssModJewelPrefixAbyssalWastingEffect', minReq: 1 }],
+    ],
   };
   for (const [name, [baseId, targets]] of Object.entries(stuck)) {
     it(name, () => {
