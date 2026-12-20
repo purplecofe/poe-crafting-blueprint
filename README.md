@@ -1,6 +1,7 @@
 # PoE Crafting Blueprint (流亡藍圖)
 
 > **Language:** English | [繁體中文](./README.zh-TW.md)
+> **Live Demo:** https://poe-crafting-blueprint.pages.dev
 
 An interactive **Path of Exile 2** crafting route planner powered by an in-browser Markov Decision Process (MDP) solver. Pick an item base, item level, target modifiers, and allowed crafting methods — the app computes the optimal crafting policy and renders it as an interactive branching mind map with step-by-step odds and a material shopping list.
 

@@ -1,6 +1,7 @@
 # 流亡藍圖（PoE Crafting Blueprint）
 
 > **語言切換：** [English](./README.md) | 繁體中文
+> **線上使用：** https://poe-crafting-blueprint.pages.dev
 
 一款專為 **《流亡黯道 2》（Path of Exile 2）** 打造的互動式做裝路線規劃器。選擇底材、物品等級、目標詞綴與允許使用的通貨機制後，瀏覽器內的馬可夫決策過程（MDP）求解器會計算出最佳做裝策略，並以心智圖方式呈現每一步的機率、分支情境與材料清單。
 
