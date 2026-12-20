@@ -3,9 +3,7 @@ import { getEssenceIconPath, getFallbackAssetUrl, getPrimaryAssetUrl } from '../
 import type { AffixSide, WeaponBase } from '../data/types';
 import { getEssenceNameZh } from '../rules/mechanicsRegistry';
 import type { RouteOutcome, RouteSituation, RouteStep } from '../solver/routeMap';
-import { accepted, defaultMinReq, essenceFor, rollChance, type AffixKind, type Pick } from './affixes';
-
-export const SIDE: Record<AffixSide, string> = { P: '前綴', S: '後綴' };
+import { SIDE, accepted, defaultMinReq, essenceFor, rollChance, type AffixKind, type Pick } from './affixes';
 
 export const pct = (p: number) => {
   const v = p * 100;

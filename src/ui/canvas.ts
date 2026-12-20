@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+/** Height of `#top`, which covers the top of the view on wide screens. */
+export const TOP_BAR = 48;
 const NARROW = '(max-width: 760px)';
 
 export function useNarrow() {
@@ -99,12 +101,12 @@ export function useCanvas(narrow: boolean) {
         return;
       }
       const b = box(el);
-      const room = innerHeight - 90;
+      const room = innerHeight - 90 - TOP_BAR;
       const z = opts.z ?? Math.min(0.95, (innerWidth * 0.94) / b.w, (room * 0.94) / b.h);
       cam.current = {
         z,
         x: innerWidth * (opts.fx ?? 0.5) - (b.l + b.w / 2) * z,
-        y: opts.top !== undefined ? opts.top - b.t * z : room / 2 - (b.t + b.h / 2) * z,
+        y: opts.top !== undefined ? TOP_BAR + opts.top - b.t * z : TOP_BAR + room / 2 - (b.t + b.h / 2) * z,
       };
       if (!calm) {
         world.current!.classList.add('glide');
@@ -123,7 +125,7 @@ export function useCanvas(narrow: boolean) {
       const c = cam.current;
       const z = Math.min(c.z, (innerWidth - 40) / (b.w + 250));
       const left = Math.max(20, c.x + b.l * c.z);
-      const top = Math.min(Math.max(20, c.y + b.t * c.z), Math.max(20, innerHeight - 100 - b.h * z));
+      const top = Math.min(Math.max(TOP_BAR + 20, c.y + b.t * c.z), Math.max(TOP_BAR + 20, innerHeight - 100 - b.h * z));
       const x = Math.min(left, innerWidth - 20 - (b.w + 250) * z) - b.l * z;
       const y = top - b.t * z;
       if (Math.abs(x - c.x) + Math.abs(y - c.y) < 1 && z === c.z) return;

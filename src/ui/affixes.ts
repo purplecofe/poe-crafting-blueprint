@@ -1,4 +1,4 @@
-import type { AffixSide, CraftingTargetSpec, ResolvedMod, ResolvedWeaponPool } from '../data/types';
+import type { AffixSide, CraftingTargetSpec, ItemCategoryProfile, ResolvedMod, ResolvedWeaponPool } from '../data/types';
 import { findEssenceForMods } from '../rules/mechanicsRegistry';
 
 export type AffixSource = 'roll' | 'abyss' | 'essence';
@@ -82,6 +82,18 @@ export function essenceFor(kind: AffixKind, minReq: number, itemClass: string) {
 export const defaultMinReq = (kind: AffixKind) => kind.tiers[Math.min(1, kind.tiers.length - 1)].requiredLevel;
 
 export const overlaps = (a: AffixKind, b: AffixKind) => [...a.groups].some((g) => b.groups.has(g));
+
+export const SIDE: Readonly<Record<AffixSide, string>> = { P: '前綴', S: '後綴' };
+
+/** Why `kind` cannot join the affixes already chosen on one item, or null if it can. */
+export function clashWith(kind: AffixKind, chosen: readonly AffixKind[], profile: ItemCategoryProfile): string | null {
+  const maxSide = kind.side === 'P' ? profile.maxPrefixes : profile.maxSuffixes;
+  if (chosen.filter((c) => c.side === kind.side).length >= maxSide) return `${SIDE[kind.side]}已滿`;
+  const clash = chosen.find((c) => overlaps(c, kind));
+  if (clash) return `和「${clash.label}」不能並存`;
+  if (kind.source === 'abyss' && chosen.some((c) => c.source === 'abyss')) return '一件只能有一條深淵詞';
+  return null;
+}
 
 export function toTarget(kind: AffixKind, minReq: number): CraftingTargetSpec {
   return {

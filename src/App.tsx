@@ -2,7 +2,6 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'reac
 import { CURRENCY_ICON_PATHS } from './data/assets';
 import { parseWeaponDataset, resolveWeaponPool } from './data/loader';
 import {
-  ALL_MECHANISMS_ENABLED,
   getItemProfile,
   type AffixSide,
   type CraftingGoal,
@@ -15,9 +14,11 @@ import {
 import { DEFAULT_COMMUNITY_OVERLAY } from './data/weightOverlay';
 import type { RouteMap } from './solver/routeMap';
 import type { WorkerRequest, WorkerResponse } from './solver/solver.worker';
-import { buildKinds, carryPicks, defaultMinReq, overlaps, toTarget, type AffixKind, type Pick } from './ui/affixes';
+import { buildKinds, carryPicks, clashWith, defaultMinReq, SIDE, toTarget, type AffixKind, type Pick } from './ui/affixes';
 import { useCanvas, useNarrow } from './ui/canvas';
-import { AffixPicker, BaseCard, Branch, Img, Picked, SIDE, Step, times } from './ui/nodes';
+import { AffixPicker, BaseCard, Branch, Img, Picked, Step, times } from './ui/nodes';
+import { planFromHash, planToHash } from './ui/planLink';
+import { TopBar } from './ui/topbar';
 
 const MACRO_TABS: readonly (readonly [MacroCategory, string])[] = [
   ['weapon', '武器'],
@@ -60,18 +61,19 @@ const HOME = { z: 0.8, fx: 0.7, top: 60 };
 type Open = 'class' | 'base' | 'P' | 'S' | 'limits' | null;
 type Solve = { status: 'idle' | 'busy' | 'done' } | { status: 'error'; message: string };
 
-function Planner({ data }: { data: WeaponDataset }) {
-  const [macro, setMacro] = useState<MacroCategory>('weapon');
+function Planner({ data, canUndo, onReset }: { data: WeaponDataset; canUndo: boolean; onReset: () => void }) {
+  const [{ plan: initial, note: initialNote }] = useState(() => planFromHash(data, location.hash));
+  const [macro, setMacro] = useState<MacroCategory>(initial.base ? getItemProfile(initial.base.itemClass).macro : 'weapon');
   const [defFilter, setDefFilter] = useState<DefenceArchetype | 'all'>('all');
-  const [itemClass, setItemClass] = useState<string | null>(null);
-  const [baseId, setBaseId] = useState<string | null>(null);
+  const [itemClass, setItemClass] = useState<string | null>(initial.base?.itemClass ?? null);
+  const [baseId, setBaseId] = useState<string | null>(initial.base?.id ?? null);
   const [allBases, setAllBases] = useState(false);
-  const [ilvl, setIlvl] = useState(82);
-  const [picks, setPicks] = useState<readonly Pick[]>([]);
-  const [mechs, setMechs] = useState(ALL_MECHANISMS_ENABLED);
-  const [orbTier, setOrbTier] = useState<CurrencyTier>('perfect');
-  const [open, setOpen] = useState<Open>('class');
-  const [note, setNote] = useState<string | null>(null);
+  const [ilvl, setIlvl] = useState(initial.ilvl);
+  const [picks, setPicks] = useState<readonly Pick[]>(initial.picks);
+  const [mechs, setMechs] = useState(initial.mechs);
+  const [orbTier, setOrbTier] = useState<CurrencyTier>(initial.orbTier);
+  const [open, setOpen] = useState<Open>(!initial.base ? 'class' : initial.picks.length ? null : 'P');
+  const [note, setNote] = useState<string | null>(initialNote);
   const [route, setRoute] = useState<RouteMap | null>(null);
   const [solve, setSolve] = useState<Solve>({ status: 'idle' });
   const [shown, setShown] = useState<Readonly<Record<string, number>>>({});
@@ -135,20 +137,23 @@ function Planner({ data }: { data: WeaponDataset }) {
   };
 
   const blocked = (k: AffixKind): string | null => {
-    const maxSide = k.side === 'P' ? profile.maxPrefixes : profile.maxSuffixes;
-    if (chosen.filter((c) => c.kind.side === k.side).length >= maxSide) return `${SIDE[k.side]}已滿`;
-    const clash = chosen.find((c) => overlaps(c.kind, k));
-    if (clash) return `和「${clash.kind.label}」不能並存`;
-    if (k.source === 'abyss') {
-      if (!mechs.desecration) return '深淵揭示已關閉';
-      if (chosen.some((c) => c.kind.source === 'abyss')) return '一件只能有一條深淵詞';
-    }
+    const clash = clashWith(k, chosen.map((c) => c.kind), profile);
+    if (clash) return clash;
+    if (k.source === 'abyss' && !mechs.desecration) return '深淵揭示已關閉';
     if (k.source === 'essence') {
       if (!profile.allowEssences) return '珠寶不適用精髓';
       if (!mechs.essences) return '精髓已關閉';
     }
     return null;
   };
+
+  const hash = useMemo(() => planToHash({ base, ilvl, picks, mechs, orbTier }, kinds), [base, ilvl, picks, mechs, orbTier, kinds]);
+  const link = `${location.origin}${location.pathname}${location.search}${hash}`;
+  // Keep the address bar in step with the plan. Delayed because Safari limits how often history can change.
+  useEffect(() => {
+    const timer = setTimeout(() => history.replaceState(null, '', link), 300);
+    return () => clearTimeout(timer);
+  }, [link]);
 
   // Re-solve on every change; a newer request replaces the one still running.
   useEffect(() => {
@@ -310,8 +315,23 @@ function Planner({ data }: { data: WeaponDataset }) {
     );
   };
 
+  const status =
+    solve.status === 'busy' ? '正在算做法' : solve.status === 'error' ? '算不出做法' : route ? `平均 ${times(route.expectedSteps)} 手` : '';
+
   return (
     <>
+      <TopBar
+        item={base && { name: base.nameZh, iconPath: base.iconPath, status }}
+        link={link}
+        narrow={narrow}
+        canUndo={canUndo}
+        onItem={() => focus(document.getElementById('hero'), HOME)}
+        onReset={() => {
+          history.replaceState(null, '', link);
+          onReset();
+        }}
+        onUndo={() => history.back()}
+      />
       <div id="view" ref={view}>
         <div id="world" ref={world} className={active ? 'dim' : ''}>
           <svg id="wire" ref={wire} aria-hidden="true" />
@@ -580,6 +600,20 @@ function Planner({ data }: { data: WeaponDataset }) {
 export function App() {
   const [data, setData] = useState<WeaponDataset | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** A new `id` remounts the planner, which then reads its plan from the address bar. */
+  const [session, setSession] = useState({ id: 0, canUndo: false });
+
+  // Back/forward, or a shared link opened in this tab. `replaceState` does not fire this.
+  useEffect(() => {
+    const on = () => setSession((s) => ({ id: s.id + 1, canUndo: false }));
+    addEventListener('hashchange', on);
+    return () => removeEventListener('hashchange', on);
+  }, []);
+  // The old plan stays in history, so going back undoes a reset.
+  const reset = () => {
+    history.pushState(null, '', location.pathname + location.search);
+    setSession((s) => ({ id: s.id + 1, canUndo: true }));
+  };
 
   useEffect(() => {
     const abort = new AbortController();
@@ -596,5 +630,5 @@ export function App() {
   }, []);
 
   if (error) return <p className="fatal" role="alert">裝備資料載入失敗（{error}）。請重新整理。</p>;
-  return data && <Planner data={data} />;
+  return data && <Planner key={session.id} data={data} canUndo={session.canUndo} onReset={reset} />;
 }
