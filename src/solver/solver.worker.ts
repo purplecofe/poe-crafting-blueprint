@@ -7,6 +7,7 @@ import { evaluateLowWeightFirstHeuristic } from './heuristicBaseline';
 import { solveMdp, type SolverSolution } from './howardSolver';
 import { buildMdpGraph, type MdpGraph } from './mdpGraph';
 import { runConcreteMonteCarlo, type MonteCarloReport } from './monteCarlo';
+import { extractRouteMap, type RouteMap } from './routeMap';
 import { extractPolicyGraph, type PolicyGraphModel } from './policyGraphExtractor';
 
 export type WorkerRequest =
@@ -25,7 +26,7 @@ export type WorkerRequest =
     };
 
 export type WorkerResponse =
-  | { type: 'SOLVED'; requestId: number; model: PolicyGraphModel }
+  | { type: 'SOLVED'; requestId: number; model: PolicyGraphModel; route: RouteMap }
   | { type: 'MC_PROGRESS'; requestId: number; done: number; total: number }
   | { type: 'MC_RESULT'; requestId: number; report: MonteCarloReport }
   | { type: 'ERROR'; requestId: number; message: string };
@@ -41,6 +42,9 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
       const pool = resolveWeaponPool(msg.dataset, msg.goal.baseId, msg.goal.ilvl, msg.overlay);
       const ctx = resolveGoalContext(pool, msg.goal);
       const graph = buildMdpGraph(ctx);
+      if (!graph.isGoal.includes(1)) {
+        throw new Error('這組詞綴在目前允許的做法下做不出來，請放寬做法或換一條詞綴。');
+      }
       const sol = solveMdp(graph, { restartPenalty: msg.goal.restartPenalty });
       let heurSteps: number | null = null;
       try {
@@ -55,7 +59,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
       lastGraph = graph;
       lastSol = sol;
 
-      const response: WorkerResponse = { type: 'SOLVED', requestId: msg.requestId, model };
+      const response: WorkerResponse = { type: 'SOLVED', requestId: msg.requestId, model, route: extractRouteMap(graph, sol) };
       self.postMessage(response);
       return;
     }

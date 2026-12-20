@@ -1,5 +1,6 @@
-import type { ResolvedMod } from '../data/types';
-import type { ResolvedGoalContext } from '../rules/transitionEngine';
+import { ALL_MIN_MOD_LEVELS, type ResolvedMod } from '../data/types';
+import { parseTieredAction } from '../rules/mechanicsRegistry';
+import { desJunkCode, type ResolvedGoalContext } from '../rules/transitionEngine';
 import type { MdpGraph } from './mdpGraph';
 
 export interface MonteCarloReport {
@@ -27,6 +28,8 @@ interface CompiledPoolSide {
   readonly reqs: Int16Array;
   readonly isLow: Uint8Array;
   readonly targetIdx: Int8Array;
+  /** Target this modifier would block, or -1. */
+  readonly blocks: Int8Array;
   readonly groupIds: readonly Int32Array[];
   readonly sideNum: 0 | 1;
 }
@@ -42,35 +45,38 @@ function makeRng(seed: number) {
   };
 }
 
-function encodeActionCode(name: string): { code: number; arg: number } {
-  switch (name) {
-    case 'RESTART': return { code: 0, arg: 0 };
-    case 'NEW_BASE_TRANSMUTE': return { code: 1, arg: 0 };
-    case 'AUGMENT': return { code: 2, arg: 0 };
-    case 'REGAL': return { code: 3, arg: 0 };
-    case 'EXALT': return { code: 5, arg: 0 };
-    case 'OMEN_SINISTRAL_EXALT': return { code: 6, arg: 0 };
-    case 'OMEN_DEXTRAL_EXALT': return { code: 7, arg: 0 };
-    case 'CHAOS': return { code: 8, arg: 0 };
-    case 'OMEN_SINISTRAL_ERASURE_CHAOS': return { code: 9, arg: 0 };
-    case 'OMEN_DEXTRAL_ERASURE_CHAOS': return { code: 10, arg: 0 };
-    case 'OMEN_WHITTLING_CHAOS': return { code: 11, arg: 0 };
-    case 'ANNUL': return { code: 12, arg: 0 };
-    case 'OMEN_SINISTRAL_ANNUL': return { code: 13, arg: 0 };
-    case 'OMEN_DEXTRAL_ANNUL': return { code: 14, arg: 0 };
-    case 'OMEN_LIGHT_ANNUL': return { code: 15, arg: 0 };
-    case 'FRACTURE': return { code: 18, arg: 0 };
-    case 'GOAL': return { code: 99, arg: 0 };
+function encodeActionCode(name: string): { code: number; arg: number; minLvl: number } {
+  const parsed = parseTieredAction(name);
+  const minLvl = parsed.minModLevel;
+  switch (parsed.baseKey) {
+    case 'RESTART': return { code: 0, arg: 0, minLvl: 1 };
+    case 'NEW_BASE_TRANSMUTE': return { code: 1, arg: 0, minLvl };
+    case 'AUGMENT': return { code: 2, arg: 0, minLvl };
+    case 'REGAL': return { code: 3, arg: 0, minLvl };
+    case 'EXALT': return { code: 5, arg: 0, minLvl };
+    case 'OMEN_SINISTRAL_EXALT': return { code: 6, arg: 0, minLvl };
+    case 'OMEN_DEXTRAL_EXALT': return { code: 7, arg: 0, minLvl };
+    case 'CHAOS': return { code: 8, arg: 0, minLvl };
+    case 'OMEN_SINISTRAL_ERASURE_CHAOS': return { code: 9, arg: 0, minLvl };
+    case 'OMEN_DEXTRAL_ERASURE_CHAOS': return { code: 10, arg: 0, minLvl };
+    case 'OMEN_WHITTLING_CHAOS': return { code: 11, arg: 0, minLvl };
+    case 'ANNUL': return { code: 12, arg: 0, minLvl: 1 };
+    case 'OMEN_SINISTRAL_ANNUL': return { code: 13, arg: 0, minLvl: 1 };
+    case 'OMEN_DEXTRAL_ANNUL': return { code: 14, arg: 0, minLvl: 1 };
+    case 'OMEN_LIGHT_ANNUL': return { code: 15, arg: 0, minLvl: 1 };
+    case 'FRACTURE': return { code: 18, arg: 0, minLvl: 1 };
+    case 'GOAL': return { code: 99, arg: 0, minLvl: 1 };
   }
   const [prefix, argStr] = name.split(':');
   const arg = Number(argStr);
-  if (prefix === 'ESSENCE_REGAL') return { code: 4, arg };
-  if (prefix === 'ESSENCE_SINISTRAL_CRYST') return { code: 16, arg };
-  if (prefix === 'ESSENCE_DEXTRAL_CRYST') return { code: 17, arg };
-  if (prefix === 'DESECRATE_SINISTRAL') return { code: 19, arg };
-  if (prefix === 'DESECRATE_SINISTRAL_ECHOES') return { code: 20, arg };
-  if (prefix === 'DESECRATE_DEXTRAL') return { code: 21, arg };
-  if (prefix === 'DESECRATE_DEXTRAL_ECHOES') return { code: 22, arg };
+  if (prefix === 'ESSENCE_REGAL') return { code: 4, arg, minLvl: 1 };
+  if (prefix === 'ESSENCE_PERFECT') return { code: 23, arg, minLvl: 1 };
+  if (prefix === 'ESSENCE_SINISTRAL_CRYST') return { code: 16, arg, minLvl: 1 };
+  if (prefix === 'ESSENCE_DEXTRAL_CRYST') return { code: 17, arg, minLvl: 1 };
+  if (prefix === 'DESECRATE_SINISTRAL') return { code: 19, arg, minLvl: 1 };
+  if (prefix === 'DESECRATE_SINISTRAL_ECHOES') return { code: 20, arg, minLvl: 1 };
+  if (prefix === 'DESECRATE_DEXTRAL') return { code: 21, arg, minLvl: 1 };
+  if (prefix === 'DESECRATE_DEXTRAL_ECHOES') return { code: 22, arg, minLvl: 1 };
   throw new Error(`Unknown MC action: ${name}`);
 }
 
@@ -128,6 +134,7 @@ export function runConcreteMonteCarlo(
     const reqs = new Int16Array(n);
     const isLow = new Uint8Array(n);
     const targetIdx = new Int8Array(n);
+    const blocks = new Int8Array(n).fill(-1);
     const groupIds: Int32Array[] = new Array(n);
 
     let total = 0;
@@ -147,33 +154,76 @@ export function runConcreteMonteCarlo(
         }
       }
       targetIdx[i] = tMatch;
+      if (tMatch === -1 && m.domain === 'item') {
+        const t = ctx.targets.find((x) => ctx.blockerSide[x.idx] === m.side && m.groups.some((g) => x.blockedGroups.has(g)));
+        if (t) {
+          blocks[i] = t.idx;
+          isLow[i] = ctx.blockerIsLow[t.idx] ? 1 : 0;
+        }
+      } else if (tMatch === -1) {
+        blocks[i] = ctx.desJams(m);
+      }
     }
-    return { n, total, cdf, weights, reqs, isLow, targetIdx, groupIds, sideNum };
+    return { n, total, cdf, weights, reqs, isLow, targetIdx, blocks, groupIds, sideNum };
   };
 
-  const P = compileSide(ctx.pool.prefixes, 0);
-  const S = compileSide(ctx.pool.suffixes, 1);
+  // Essence-only modifiers carry weight 0 and sit last, so random rolls never reach them.
+  const essenceMods = (side: 'P' | 'S') => ctx.pool.essenceMods.filter((m) => m.side === side);
+  const P = compileSide([...ctx.pool.prefixes, ...essenceMods('P')], 0);
+  const S = compileSide([...ctx.pool.suffixes, ...essenceMods('S')], 1);
   const desP = compileSide(ctx.pool.desecratedPrefixes, 0);
   const desS = compileSide(ctx.pool.desecratedSuffixes, 1);
 
-  const essPools = ctx.targets.map((t) => {
-    if (!t.essence || t.isDesecrated) return null;
-    const src = t.side === 'P' ? P : S;
-    const indices: number[] = [];
+  interface TierSubPool {
+    readonly n: number;
+    readonly total: number;
+    readonly masterIdx: Int16Array;
+    readonly cdf: Float64Array;
+    readonly weights: Float64Array;
+  }
+
+  const compileSubPool = (master: CompiledPoolSide, minLvl: number): TierSubPool => {
+    const mIdx: number[] = [];
     const wts: number[] = [];
     let tot = 0;
-    for (let i = 0; i < src.n; i++) {
-      if (src.targetIdx[i] === t.idx) {
-        indices.push(i);
-        tot += src.weights[i];
+    for (let i = 0; i < master.n; i++) {
+      if (master.reqs[i] >= minLvl && master.weights[i] > 0) {
+        mIdx.push(i);
+        tot += master.weights[i];
         wts.push(tot);
       }
     }
-    return { sideNum: t.side === 'P' ? 0 : 1, indices, cdf: Float64Array.from(wts), total: tot };
+    const n = mIdx.length;
+    const weights = new Float64Array(n);
+    for (let i = 0; i < n; i++) weights[i] = master.weights[mIdx[i]];
+    return {
+      n,
+      total: tot,
+      masterIdx: Int16Array.from(mIdx),
+      cdf: Float64Array.from(wts),
+      weights,
+    };
+  };
+
+  const subPoolP: (TierSubPool | null)[] = new Array(71).fill(null);
+  const subPoolS: (TierSubPool | null)[] = new Array(71).fill(null);
+  for (const minLvl of ALL_MIN_MOD_LEVELS) {
+    subPoolP[minLvl] = compileSubPool(P, minLvl);
+    subPoolS[minLvl] = compileSubPool(S, minLvl);
+  }
+
+  const essPools = ctx.targets.map((t) => {
+    if (!t.essence || t.isDesecrated) return null;
+    const { modId } = t.essence;
+    const list =
+      t.side === 'P'
+        ? [...ctx.pool.prefixes, ...essenceMods('P')]
+        : [...ctx.pool.suffixes, ...essenceMods('S')];
+    return { pool: t.side === 'P' ? P : S, modIdx: list.findIndex((m) => m.id === modId) };
   });
 
   // Flat Level C policy lookup table (zero string allocations inside the 50k loop)
-  const encodeFrac = (f: number) => (f === -1 ? 0 : f === 100 ? 14 : f === 101 ? 15 : f + 1);
+  const encodeFrac = (f: number) => (f === -1 ? 0 : f === 100 ? 14 : f === 101 ? 15 : f === 102 ? 13 : f === 103 ? 11 : f === 104 ? 12 : f + 1);
   const packC = (
     r: number,
     m: number,
@@ -182,20 +232,25 @@ export function runConcreteMonteCarlo(
     lS: number,
     hS: number,
     fC: number,
-    dS: number
-  ) => ((((((r * 64 + m) * 4 + lP) * 4 + hP) * 4 + lS) * 4 + hS) * 16 + fC) * 5 + dS;
+    dS: number,
+    b: number
+  ) => (((((((r * 64 + m) * 4 + lP) * 4 + hP) * 4 + lS) * 4 + hS) * 16 + fC) * 17 + dS) * 64 + b;
 
-  const actCode = new Int8Array(3 * 64 * 4 * 4 * 4 * 4 * 16 * 5).fill(-1);
-  const actArg = new Int8Array(actCode.length);
+  const slotOf = new Map<number, number>();
+  const actCode = new Int8Array(graph.numStates);
+  const actArg = new Int8Array(graph.numStates);
+  const actMinLvl = new Int8Array(graph.numStates);
   for (let s = 0; s < graph.numStates; s++) {
     const st = graph.states[s];
     const idx =
       st.rarity === 0
         ? 0
-        : packC(st.rarity, st.mask, st.lowP, st.highP, st.lowS, st.highS, encodeFrac(st.fracId), st.desSlot);
+        : packC(st.rarity, st.mask, st.lowP, st.highP, st.lowS, st.highS, encodeFrac(st.fracId), st.desSlot, st.blk);
     const enc = encodeActionCode(policyNames[s]);
-    actCode[idx] = enc.code;
-    actArg[idx] = enc.arg;
+    slotOf.set(idx, s);
+    actCode[s] = enc.code;
+    actArg[s] = enc.arg;
+    actMinLvl[s] = enc.minLvl;
   }
 
   const groupCnt = new Int32Array(groupToId.size);
@@ -205,6 +260,7 @@ export function runConcreteMonteCarlo(
   const slotReq = new Int16Array(6);
   const slotTIdx = new Int8Array(6);
   const slotIsLow = new Uint8Array(6);
+  const slotBlocks = new Int8Array(6);
   const candBuf = new Int8Array(6);
   const lowPicked = new Int16Array(6);
   const desAvail = new Int16Array(64);
@@ -224,6 +280,7 @@ export function runConcreteMonteCarlo(
   let fracSlot = -1;
   let desSlotIdx = -1;
   let mask = 0;
+  let blk = 0;
   let lowP = 0;
   let highP = 0;
   let lowS = 0;
@@ -244,6 +301,7 @@ export function runConcreteMonteCarlo(
     fracSlot = -1;
     desSlotIdx = -1;
     mask = 0;
+    blk = 0;
     lowP = 0;
     highP = 0;
     lowS = 0;
@@ -263,6 +321,8 @@ export function runConcreteMonteCarlo(
     slotReq[pos] = pool.reqs[modIdx];
     slotTIdx[pos] = ti;
     slotIsLow[pos] = lo;
+    slotBlocks[pos] = pool.blocks[modIdx];
+    if (!isDesFlag && pool.blocks[modIdx] >= 0) blk |= 1 << pool.blocks[modIdx];
 
     const gs = pool.groupIds[modIdx];
     for (let k = 0; k < gs.length; k++) groupCnt[gs[k]]++;
@@ -285,7 +345,7 @@ export function runConcreteMonteCarlo(
       }
       if (isDesFlag) {
         desSlotIdx = pos;
-        desSlot = side === 0 ? 3 : 4;
+        desSlot = desJunkCode(side === 0 ? 'P' : 'S', pool.blocks[modIdx]);
       }
     }
   };
@@ -301,6 +361,7 @@ export function runConcreteMonteCarlo(
 
     const ti = slotTIdx[pos];
     const lo = slotIsLow[pos];
+    if (!isDesFlag && slotBlocks[pos] >= 0) blk &= ~(1 << slotBlocks[pos]);
     if (ti >= 0) mask &= ~(1 << ti);
     else if (side === 0) {
       if (lo) lowP--;
@@ -322,14 +383,17 @@ export function runConcreteMonteCarlo(
       slotReq[pos] = slotReq[last];
       slotTIdx[pos] = slotTIdx[last];
       slotIsLow[pos] = slotIsLow[last];
+      slotBlocks[pos] = slotBlocks[last];
       if (fracSlot === last) fracSlot = pos;
       if (desSlotIdx === last) desSlotIdx = pos;
     }
   };
 
-  const rollUnblocked = (pool: CompiledPoolSide): number => {
+  const rollUnblockedSub = (pool: CompiledPoolSide, sub: TierSubPool): number => {
+    if (sub.n === 0 || sub.total <= 0) return -1;
     for (let tries = 0; tries < 24; tries++) {
-      const idx = cdfPick(pool.cdf, pool.total, pool.n, rng);
+      const sIdx = cdfPick(sub.cdf, sub.total, sub.n, rng);
+      const idx = sub.masterIdx[sIdx];
       const gs = pool.groupIds[idx];
       let blk = false;
       for (let k = 0; k < gs.length; k++) {
@@ -341,8 +405,9 @@ export function runConcreteMonteCarlo(
       if (!blk) return idx;
     }
     let tot = 0;
-    for (let i = 0; i < pool.n; i++) {
-      const gs = pool.groupIds[i];
+    for (let i = 0; i < sub.n; i++) {
+      const idx = sub.masterIdx[i];
+      const gs = pool.groupIds[idx];
       let blk = false;
       for (let k = 0; k < gs.length; k++) {
         if (groupCnt[gs[k]] > 0) {
@@ -350,12 +415,13 @@ export function runConcreteMonteCarlo(
           break;
         }
       }
-      if (!blk) tot += pool.weights[i];
+      if (!blk) tot += sub.weights[i];
     }
     if (tot <= 0) return -1;
     let r = rng() * tot;
-    for (let i = 0; i < pool.n; i++) {
-      const gs = pool.groupIds[i];
+    for (let i = 0; i < sub.n; i++) {
+      const idx = sub.masterIdx[i];
+      const gs = pool.groupIds[idx];
       let blk = false;
       for (let k = 0; k < gs.length; k++) {
         if (groupCnt[gs[k]] > 0) {
@@ -364,24 +430,27 @@ export function runConcreteMonteCarlo(
         }
       }
       if (blk) continue;
-      r -= pool.weights[i];
-      if (r <= 0) return i;
+      r -= sub.weights[i];
+      if (r <= 0) return idx;
     }
     return -1;
   };
 
-  const addRandom = (forceSide: -1 | 0 | 1) => {
+  const addRandom = (forceSide: -1 | 0 | 1, minLvl = 1) => {
+    const spP = subPoolP[minLvl] ?? subPoolP[1]!;
+    const spS = subPoolS[minLvl] ?? subPoolS[1]!;
     let side = forceSide;
     if (side === -1) {
-      const canP = pCnt < 3;
-      const canS = sCnt < 3;
+      const canP = pCnt < 3 && spP.n > 0;
+      const canS = sCnt < 3 && spS.n > 0;
       if (canP && canS) side = rng() < 0.5 ? 0 : 1;
       else if (canP) side = 0;
       else if (canS) side = 1;
       else return;
     }
     const pool = side === 0 ? P : S;
-    const idx = rollUnblocked(pool);
+    const sub = side === 0 ? spP : spS;
+    const idx = rollUnblockedSub(pool, sub);
     if (idx >= 0) addMod(pool, idx, 0);
   };
 
@@ -449,10 +518,12 @@ export function runConcreteMonteCarlo(
         timeoutCount++;
         break;
       }
-      const pIdx = rarity === 0 ? 0 : packC(rarity, mask, lowP, highP, lowS, highS, fracCode, desSlot);
-      let code = actCode[pIdx];
-      const arg = actArg[pIdx];
-      if (code === -1) {
+      const pIdx = rarity === 0 ? 0 : packC(rarity, mask, lowP, highP, lowS, highS, fracCode, desSlot, blk);
+      const slot = slotOf.get(pIdx) ?? -1;
+      let code = slot >= 0 ? actCode[slot] : 0;
+      const arg = slot >= 0 ? actArg[slot] : 0;
+      const minLvl = slot >= 0 ? actMinLvl[slot] : 1;
+      if (slot === -1) {
         missingPolicyHits++;
         code = 0;
       }
@@ -465,49 +536,46 @@ export function runConcreteMonteCarlo(
         case 1:
           clearItem();
           rarity = 1;
-          addRandom(rng() < 0.5 ? 0 : 1);
+          addRandom(rng() < 0.5 ? 0 : 1, minLvl);
           steps++;
           break;
         case 2:
-          addRandom(pCnt === 1 ? 1 : 0);
+          addRandom(pCnt === 1 ? 1 : 0, minLvl);
           steps++;
           break;
         case 3:
           rarity = 2;
-          addRandom(-1);
+          addRandom(-1, minLvl);
           steps++;
           break;
         case 4: {
           rarity = 2;
           const ep = essPools[arg];
-          if (ep) {
-            const pick = ep.indices[cdfPick(ep.cdf, ep.total, ep.indices.length, rng)];
-            addMod(ep.sideNum === 0 ? P : S, pick, 0);
-          }
+          if (ep) addMod(ep.pool, ep.modIdx, 0);
           steps++;
           break;
         }
-        case 5: addRandom(-1); steps++; break;
-        case 6: addRandom(0); steps++; break;
-        case 7: addRandom(1); steps++; break;
+        case 5: addRandom(-1, minLvl); steps++; break;
+        case 6: addRandom(0, minLvl); steps++; break;
+        case 7: addRandom(1, minLvl); steps++; break;
         case 8: {
           const c = collectRemovable(-1);
           if (c > 0) removeSlot(candBuf[Math.floor(rng() * c)]);
-          addRandom(-1);
+          addRandom(-1, minLvl);
           steps++;
           break;
         }
         case 9: {
           const c = collectRemovable(0);
           if (c > 0) removeSlot(candBuf[Math.floor(rng() * c)]);
-          addRandom(-1);
+          addRandom(-1, minLvl);
           steps++;
           break;
         }
         case 10: {
           const c = collectRemovable(1);
           if (c > 0) removeSlot(candBuf[Math.floor(rng() * c)]);
-          addRandom(-1);
+          addRandom(-1, minLvl);
           steps++;
           break;
         }
@@ -526,7 +594,7 @@ export function runConcreteMonteCarlo(
             }
             removeSlot(lowPicked[Math.floor(rng() * lc)]);
           }
-          addRandom(-1);
+          addRandom(-1, minLvl);
           steps++;
           break;
         }
@@ -558,9 +626,18 @@ export function runConcreteMonteCarlo(
           const c = collectRemovable(remSide);
           if (c > 0) removeSlot(candBuf[Math.floor(rng() * c)]);
           const ep = essPools[arg];
+          if (ep) addMod(ep.pool, ep.modIdx, 0);
+          steps++;
+          break;
+        }
+        case 23: {
+          const ep = essPools[arg];
           if (ep) {
-            const pick = ep.indices[cdfPick(ep.cdf, ep.total, ep.indices.length, rng)];
-            addMod(ep.sideNum === 0 ? P : S, pick, 0);
+            const side = ep.pool.sideNum;
+            const full = (side === 0 ? pCnt : sCnt) >= 3;
+            const c = collectRemovable(full ? side : -1);
+            if (c > 0) removeSlot(candBuf[Math.floor(rng() * c)]);
+            addMod(ep.pool, ep.modIdx, 0);
           }
           steps++;
           break;
@@ -568,7 +645,11 @@ export function runConcreteMonteCarlo(
         case 18: {
           fracSlot = Math.floor(rng() * len);
           const ti = slotTIdx[fracSlot];
-          fracCode = ti >= 0 ? ti + 1 : slotSide[fracSlot] === 0 ? 14 : 15;
+          fracCode = ti >= 0
+              ? ti + 1
+              : slotBlocks[fracSlot] >= 0 || slotIsDes[fracSlot]
+                ? 13
+                : (slotIsLow[fracSlot] ? 11 : 14) + slotSide[fracSlot];
           steps++;
           break;
         }

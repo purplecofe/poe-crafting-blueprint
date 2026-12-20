@@ -1,3 +1,4 @@
+import { PERFECT_ESSENCE_MOD_LEVEL, WEAPON_ESSENCES } from './essences';
 import type {
   RawWeaponMod,
   ResolvedMod,
@@ -30,6 +31,12 @@ export function parseWeaponDataset(raw: unknown): WeaponDataset {
     source: String(root.source ?? 'repoe-fork.github.io/poe2'),
     weightNote: String(root.weightNote ?? ''),
     weaponClasses: root.weaponClasses as string[],
+    weaponClassMeta: (root.weaponClassMeta && typeof root.weaponClassMeta === 'object'
+      ? root.weaponClassMeta
+      : {}) as WeaponDataset['weaponClassMeta'],
+    groupLabelsZh: (root.groupLabelsZh && typeof root.groupLabelsZh === 'object'
+      ? root.groupLabelsZh
+      : {}) as WeaponDataset['groupLabelsZh'],
     bases: root.bases as WeaponDataset['bases'],
     mods: root.mods as WeaponDataset['mods'],
     currencies: {
@@ -116,17 +123,44 @@ function resolveSideWeights(
     return {
       id: mod.id,
       name: mod.name,
+      nameZh: mod.nameZh,
       side: mod.side,
       domain: mod.domain,
       groups: mod.groups,
       primaryGroup: mod.primaryGroup,
       requiredLevel: mod.requiredLevel,
       text: mod.text,
+      textZh: mod.textZh,
       matchedTag,
       repoeWeight: 1,
       weight,
       provenance,
     };
+  });
+}
+
+function perfectEssenceMods(itemClass: string, ilvl: number): ResolvedMod[] {
+  if (ilvl < PERFECT_ESSENCE_MOD_LEVEL) return [];
+  return WEAPON_ESSENCES.filter((e) => e.tier === 'perfect').flatMap((e) => {
+    const grant = e.grants.find((g) => g.classes.includes(itemClass));
+    if (!grant?.textZh) return [];
+    const id = `essence:${e.name}`;
+    return [{
+      id,
+      name: e.name,
+      nameZh: e.nameZh,
+      side: e.side,
+      domain: 'item' as const,
+      groups: [id],
+      primaryGroup: id,
+      requiredLevel: PERFECT_ESSENCE_MOD_LEVEL,
+      text: grant.textZh,
+      textZh: grant.textZh,
+      matchedTag: itemClass,
+      repoeWeight: 0,
+      weight: 0,
+      provenance: 'repoe_exact' as const,
+    }];
   });
 }
 
@@ -172,5 +206,6 @@ export function resolveWeaponPool(
     suffixes: resolveSideWeights(itemS, overlay),
     desecratedPrefixes: resolveSideWeights(desP, overlay),
     desecratedSuffixes: resolveSideWeights(desS, overlay),
+    essenceMods: perfectEssenceMods(base.itemClass, ilvl),
   };
 }

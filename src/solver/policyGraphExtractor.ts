@@ -1,11 +1,32 @@
-import type { LevelCState } from '../data/types';
-import { describeAction, type ActionMeta } from '../rules/mechanicsRegistry';
-import { getStateCountsC } from '../rules/transitionEngine';
+import type { LevelCState, WeaponProperties, WeaponRequirements } from '../data/types';
+import { parseTieredAction, describeAction, type ActionMeta } from '../rules/mechanicsRegistry';
+import { desJunkOf, getStateCountsC } from '../rules/transitionEngine';
 import { actionQValue, type SolverSolution } from './howardSolver';
 import type { MdpGraph } from './mdpGraph';
 
 export type NodeKind = 'start' | 'mainline' | 'goal' | 'recovery' | 'restart';
 export type EdgeKind = 'mainline' | 'recovery' | 'retry' | 'restart';
+export type SemanticKind = 'action' | 'good' | 'alternative' | 'gamble' | 'brick';
+
+export type ItemSlotKind =
+  | 'target'
+  | 'fractured_target'
+  | 'desecrated_target'
+  | 'desecrated_junk'
+  | 'fractured_junk'
+  | 'junk'
+  | 'empty';
+
+export interface ItemSlotView {
+  readonly kind: ItemSlotKind;
+  readonly label: string;
+}
+
+export interface ItemSnapshot {
+  readonly rarity: 0 | 1 | 2;
+  readonly prefixes: readonly ItemSlotView[];
+  readonly suffixes: readonly ItemSlotView[];
+}
 
 export interface OutcomeBranch {
   readonly id: string;
@@ -15,6 +36,7 @@ export interface OutcomeBranch {
   readonly nextAction: ActionMeta;
   readonly nextStateKey: string;
   readonly remainingSteps: number;
+  readonly nextSnapshot: ItemSnapshot;
 }
 
 export interface AlternativeAction {
@@ -29,13 +51,18 @@ export interface PolicyGraphNode {
   readonly stateKey: string;
   readonly stepIndex: number | null;
   readonly kind: NodeKind;
+  readonly semanticKind: SemanticKind;
   readonly rarityLabel: string;
   readonly heldLabels: readonly string[];
   readonly fracturedLabel: string | null;
   readonly desecratedLabel: string | null;
   readonly modSummary: string;
   readonly action: ActionMeta;
+  readonly whyThisStep: string;
+  readonly itemSnapshot: ItemSnapshot;
   readonly forwardProb: number;
+  readonly retryProb: number;
+  readonly restartProb: number;
   readonly expectedRemainingSteps: number;
   readonly branches: readonly OutcomeBranch[];
   readonly alternatives: readonly AlternativeAction[];
@@ -53,6 +80,13 @@ export interface PolicyGraphEdge {
 export interface PolicyGraphModel {
   readonly title: string;
   readonly baseName: string;
+  readonly baseNameZh: string;
+  readonly baseIconPath: string;
+  readonly baseInventoryWidth: number;
+  readonly baseInventoryHeight: number;
+  readonly baseImplicitZh?: string;
+  readonly baseProperties?: WeaponProperties;
+  readonly baseRequirements?: WeaponRequirements;
   readonly ilvl: number;
   readonly overlayLabel: string;
   readonly numStates: number;
@@ -89,6 +123,81 @@ function popCount(m: number): number {
   return c;
 }
 
+function buildItemSnapshot(
+  st: LevelCState,
+  graph: MdpGraph,
+  targetLabels: readonly string[]
+): ItemSnapshot {
+  const { targets } = graph.ctx;
+  const prefixes: ItemSlotView[] = [];
+  const suffixes: ItemSlotView[] = [];
+
+  for (let i = 0; i < targets.length; i++) {
+    if ((st.mask & (1 << i)) === 0) continue;
+    const t = targets[i];
+    const isFrac = st.fracId === i;
+    const kind: ItemSlotKind = isFrac
+      ? 'fractured_target'
+      : t.isDesecrated
+      ? 'desecrated_target'
+      : 'target';
+    const label = targetLabels[i];
+    if (t.side === 'P') prefixes.push({ kind, label });
+    else suffixes.push({ kind, label });
+  }
+
+  // Account for junk desecrated slot
+  if (desJunkOf(st.desSlot)?.side === 'P') {
+    prefixes.push({ kind: 'desecrated_junk', label: '深淵雜詞' });
+  } else if (desJunkOf(st.desSlot)?.side === 'S') {
+    suffixes.push({ kind: 'desecrated_junk', label: '深淵雜詞' });
+  }
+
+  // Account for fractured junk slot + remaining low/high junk slots
+  let junkPCount = st.lowP + st.highP;
+  let junkSCount = st.lowS + st.highS;
+
+  if (st.fracId === 100 || st.fracId === 103) {
+    prefixes.push({ kind: 'fractured_junk', label: '鎖定雜詞' });
+    junkPCount = Math.max(0, junkPCount - 1);
+  } else if (st.fracId === 101 || st.fracId === 104) {
+    suffixes.push({ kind: 'fractured_junk', label: '鎖定雜詞' });
+    junkSCount = Math.max(0, junkSCount - 1);
+  }
+
+  let lowP = Math.min(st.lowP, junkPCount);
+  let highP = Math.max(0, junkPCount - lowP);
+  for (let i = 0; i < highP && prefixes.length < 3; i++) {
+    prefixes.push({ kind: 'junk', label: '隨機前綴' });
+  }
+  for (let i = 0; i < lowP && prefixes.length < 3; i++) {
+    prefixes.push({ kind: 'junk', label: '低階前綴' });
+  }
+
+  let lowS = Math.min(st.lowS, junkSCount);
+  let highS = Math.max(0, junkSCount - lowS);
+  for (let i = 0; i < highS && suffixes.length < 3; i++) {
+    suffixes.push({ kind: 'junk', label: '隨機後綴' });
+  }
+  for (let i = 0; i < lowS && suffixes.length < 3; i++) {
+    suffixes.push({ kind: 'junk', label: '低階後綴' });
+  }
+
+  const maxPerSide = st.rarity === 0 ? 0 : st.rarity === 1 ? 1 : 3;
+  while (prefixes.length < 3) {
+    prefixes.push({ kind: 'empty', label: prefixes.length < maxPerSide ? '空前綴' : '—' });
+  }
+  while (suffixes.length < 3) {
+    suffixes.push({ kind: 'empty', label: suffixes.length < maxPerSide ? '空後綴' : '—' });
+  }
+
+  return {
+    rarity: st.rarity,
+    prefixes: prefixes.slice(0, 3),
+    suffixes: suffixes.slice(0, 3),
+  };
+}
+
 function describeState(
   st: LevelCState,
   graph: MdpGraph,
@@ -100,20 +209,96 @@ function describeState(
     if ((st.mask & (1 << i)) !== 0) heldLabels.push(targetLabels[i]);
   }
   const c = getStateCountsC(st, targets);
-  const rarityLabel = st.rarity === 0 ? '普通白底' : st.rarity === 1 ? '魔法藍裝' : '稀有黃裝';
+  const rarityLabel = st.rarity === 0 ? '普通白底' : st.rarity === 1 ? '魔法裝備' : '稀有裝備';
   let fracturedLabel: string | null = null;
   if (st.fracId >= 0 && st.fracId < targets.length) fracturedLabel = targetLabels[st.fracId];
-  else if (st.fracId === 100) fracturedLabel = '雜詞前綴';
-  else if (st.fracId === 101) fracturedLabel = '雜詞後綴';
+  else if (st.fracId === 100 || st.fracId === 103) fracturedLabel = '雜詞前綴';
+  else if (st.fracId === 101 || st.fracId === 104) fracturedLabel = '雜詞後綴';
+  else if (st.fracId === 102) fracturedLabel = '卡住目標的雜詞';
 
   let desecratedLabel: string | null = null;
   if (st.desSlot === 1) desecratedLabel = '目標深淵前綴';
   else if (st.desSlot === 2) desecratedLabel = '目標深淵後綴';
-  else if (st.desSlot === 3) desecratedLabel = '雜詞深淵前綴';
-  else if (st.desSlot === 4) desecratedLabel = '雜詞深淵後綴';
+  else if (desJunkOf(st.desSlot)?.side === 'P') desecratedLabel = '深淵雜詞前綴';
+  else if (desJunkOf(st.desSlot)?.side === 'S') desecratedLabel = '深淵雜詞後綴';
 
-  const modSummary = st.rarity === 0 ? '0P / 0S' : `${c.p}P / ${c.s}S`;
-  return { rarityLabel, heldLabels, fracturedLabel, desecratedLabel, modSummary };
+  const modSummary = st.rarity === 0 ? '0 前 / 0 後' : `${c.p} 前 / ${c.s} 後`;
+  const itemSnapshot = buildItemSnapshot(st, graph, targetLabels);
+  return { rarityLabel, heldLabels, fracturedLabel, desecratedLabel, modSummary, itemSnapshot };
+}
+
+function formatProb(p: number): string {
+  const pct = p * 100;
+  if (pct > 0 && pct < 0.01) return '< 0.01%';
+  if (pct > 99.9 && pct < 100) return `${pct.toFixed(2)}%`;
+  if (pct > 0 && pct < 1) return `${pct.toFixed(2)}%`;
+  return `${pct.toFixed(1)}%`;
+}
+
+function buildWhyThisStep(
+  actMeta: ActionMeta,
+  st: LevelCState,
+  forwardProb: number,
+  restartProb: number,
+  totalMods: number
+): string {
+  const key = actMeta.key;
+  const parsed = parseTieredAction(key);
+  const tierHint =
+    parsed.family && parsed.minModLevel > 1
+      ? `（詞綴等級 ≥ ${parsed.minModLevel}，自動剔除低階雜詞）`
+      : '';
+  const orbName = actMeta.labelZh.split('（')[0];
+
+  if (key === 'GOAL') return '所有目標詞綴均已到位，可以進行打品質與插槽符文收尾。';
+  if (key === 'RESTART') return '!目前繼續補救的成本高於重來!，直接換新白底更划算。';
+  if (key === 'FRACTURE') {
+    return `當前已有 ${totalMods} 條詞綴，使用 [破裂石] 鎖定 1 條關鍵詞（成功 ${formatProb(forwardProb)}），!鎖歪建議換新底子!。`;
+  }
+  if (parsed.baseKey === 'NEW_BASE_TRANSMUTE') {
+    return `從白底開始點 [${orbName}]${tierHint}，隨機獲得 1 條前綴或後綴。`;
+  }
+  if (parsed.baseKey === 'AUGMENT') {
+    return `只有 1 條詞綴時點 [${orbName}]${tierHint} 補齊另一側，準備進入精髓或富豪階段。`;
+  }
+  if (parsed.baseKey === 'REGAL') {
+    return `點 [${orbName}]${tierHint} 升級為稀有裝備，若未出目標詞綴可依後續分支補救。`;
+  }
+  if (key === 'OMEN_LIGHT_ANNUL') {
+    return `深淵詞綴未中目標，啟動 [光明之兆] 精準清除深淵詞，不會傷到其他詞綴。`;
+  }
+  if (key.startsWith('ESSENCE_REGAL:')) {
+    return `${actMeta.ruleSummary}（確定成功 100%）`;
+  }
+  if (key.startsWith('ESSENCE_SINISTRAL_CRYST:') || key.startsWith('ESSENCE_DEXTRAL_CRYST:')) {
+    return forwardProb >= 0.999
+      ? `${actMeta.ruleSummary}`
+      : `${actMeta.ruleSummary} 賭不蓋掉既有目標詞（保住機率 ${formatProb(forwardProb)}）。`;
+  }
+  if (restartProb >= 0.15) {
+    return `${actMeta.ruleSummary} !有 ${formatProb(restartProb)} 機率需要放棄重開!。`;
+  }
+  if (st.rarity === 2 && forwardProb < 0.8 && forwardProb > 0) {
+    return `${actMeta.ruleSummary}（單步推進 ${formatProb(forwardProb)}）`;
+  }
+  return actMeta.ruleSummary;
+}
+
+function classifySemantic(
+  kind: NodeKind,
+  actName: string,
+  forwardProb: number,
+  restartProb: number
+): SemanticKind {
+  if (kind === 'goal') return 'good';
+  if (kind === 'restart' || actName === 'RESTART') return 'brick';
+  if (kind === 'recovery') return 'alternative';
+  if (actName === 'FRACTURE') return 'gamble';
+  if (restartProb >= 0.15) return 'gamble';
+  if (actName.startsWith('ESSENCE_REGAL:')) return 'good';
+  if (forwardProb >= 0.999) return 'action';
+  if (forwardProb < 0.7) return 'gamble';
+  return 'action';
 }
 
 export function extractPolicyGraph(
@@ -123,6 +308,7 @@ export function extractPolicyGraph(
 ): PolicyGraphModel {
   const { ctx } = graph;
   const targetLabels = ctx.targets.map((t) => t.label);
+  const targetEssenceNames = ctx.targets.map((t) => t.essence?.name ?? null);
   const restartVal = sol.objective + sol.restartPenalty;
 
   const nodes: PolicyGraphNode[] = [];
@@ -133,24 +319,43 @@ export function extractPolicyGraph(
   let curId = graph.startId;
   const MAX_STEPS = 16;
 
-  // Create a shared restart sink node only if any mainline edge leads to RESTART
   let restartNodeAdded = false;
+  const emptySnap: ItemSnapshot = {
+    rarity: 0,
+    prefixes: [
+      { kind: 'empty', label: '—' },
+      { kind: 'empty', label: '—' },
+      { kind: 'empty', label: '—' },
+    ],
+    suffixes: [
+      { kind: 'empty', label: '—' },
+      { kind: 'empty', label: '—' },
+      { kind: 'empty', label: '—' },
+    ],
+  };
+
   const ensureRestartNode = () => {
     if (restartNodeAdded) return;
     restartNodeAdded = true;
+    const act = describeAction('RESTART', targetLabels, targetEssenceNames);
     nodes.push({
       id: 'node_restart',
       stateId: graph.startId,
       stateKey: 'S',
       stepIndex: null,
       kind: 'restart',
-      rarityLabel: '換新基底',
+      semanticKind: 'brick',
+      rarityLabel: '換新底子',
       heldLabels: [],
       fracturedLabel: null,
       desecratedLabel: null,
       modSummary: '回到步驟 1',
-      action: describeAction('RESTART', targetLabels),
+      action: act,
+      whyThisStep: '!鎖歪或補救過貴!，建議直接購買新白底重頭開始。',
+      itemSnapshot: emptySnap,
       forwardProb: 0,
+      retryProb: 0,
+      restartProb: 0,
       expectedRemainingSteps: sol.expectedSteps,
       branches: [],
       alternatives: [],
@@ -167,7 +372,7 @@ export function extractPolicyGraph(
     const desc = describeState(st, graph, targetLabels);
     const actIdx = sol.policy[curId];
     const actName = actIdx >= 0 ? graph.actionsByState[curId][actIdx].name : 'GOAL';
-    const actMeta = describeAction(actName, targetLabels);
+    const actMeta = describeAction(actName, targetLabels, targetEssenceNames);
 
     if (isGoal) {
       nodes.push({
@@ -176,9 +381,13 @@ export function extractPolicyGraph(
         stateKey: graph.stateKeys[curId],
         stepIndex: step + 1,
         kind: 'goal',
+        semanticKind: 'good',
         ...desc,
         action: actMeta,
+        whyThisStep: '所有目標詞綴均已達成，裝備成型。',
         forwardProb: 1,
+        retryProb: 0,
+        restartProb: 0,
         expectedRemainingSteps: 0,
         branches: [],
         alternatives: [],
@@ -190,7 +399,7 @@ export function extractPolicyGraph(
     const curTargets = popCount(st.mask);
     const curCounts = getStateCountsC(st, ctx.targets);
 
-    // Compute alternatives (runner-up Q values) for Node Inspector explanations
+    // Runner-up actions for Node Detail sheet
     const altList: AlternativeAction[] = [];
     const bestQ = actionQValue(graph, curId, actIdx, sol.V, restartVal);
     const rawAlts = graph.actionsByState[curId];
@@ -199,16 +408,17 @@ export function extractPolicyGraph(
       const q = actionQValue(graph, curId, a, sol.V, restartVal);
       if (!Number.isFinite(q)) continue;
       altList.push({
-        meta: describeAction(rawAlts[a].name, targetLabels),
+        meta: describeAction(rawAlts[a].name, targetLabels, targetEssenceNames),
         qValue: q,
         deltaQ: q - bestQ,
       });
     }
     altList.sort((a, b) => a.qValue - b.qValue);
 
-    // Classify outcomes into forward progression vs retry vs recovery vs restart
     let bestFwd: { tid: number; prob: number; tCount: number; nonRestart: boolean } | null = null;
     let totalFwdProb = 0;
+    let totalRetryProb = 0;
+    let totalRestartProb = 0;
     const rawBranches: OutcomeBranch[] = [];
 
     for (let i = 0; i < act.targets.length; i++) {
@@ -218,7 +428,7 @@ export function extractPolicyGraph(
       const tCount = popCount(tst.mask);
       const tCounts = getStateCountsC(tst, ctx.targets);
       const tActName = sol.policyNames[tid];
-      const tMeta = describeAction(tActName, targetLabels);
+      const tMeta = describeAction(tActName, targetLabels, targetEssenceNames);
 
       const gainedTarget = tCount > curTargets;
       const lockedTarget =
@@ -230,6 +440,21 @@ export function extractPolicyGraph(
       const augmentedMagic =
         tCount === curTargets && st.rarity === 1 && tst.rarity === 1 && tCounts.total > curCounts.total;
       const cleanedDes = tCount === curTargets && act.name === 'OMEN_LIGHT_ANNUL';
+      const unlockedFracture =
+        tCount === curTargets &&
+        st.rarity === 2 &&
+        tst.rarity === 2 &&
+        st.fracId === -1 &&
+        curCounts.total < 4 &&
+        tCounts.total >= 4;
+      const preparedEssenceOrDes =
+        tCount === curTargets &&
+        st.rarity === 2 &&
+        tst.rarity === 2 &&
+        tCounts.total > curCounts.total &&
+        (tActName.startsWith('ESSENCE_SINISTRAL_CRYST:') ||
+          tActName.startsWith('ESSENCE_DEXTRAL_CRYST:') ||
+          tActName.startsWith('DESECRATE_'));
 
       const isForward =
         graph.isGoal[tid] === 1 ||
@@ -237,7 +462,9 @@ export function extractPolicyGraph(
         lockedTarget ||
         upgradedRarity ||
         augmentedMagic ||
-        cleanedDes;
+        cleanedDes ||
+        unlockedFracture ||
+        preparedEssenceOrDes;
 
       let kind: EdgeKind = 'recovery';
       if (isForward) {
@@ -252,8 +479,10 @@ export function extractPolicyGraph(
         if (pick) bestFwd = { tid, prob: tp, tCount, nonRestart };
       } else if (tActName === 'RESTART') {
         kind = 'restart';
+        totalRestartProb += tp;
       } else if (tid === curId || tActName === act.name) {
         kind = 'retry';
+        totalRetryProb += tp;
       } else {
         kind = 'recovery';
       }
@@ -264,15 +493,19 @@ export function extractPolicyGraph(
           : lockedTarget
           ? `成功鎖定 ${targetLabels[tst.fracId]}`
           : gainedTarget
-          ? `命中新目標詞綴`
+          ? '命中目標詞綴'
           : upgradedRarity
-          ? '進階至稀有黃裝'
+          ? '升級為稀有裝備'
+          : unlockedFracture
+          ? '補滿 4 詞解鎖破裂石'
+          : preparedEssenceOrDes
+          ? '墊詞準備結晶／深淵'
           : '成功推進'
         : kind === 'restart'
-        ? '骰歪放棄重來'
+        ? '鎖歪或報廢，換新底子'
         : kind === 'retry'
-        ? `維持原進度重抽`
-        : `補救：${tMeta.labelZh}`;
+        ? '維持原進度重試'
+        : `改走補救：${tMeta.labelZh}`;
 
       rawBranches.push({
         id: `br_${step}_${tid}`,
@@ -282,10 +515,11 @@ export function extractPolicyGraph(
         nextAction: tMeta,
         nextStateKey: graph.stateKeys[tid],
         remainingSteps: sol.V[tid],
+        nextSnapshot: buildItemSnapshot(tst, graph, targetLabels),
       });
     }
 
-    // Aggregate branches with identical (kind, nextAction.key) so UI cards & graph stay legible
+    // Aggregate branches with identical (kind, nextAction.key)
     const aggMap = new Map<string, OutcomeBranch>();
     for (const b of rawBranches) {
       const k = `${b.kind}|${b.nextAction.key}`;
@@ -307,15 +541,24 @@ export function extractPolicyGraph(
       return b.prob - a.prob;
     });
 
+    const nodeKind: NodeKind = step === 0 ? 'start' : 'mainline';
+    const fwdClamped = Math.min(1, totalFwdProb);
+    const semanticKind = classifySemantic(nodeKind, actName, fwdClamped, totalRestartProb);
+    const whyThisStep = buildWhyThisStep(actMeta, st, fwdClamped, totalRestartProb, curCounts.total);
+
     nodes.push({
       id: nodeId,
       stateId: curId,
       stateKey: graph.stateKeys[curId],
       stepIndex: step + 1,
-      kind: step === 0 ? 'start' : 'mainline',
+      kind: nodeKind,
+      semanticKind,
       ...desc,
       action: actMeta,
-      forwardProb: Math.min(1, totalFwdProb),
+      whyThisStep,
+      forwardProb: fwdClamped,
+      retryProb: Math.min(1, totalRetryProb),
+      restartProb: Math.min(1, totalRestartProb),
       expectedRemainingSteps: sol.V[curId],
       branches,
       alternatives: altList.slice(0, 4),
@@ -330,12 +573,15 @@ export function extractPolicyGraph(
       source: nodeId,
       target: nextNodeId,
       kind: 'mainline',
-      label: `${(Math.min(1, totalFwdProb) * 100).toFixed(totalFwdProb < 0.01 ? 2 : 1)}%`,
-      prob: Math.min(1, totalFwdProb),
+      label: formatProb(fwdClamped),
+      prob: fwdClamped,
     });
 
-    // Attach up to 2 highest-probability non-mainline failure/recovery branch nodes per mainline step
-    const failBranches = branches.filter((b) => b.kind !== 'mainline' && b.prob >= 0.005);
+    // Attach up to 2 highest-probability non-retry failure/recovery branch nodes per step
+    // (Retry probability is cleanly embedded on the node itself to avoid overlapping self-loop arrows)
+    const failBranches = branches.filter(
+      (b) => (b.kind === 'recovery' || b.kind === 'restart') && b.prob >= 0.005
+    );
     const shownFail = failBranches.slice(0, 2);
     for (let f = 0; f < shownFail.length; f++) {
       const fb = shownFail[f];
@@ -346,16 +592,7 @@ export function extractPolicyGraph(
           source: nodeId,
           target: 'node_restart',
           kind: 'restart',
-          label: `歪了重開 ${(fb.prob * 100).toFixed(1)}%`,
-          prob: fb.prob,
-        });
-      } else if (fb.kind === 'retry') {
-        edges.push({
-          id: `edge_${nodeId}_retry_${f}`,
-          source: nodeId,
-          target: nodeId,
-          kind: 'retry',
-          label: `重試 ${(fb.prob * 100).toFixed(1)}%`,
+          label: `重開 ${formatProb(fb.prob)}`,
           prob: fb.prob,
         });
       } else {
@@ -366,13 +603,18 @@ export function extractPolicyGraph(
           stateKey: fb.nextStateKey,
           stepIndex: null,
           kind: 'recovery',
-          rarityLabel: '補救分支',
+          semanticKind: 'alternative',
+          rarityLabel: '補救方案',
           heldLabels: desc.heldLabels,
           fracturedLabel: desc.fracturedLabel,
           desecratedLabel: desc.desecratedLabel,
-          modSummary: '偏離主幹',
+          modSummary: '偏離主線',
           action: fb.nextAction,
+          whyThisStep: `偏離主線時改用 ${fb.nextAction.labelZh}。`,
+          itemSnapshot: fb.nextSnapshot,
           forwardProb: 0,
+          retryProb: 0,
+          restartProb: 0,
           expectedRemainingSteps: fb.remainingSteps,
           branches: [],
           alternatives: [],
@@ -382,7 +624,7 @@ export function extractPolicyGraph(
           source: nodeId,
           target: recId,
           kind: 'recovery',
-          label: `${(fb.prob * 100).toFixed(1)}%`,
+          label: `補救 ${formatProb(fb.prob)}`,
           prob: fb.prob,
         });
       }
@@ -394,9 +636,17 @@ export function extractPolicyGraph(
     curId = bestFwd.tid;
   }
 
+  const base = ctx.pool.base;
   return {
     title: ctx.goal.title,
-    baseName: ctx.pool.base.name,
+    baseName: base.name,
+    baseNameZh: base.nameZh || base.name,
+    baseIconPath: base.iconPath || '',
+    baseInventoryWidth: base.inventoryWidth || 2,
+    baseInventoryHeight: base.inventoryHeight || 4,
+    baseImplicitZh: base.implicitZh,
+    baseProperties: base.properties,
+    baseRequirements: base.requirements,
     ilvl: ctx.pool.ilvl,
     overlayLabel: ctx.pool.overlayLabel,
     numStates: graph.numStates,

@@ -1,0 +1,220 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+const NARROW = '(max-width: 760px)';
+
+export function useNarrow() {
+  const [narrow, set] = useState(() => matchMedia(NARROW).matches);
+  useEffect(() => {
+    const m = matchMedia(NARROW);
+    const on = () => set(m.matches);
+    m.addEventListener('change', on);
+    return () => m.removeEventListener('change', on);
+  }, []);
+  return narrow;
+}
+
+/**
+ * Pan/zoom camera plus wires drawn from the DOM shape `.row > .n-wrap > .n` and `.row > .kids`.
+ * On narrow screens the same DOM is a normal scrolling outline, so the camera stays idle.
+ */
+export function useCanvas(narrow: boolean) {
+  const view = useRef<HTMLDivElement>(null);
+  const world = useRef<HTMLDivElement>(null);
+  const wire = useRef<SVGSVGElement>(null);
+  const cam = useRef({ x: 0, y: 0, z: 0.8 });
+  const heroAt = useRef<{ l: number; t: number } | null>(null);
+
+  const apply = () => {
+    const { x, y, z } = cam.current;
+    if (world.current) world.current.style.transform = `translate(${x}px,${y}px) scale(${z})`;
+  };
+  const box = (el: Element) => {
+    const a = el.getBoundingClientRect();
+    const w = world.current!.getBoundingClientRect();
+    const z = w.width / world.current!.offsetWidth || 1;
+    return { l: (a.left - w.left) / z, t: (a.top - w.top) / z, w: a.width / z, h: a.height / z };
+  };
+
+  const draw = useCallback(() => {
+    const w = world.current;
+    if (!w || !wire.current) return;
+    if (narrow) {
+      w.style.transform = '';
+      wire.current.replaceChildren();
+      heroAt.current = null;
+      return;
+    }
+    const hero = w.querySelector('#hero');
+    if (!hero) return;
+    const h = box(hero);
+    // Branches grow to the left too, so hold the weapon still on screen.
+    if (heroAt.current) {
+      cam.current.x -= (h.l - heroAt.current.l) * cam.current.z;
+      cam.current.y -= (h.t - heroAt.current.t) * cam.current.z;
+    }
+    heroAt.current = { l: h.l, t: h.t };
+    apply();
+
+    const parts: string[] = [];
+    const link = (from: Element, kids: Element, left: boolean) => {
+      const a = box(from);
+      const y1 = a.t + Math.min(a.h / 2, 160);
+      for (const kid of kids.children) {
+        const target = kid.querySelector('.n');
+        if (!target) continue;
+        const b = box(target);
+        const [x1, x2] = left ? [a.l, b.l + b.w] : [a.l + a.w, b.l];
+        const y2 = b.t + Math.min(b.h / 2, 160);
+        const dir = left ? -1 : 1;
+        const m = x1 + 26 * dir;
+        const r = Math.min(12, Math.abs(y2 - y1) / 2);
+        const s = Math.sign(y2 - y1);
+        parts.push(
+          r < 1
+            ? `M${x1} ${y1}H${x2}`
+            : `M${x1} ${y1}H${m - r * dir}Q${m} ${y1} ${m} ${y1 + s * r}V${y2 - s * r}Q${m} ${y2} ${m + r * dir} ${y2}H${x2}`
+        );
+      }
+    };
+    w.querySelectorAll('.row').forEach((row) => {
+      const kids = row.querySelector(':scope > .kids');
+      const from = row.querySelector(':scope > .n-wrap > .n');
+      if (kids && from) link(from, kids, !!row.closest('.choices'));
+    });
+    for (const cls of ['choices', 'route']) {
+      const kids = w.querySelector(`:scope > .${cls}`);
+      if (kids) link(hero, kids, cls === 'choices');
+    }
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', parts.join(''));
+    wire.current.replaceChildren(path);
+  }, [narrow]);
+
+  const focus = useCallback(
+    (el: Element | null, opts: { z?: number; fx?: number; top?: number } = {}) => {
+      if (!el) return;
+      const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (narrow) {
+        el.scrollIntoView({ block: 'start', behavior: calm ? 'auto' : 'smooth' });
+        return;
+      }
+      const b = box(el);
+      const room = innerHeight - 90;
+      const z = opts.z ?? Math.min(0.95, (innerWidth * 0.94) / b.w, (room * 0.94) / b.h);
+      cam.current = {
+        z,
+        x: innerWidth * (opts.fx ?? 0.5) - (b.l + b.w / 2) * z,
+        y: opts.top !== undefined ? opts.top - b.t * z : room / 2 - (b.t + b.h / 2) * z,
+      };
+      if (!calm) {
+        world.current!.classList.add('glide');
+        setTimeout(() => world.current?.classList.remove('glide'), 460);
+      }
+      apply();
+    },
+    [narrow]
+  );
+
+  /** Nudge the camera just enough to show `el` with the node it hangs from. */
+  const reveal = useCallback(
+    (el: Element | null) => {
+      if (!el || narrow) return;
+      const b = box(el);
+      const c = cam.current;
+      const z = Math.min(c.z, (innerWidth - 40) / (b.w + 250));
+      const left = Math.max(20, c.x + b.l * c.z);
+      const top = Math.min(Math.max(20, c.y + b.t * c.z), Math.max(20, innerHeight - 100 - b.h * z));
+      const x = Math.min(left, innerWidth - 20 - (b.w + 250) * z) - b.l * z;
+      const y = top - b.t * z;
+      if (Math.abs(x - c.x) + Math.abs(y - c.y) < 1 && z === c.z) return;
+      cam.current = { x, y, z };
+      world.current!.classList.add('glide');
+      setTimeout(() => world.current?.classList.remove('glide'), 460);
+      apply();
+    },
+    [narrow]
+  );
+
+  const zoom = (f: number, cx = innerWidth / 2, cy = innerHeight / 2) => {
+    const c = cam.current;
+    const z = Math.min(1.6, Math.max(0.06, c.z * f));
+    cam.current = { z, x: cx - ((cx - c.x) * z) / c.z, y: cy - ((cy - c.y) * z) / c.z };
+    apply();
+  };
+
+  useEffect(() => {
+    const v = view.current;
+    if (!v || narrow) return;
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      if (e.ctrlKey || (!e.shiftKey && Math.abs(e.deltaX) < 1)) {
+        zoom(Math.exp(-e.deltaY * 0.0014), e.clientX, e.clientY);
+      } else {
+        cam.current.x -= e.deltaX || e.deltaY;
+        apply();
+      }
+    };
+    const pts = new Map<number, [number, number]>();
+    let moved = 0;
+    let spread = 0;
+    const down = (e: PointerEvent) => {
+      moved = 0;
+      spread = 0;
+      if (!(e.target as Element).closest('input')) pts.set(e.pointerId, [e.clientX, e.clientY]);
+    };
+    const move = (e: PointerEvent) => {
+      const p = pts.get(e.pointerId);
+      if (!p) return;
+      const dx = e.clientX - p[0];
+      const dy = e.clientY - p[1];
+      pts.set(e.pointerId, [e.clientX, e.clientY]);
+      moved += Math.abs(dx) + Math.abs(dy);
+      if (pts.size === 2) {
+        const [a, b] = [...pts.values()];
+        const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+        if (spread) zoom(d / spread, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+        spread = d;
+        return;
+      }
+      cam.current.x += dx;
+      cam.current.y += dy;
+      apply();
+    };
+    const up = (e: PointerEvent) => pts.delete(e.pointerId);
+    // A drag that ends on a button must not press it.
+    const click = (e: MouseEvent) => {
+      if (moved > 6 && e.detail > 0) {
+        e.stopPropagation();
+        e.preventDefault();
+      }
+      moved = 0;
+    };
+    // Keyboard focus scrolls the clipped view; turn that into camera movement.
+    const unscroll = () => {
+      const { scrollLeft, scrollTop } = v;
+      if (!scrollLeft && !scrollTop) return;
+      v.scrollTo(0, 0);
+      cam.current.x -= scrollLeft;
+      cam.current.y -= scrollTop;
+      apply();
+    };
+    v.addEventListener('wheel', wheel, { passive: false });
+    v.addEventListener('pointerdown', down);
+    v.addEventListener('click', click, true);
+    v.addEventListener('scroll', unscroll);
+    addEventListener('pointermove', move);
+    addEventListener('pointerup', up);
+    addEventListener('pointercancel', up);
+    return () => {
+      v.removeEventListener('wheel', wheel);
+      v.removeEventListener('pointerdown', down);
+      v.removeEventListener('click', click, true);
+      v.removeEventListener('scroll', unscroll);
+      removeEventListener('pointermove', move);
+      removeEventListener('pointerup', up);
+      removeEventListener('pointercancel', up);
+    };
+  }, [narrow]);
+
+  return { view, world, wire, draw, focus, reveal, zoom };
+}

@@ -1,6 +1,31 @@
 export type AffixSide = 'P' | 'S';
 export type ModDomain = 'item' | 'desecrated';
 export type WeightProvenance = 'repoe_exact' | 'community_estimated' | 'manual_override';
+export type CurrencyTier = 'normal' | 'greater' | 'perfect';
+
+export type OrbFamily = 'transmute' | 'augment' | 'regal' | 'exalt' | 'chaos';
+
+/**
+ * Official PoE2 minimum modifier level per tiered currency orb (verified from poe2db.tw/tw).
+ * Modifiers with requiredLevel < minModLevel are excluded from that single roll.
+ */
+export const ORB_MIN_MOD_LEVEL: Readonly<Record<OrbFamily, Readonly<Record<CurrencyTier, number>>>> = {
+  transmute: { normal: 1, greater: 44, perfect: 70 },
+  augment: { normal: 1, greater: 44, perfect: 70 },
+  regal: { normal: 1, greater: 35, perfect: 50 },
+  exalt: { normal: 1, greater: 35, perfect: 50 },
+  chaos: { normal: 1, greater: 35, perfect: 50 },
+};
+
+export const ALL_MIN_MOD_LEVELS = [1, 35, 44, 50, 70] as const;
+
+export const CURRENCY_TIER_ORDER: readonly CurrencyTier[] = ['normal', 'greater', 'perfect'];
+
+export function enabledOrbTiers(maxTier: CurrencyTier = 'perfect'): readonly CurrencyTier[] {
+  if (maxTier === 'normal') return ['normal'];
+  if (maxTier === 'greater') return ['normal', 'greater'];
+  return CURRENCY_TIER_ORDER;
+}
 
 export type MechanismId =
   | 'core_orbs'
@@ -9,23 +34,54 @@ export type MechanismId =
   | 'fracture'
   | 'desecration';
 
+export interface WeaponProperties {
+  readonly physMin?: number;
+  readonly physMax?: number;
+  readonly critChance?: number;
+  readonly attackTimeMs?: number;
+  readonly aps?: number;
+  readonly range?: number;
+}
+
+export interface WeaponRequirements {
+  readonly level?: number;
+  readonly str?: number;
+  readonly dex?: number;
+  readonly int?: number;
+}
+
+export interface WeaponClassMeta {
+  readonly nameZh: string;
+  readonly iconPath: string;
+  readonly slug: string;
+}
+
 export interface WeaponBase {
   readonly id: string;
   readonly name: string;
+  readonly nameZh: string;
   readonly itemClass: string;
   readonly dropLevel: number;
   readonly tags: readonly string[];
+  readonly iconPath: string;
+  readonly inventoryWidth: number;
+  readonly inventoryHeight: number;
+  readonly properties?: WeaponProperties;
+  readonly requirements?: WeaponRequirements;
+  readonly implicitZh?: string;
 }
 
 export interface RawWeaponMod {
   readonly id: string;
   readonly name: string;
+  readonly nameZh?: string;
   readonly side: AffixSide;
   readonly domain: ModDomain;
   readonly groups: readonly string[];
   readonly primaryGroup: string;
   readonly requiredLevel: number;
   readonly text: string;
+  readonly textZh?: string;
   /** Ordered [tag, binaryWeight] pairs preserved from RePoE spawn_weights. */
   readonly spawnWeights: readonly (readonly [string, number])[];
 }
@@ -33,6 +89,8 @@ export interface RawWeaponMod {
 export interface CurrencyMeta {
   readonly id: string;
   readonly name: string;
+  readonly nameZh: string;
+  readonly iconPath: string;
 }
 
 export interface WeaponDataset {
@@ -41,6 +99,8 @@ export interface WeaponDataset {
   readonly source: string;
   readonly weightNote: string;
   readonly weaponClasses: readonly string[];
+  readonly weaponClassMeta: Readonly<Record<string, WeaponClassMeta>>;
+  readonly groupLabelsZh: Readonly<Record<string, string>>;
   readonly bases: readonly WeaponBase[];
   readonly mods: readonly RawWeaponMod[];
   readonly currencies: {
@@ -80,14 +140,16 @@ export interface SpawnWeightOverlay {
 export interface ResolvedMod {
   readonly id: string;
   readonly name: string;
+  readonly nameZh?: string;
   readonly side: AffixSide;
   readonly domain: ModDomain;
   readonly groups: readonly string[];
   readonly primaryGroup: string;
   readonly requiredLevel: number;
   readonly text: string;
+  readonly textZh?: string;
   readonly matchedTag: string;
-  readonly repoeWeight: 1;
+  readonly repoeWeight: 0 | 1;
   readonly weight: number;
   readonly provenance: WeightProvenance;
 }
@@ -101,15 +163,15 @@ export interface ResolvedWeaponPool {
   readonly suffixes: readonly ResolvedMod[];
   readonly desecratedPrefixes: readonly ResolvedMod[];
   readonly desecratedSuffixes: readonly ResolvedMod[];
+  /** Added by Perfect essences only; weight 0 because they never roll. */
+  readonly essenceMods: readonly ResolvedMod[];
 }
 
 export interface EssenceOption {
   readonly name: string;
-  readonly tier: 'greater' | 'perfect';
-  readonly targetGroup: string;
-  readonly side: AffixSide;
-  readonly minReq: number;
-  readonly weaponClasses?: readonly string[];
+  readonly tier: 'lesser' | 'normal' | 'greater' | 'perfect';
+  /** The exact modifier this essence always adds to the item. */
+  readonly modId: string;
 }
 
 export interface CraftingTargetSpec {
@@ -120,8 +182,12 @@ export interface CraftingTargetSpec {
   /** Primary group or exact mod ID filter. */
   readonly group: string;
   readonly modId?: string;
+  /** Accept any of these exact modifiers; takes precedence over group + minReq. */
+  readonly modIds?: readonly string[];
   readonly minReq: number;
-  /** Automatically derived from Essence registry when null. */
+  /** Modifier that only a Perfect essence can add. */
+  readonly isEssenceOnly?: boolean;
+  /** null disables essences for this target; otherwise the best one is derived. */
   readonly essenceName?: string | null;
 }
 
@@ -134,6 +200,8 @@ export interface CraftingGoal {
   readonly targets: readonly CraftingTargetSpec[];
   readonly enabledMechanisms: Readonly<Record<MechanismId, boolean>>;
   readonly restartPenalty: number;
+  /** Highest tiered core orb allowed (defaults to 'perfect'). */
+  readonly maxOrbTier?: CurrencyTier;
 }
 
 export interface ResolvedTarget {
@@ -159,10 +227,15 @@ export interface LevelCState {
   readonly highP: number;
   readonly lowS: number;
   readonly highS: number;
-  /** -1 = none, 0..n-1 = target idx, 100 = junkP, 101 = junkS */
+  /**
+   * Unheld targets whose modifier group is occupied by junk (a lower tier or sibling). They cannot
+   * roll until that junk is removed. The junk itself is also counted in lowP..highS.
+   */
+  readonly blk: number;
+  /** -1 = none, 0..n-1 = target idx, 100/101 = high junk P/S, 103/104 = low junk P/S, 102 = junk that shuts a target out (dead item) */
   readonly fracId: number;
-  /** 0 = none, 1 = targetP, 2 = targetS, 3 = junkP, 4 = junkS */
-  readonly desSlot: 0 | 1 | 2 | 3 | 4;
+  /** 0 = none, 1 = targetP, 2 = targetS, 3+ = abyss junk, see `desJunkOf` */
+  readonly desSlot: number;
 }
 
 export interface ActionTransitionOutcome {

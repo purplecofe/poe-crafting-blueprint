@@ -52,6 +52,9 @@ describe('Layer C: Exact Howard MDP + 50,000-trial concrete MC backtests', () =>
       const model = extractPolicyGraph(graph, sol, heur.expectedSteps);
       expect(model.nodes.length).toBeGreaterThanOrEqual(4);
       expect(model.edges.length).toBeGreaterThanOrEqual(3);
+      expect(model.baseNameZh).toBeTruthy();
+      expect(model.baseIconPath).toBeTruthy();
+      expect(model.nodes.every((n) => n.itemSnapshot.prefixes.length === 3 && n.itemSnapshot.suffixes.length === 3)).toBe(true);
       if (preset.id === 'endgame_bow_6') {
         expect(model.nodes.some((n) => n.action.key === 'FRACTURE')).toBe(true);
         expect(model.nodes.some((n) => n.action.key.startsWith('DESECRATE_'))).toBe(true);

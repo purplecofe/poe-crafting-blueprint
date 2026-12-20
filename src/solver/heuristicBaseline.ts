@@ -64,7 +64,7 @@ export function evaluateLowWeightFirstHeuristic(graph: MdpGraph): HeuristicResul
     }
 
     const hasFrac = st.fracId !== -1;
-    if (hasFrac && (st.fracId === 100 || st.fracId === 101)) {
+    if (hasFrac && st.fracId >= 100) {
       choose(pickByName(list, 'RESTART'));
       continue;
     }
@@ -93,7 +93,7 @@ export function evaluateLowWeightFirstHeuristic(graph: MdpGraph): HeuristicResul
     const missingEss = targets.filter((t) => t.essence && !t.isDesecrated && (st.mask & (1 << t.idx)) === 0);
 
     const lightIdx = pickByName(list, 'OMEN_LIGHT_ANNUL');
-    if (lightIdx >= 0 && (st.desSlot === 3 || st.desSlot === 4)) {
+    if (lightIdx >= 0 && st.desSlot >= 3) {
       choose(lightIdx);
       continue;
     }
