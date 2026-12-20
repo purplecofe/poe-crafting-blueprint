@@ -7,8 +7,10 @@ button:disabled { cursor: not-allowed; }
 small { display: block; font-weight: 400; font-size: 14px; color: #b8b5ae; }
 
 /* `TOP_BAR` in ui/canvas.ts must match this height. */
-#top { position: fixed; inset: 0 0 auto; z-index: 1; height: 48px; display: flex; align-items: center; gap: 16px; padding: 0 12px 0 20px; background: #050505; font-size: 15px; }
-#top .site { font-weight: 900; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+#top { position: fixed; inset: 0 0 auto; z-index: 1; height: 48px; display: flex; align-items: center; gap: 16px; padding: 0 12px; background: #050505; font-size: 15px; }
+#top .site { display: flex; align-items: center; gap: 6px; font-weight: 900; font-size: 17px; white-space: nowrap; min-width: 0; }
+#top .site img { width: 36px; height: 36px; flex: none; }
+#top .site span { overflow: hidden; text-overflow: ellipsis; }
 #top button { padding: 6px 12px; min-height: 40px; border-radius: 10px; white-space: nowrap; }
 #top button:not(:disabled):hover { background: #2a2a2c; }
 #top button:disabled { color: #8b8983; }
@@ -188,7 +190,7 @@ button.out:hover { filter: brightness(1.15); }
 @media (max-width: 760px) {
   html, body { font-size: 16px; }
   html { scroll-padding-top: 48px; }
-  #top { position: sticky; padding: 0 8px 0 14px; gap: 8px; }
+  #top { position: sticky; padding: 0 8px; gap: 8px; }
   #top button { min-height: 44px; }
   #view { position: static; overflow: visible; touch-action: auto; cursor: auto; user-select: auto; }
   #world { position: static; width: auto; padding: 14px 12px 96px; flex-direction: column; align-items: stretch; gap: 22px; }

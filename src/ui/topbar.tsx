@@ -54,7 +54,7 @@ export function TopBar({ item, link, narrow, canUndo, onItem, onReset, onUndo }:
 
   return (
     <header id="top">
-      <b className="site">流亡藍圖</b>
+      <b className="site"><img src="/favicon.svg" alt="" /><span>流亡藍圖</span></b>
       {!narrow && item && (
         <button className="item" title="回到裝備" onClick={onItem}>
           <Img path={item.iconPath} />
@@ -107,6 +107,7 @@ function Help({ dialog, narrow }: { dialog: RefObject<HTMLDialogElement | null>;
       </ul>
       <h3>數字準不準</h3>
       <p>機率用社群估算的權重計算，不是官方數字。做法只求手數最少，沒有算通貨價格。</p>
+      <p>這裡的流程僅供參考、提供做裝思路，不代表一定是百分之百正確或唯一正確的做裝流程。</p>
       <h3>保存和分享</h3>
       <p>你的選擇都存在網址裡。把連結加到書籤或傳給別人，打開就是同一份做法。</p>
     </dialog>
