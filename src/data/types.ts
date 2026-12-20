@@ -250,16 +250,6 @@ export interface ActionTransitionList {
   readonly transitions: readonly ActionTransitionOutcome[];
 }
 
-export interface PresetDefinition {
-  readonly id: string;
-  readonly shortLabel: string;
-  readonly title: string;
-  readonly description: string;
-  readonly baseId: string;
-  readonly ilvl: number;
-  readonly targets: readonly CraftingTargetSpec[];
-}
-
 export const ALL_MECHANISMS_ENABLED: Readonly<Record<MechanismId, boolean>> = {
   core_orbs: true,
   essences: true,

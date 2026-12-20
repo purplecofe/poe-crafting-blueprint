@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parseWeaponDataset, resolveWeaponPool } from '../src/data/loader';
-import { CLASSIC_PRESETS } from '../src/data/presets';
+import { TEST_GOALS } from './fixtures';
 import { ALL_MECHANISMS_ENABLED, type CraftingTargetSpec } from '../src/data/types';
 import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
 import { resolveGoalContext } from '../src/rules/transitionEngine';
@@ -17,7 +17,7 @@ const t = (group: string, side: 'P' | 'S', minReq: number): CraftingTargetSpec =
 const SWORD = 'Metadata/Items/Weapons/TwoHandWeapons/TwoHandSwords/FourTwoHandSword16';
 
 const cases = [
-  ...CLASSIC_PRESETS,
+  ...TEST_GOALS,
   {
     id: 'sword_3', title: '', description: '', baseId: SWORD, ilvl: 82,
     targets: [t('LocalPhysicalDamagePercent', 'P', 60), t('PhysicalDamage', 'P', 60), t('IncreasedAttackSpeed', 'S', 45)],

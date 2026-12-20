@@ -1,9 +1,17 @@
-import type { PresetDefinition } from './types';
+import type { CraftingTargetSpec } from '../src/data/types';
 
-export const CLASSIC_PRESETS: readonly PresetDefinition[] = [
+export interface TestGoalFixture {
+  readonly id: string;
+  readonly title: string;
+  readonly description: string;
+  readonly baseId: string;
+  readonly ilvl: number;
+  readonly targets: readonly CraftingTargetSpec[];
+}
+
+export const TEST_GOALS: readonly TestGoalFixture[] = [
   {
     id: 'phys_bow_4',
-    shortLabel: '物理弓 4 詞',
     title: '雙子之弓・4 詞物理',
     description: '雙物理前綴（物理傷害 %、附加物理點傷）搭配攻擊速度與 +4 全部投射物技能等級。',
     baseId: 'Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow6Endgame',
@@ -17,7 +25,6 @@ export const CLASSIC_PRESETS: readonly PresetDefinition[] = [
   },
   {
     id: 'lightning_wand_5',
-    shortLabel: '閃電法杖 5 詞',
     title: '電能法杖・5 詞閃電',
     description: '利用電能法杖排除其他元素法術標籤的優勢，衝刺 +4 閃電法術技能等級與法術核心詞綴。',
     baseId: 'Metadata/Items/Weapons/OneHandWeapons/Wands/FourWand6',
@@ -32,7 +39,6 @@ export const CLASSIC_PRESETS: readonly PresetDefinition[] = [
   },
   {
     id: 'endgame_bow_6',
-    shortLabel: '終局弓 6 詞',
     title: '雙子之弓・6 詞終局',
     description: '完整 3 前綴＋3 後綴配置：以破裂石鎖定關鍵稀有後綴，最後透過古老的顎骨與光明之兆完成深淵穿透收尾。',
     baseId: 'Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow6Endgame',

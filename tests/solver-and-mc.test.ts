@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseWeaponDataset, resolveWeaponPool } from '../src/data/loader';
-import { CLASSIC_PRESETS } from '../src/data/presets';
+import { TEST_GOALS } from './fixtures';
 import { ALL_MECHANISMS_ENABLED } from '../src/data/types';
 import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
 import { resolveGoalContext } from '../src/rules/transitionEngine';
@@ -16,7 +16,7 @@ const DATASET_PATH = path.resolve(process.cwd(), 'public/data/poe2-weapons.json'
 const dataset = parseWeaponDataset(JSON.parse(fs.readFileSync(DATASET_PATH, 'utf8')));
 
 describe('Layer C: Exact Howard MDP + 50,000-trial concrete MC backtests', () => {
-  for (const preset of CLASSIC_PRESETS) {
+  for (const preset of TEST_GOALS) {
     it(`backtests ${preset.id} against 50,000 concrete-item MC trials`, () => {
       const pool = resolveWeaponPool(dataset, preset.baseId, preset.ilvl, DEFAULT_COMMUNITY_OVERLAY);
       const ctx = resolveGoalContext(pool, {

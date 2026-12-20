@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { CURRENCY_ICON_PATHS } from './data/assets';
 import { parseWeaponDataset, resolveWeaponPool } from './data/loader';
-import { CLASSIC_PRESETS } from './data/presets';
 import {
   ALL_MECHANISMS_ENABLED,
   type AffixSide,
@@ -81,24 +80,6 @@ function Planner({ data }: { data: WeaponDataset }) {
     }
     if (k.source === 'essence' && !mechs.essences) return '精髓已關閉';
     return null;
-  };
-
-  const applyPreset = (id: string) => {
-    const p = CLASSIC_PRESETS.find((x) => x.id === id)!;
-    const presetKinds = kindsFor(p.baseId, p.ilvl);
-    setItemClass(data.bases.find((b) => b.id === p.baseId)!.itemClass);
-    setBaseId(p.baseId);
-    setIlvl(p.ilvl);
-    setPicks(
-      p.targets.flatMap((t) => {
-        const fits = (m: AffixKind['tiers'][number]) =>
-          t.modId ? m.id === t.modId : m.primaryGroup === t.group && m.requiredLevel >= t.minReq;
-        const kind = presetKinds.find((k) => k.side === t.side && (k.source === 'abyss') === t.isDesecrated && k.tiers.some(fits));
-        return kind ? [{ key: kind.key, minReq: Math.min(...kind.tiers.filter(fits).map((m) => m.requiredLevel)) }] : [];
-      })
-    );
-    setNote(null);
-    setOpen(null);
   };
 
   // Re-solve on every change; a newer request replaces the one still running.
@@ -242,38 +223,26 @@ function Planner({ data }: { data: WeaponDataset }) {
               }
             >
               {open === 'class' && (
-                <>
-                  <Branch
-                    node={
-                      <div className="n panel classes">
-                        {data.weaponClasses.filter((c) => data.bases.some((b) => b.itemClass === c)).map((c) => (
-                          <button
-                            key={c}
-                            aria-pressed={c === itemClass}
-                            onClick={() => {
-                              setItemClass(c);
-                              setAllBases(false);
-                              setOpen('base');
-                            }}
-                          >
-                            <Img path={data.weaponClassMeta[c].iconPath} />
-                            {data.weaponClassMeta[c].nameZh}
-                          </button>
-                        ))}
-                      </div>
-                    }
-                  />
-                  <Branch
-                    node={
-                      <div className="n presets">
-                        或直接套用
-                        {CLASSIC_PRESETS.map((p) => (
-                          <button key={p.id} className="chip" onClick={() => applyPreset(p.id)}>{p.shortLabel}</button>
-                        ))}
-                      </div>
-                    }
-                  />
-                </>
+                <Branch
+                  node={
+                    <div className="n panel classes">
+                      {data.weaponClasses.filter((c) => data.bases.some((b) => b.itemClass === c)).map((c) => (
+                        <button
+                          key={c}
+                          aria-pressed={c === itemClass}
+                          onClick={() => {
+                            setItemClass(c);
+                            setAllBases(false);
+                            setOpen('base');
+                          }}
+                        >
+                          <Img path={data.weaponClassMeta[c].iconPath} />
+                          {data.weaponClassMeta[c].nameZh}
+                        </button>
+                      ))}
+                    </div>
+                  }
+                />
               )}
             </Branch>
             <Branch

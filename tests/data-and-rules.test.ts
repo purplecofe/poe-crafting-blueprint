@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseWeaponDataset, resolveWeaponPool } from '../src/data/loader';
-import { CLASSIC_PRESETS } from '../src/data/presets';
+import { TEST_GOALS } from './fixtures';
 import { WEAPON_ESSENCES } from '../src/data/essences';
 import { ALL_MECHANISMS_ENABLED, type CraftingTargetSpec, type LevelCState } from '../src/data/types';
 import {
@@ -60,7 +60,7 @@ describe('Layer A: RePoE weapon dataset & pluggable weight overlay', () => {
 
 describe('Layer B: Declarative action transition engine invariants', () => {
   it('enforces transition probabilities sum to 1.0 and strict fracture/desecration preconditions', () => {
-    const preset = CLASSIC_PRESETS[2]; // endgame_bow_6
+    const preset = TEST_GOALS[2]; // endgame_bow_6
     const pool = resolveWeaponPool(dataset, preset.baseId, preset.ilvl, DEFAULT_COMMUNITY_OVERLAY);
     const ctx = resolveGoalContext(pool, {
       ...preset,
@@ -102,7 +102,7 @@ describe('Layer B: Declarative action transition engine invariants', () => {
   });
 
   it('enforces tiered orb minimum modifier levels accurately', () => {
-    const preset = CLASSIC_PRESETS[0]; // phys_bow_4 (AtkSpeed T1-2 max req = 37, %Phys T1-2 min req = 73)
+    const preset = TEST_GOALS[0]; // phys_bow_4 (AtkSpeed T1-2 max req = 37, %Phys T1-2 min req = 73)
     const pool = resolveWeaponPool(dataset, preset.baseId, 82, DEFAULT_COMMUNITY_OVERLAY);
     const ctx = resolveGoalContext(pool, {
       ...preset,
