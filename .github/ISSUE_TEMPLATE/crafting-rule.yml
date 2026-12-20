@@ -1,0 +1,23 @@
+name: 做裝規則 / 詞綴翻譯 / 權重問題 (Rule or Data Issue)
+description: 回報 PoE2 規則差異、詞綴翻譯錯誤、缺少底材或權重異常
+labels: ["data-or-rules"]
+body:
+  - type: input
+    id: plan_url
+    attributes:
+      label: 計畫分享連結 (Plan URL)
+      description: 請在 poeblueprint.com 點「複製連結」貼在這裡，方便重現相同條件
+      placeholder: https://poeblueprint.com/#...
+  - type: textarea
+    id: details
+    attributes:
+      label: 問題說明 (Description)
+      description: 請說明與實際遊戲內或 poe2db.tw 不符的地方
+    validations:
+      required: true
+  - type: input
+    id: reference
+    attributes:
+      label: 參考來源 (Reference)
+      description: 例如 poe2db.tw 頁面連結或遊戲內截圖說明
+      placeholder: https://poe2db.tw/tw/...

@@ -1,0 +1,9 @@
+# Security Policy
+
+## Reporting a Vulnerability
+
+PoE Crafting Blueprint is a client-only static web application with no backend or user authentication. However, if you discover a security issue (such as XSS, dependency vulnerabilities, or unsafe URL fragment handling), please report it privately rather than opening a public issue:
+
+- Use GitHub's **Private Vulnerability Reporting** feature under the repository's **Security** tab (`Security → Advisories → Report a vulnerability`).
+
+Please include reproduction steps and, if applicable, the affected URL hash or browser environment. We will review and respond as soon as possible.

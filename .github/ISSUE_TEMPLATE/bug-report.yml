@@ -1,0 +1,20 @@
+name: Bug 回報 (Bug Report)
+description: 回報介面異常、路線卡住、無法計算或瀏覽器相容問題
+labels: ["bug"]
+body:
+  - type: input
+    id: plan_url
+    attributes:
+      label: 計畫分享連結 (Plan URL)
+      placeholder: https://poeblueprint.com/#...
+  - type: textarea
+    id: repro
+    attributes:
+      label: 重現步驟與預期行為 (Steps to Reproduce & Expected Behavior)
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: 瀏覽器與裝置 (Browser & Device)
+      placeholder: 例如 Chrome 132 / Windows 11，或 Safari / iPhone

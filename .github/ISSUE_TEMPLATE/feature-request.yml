@@ -1,0 +1,11 @@
+name: 功能建議 (Feature Request)
+description: 提出新功能、新通貨機制或介面改進想法
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 功能說明與使用情境 (Proposal & Use Case)
+      description: 請描述希望新增的功能以及它能解決什麼做裝規劃痛點
+    validations:
+      required: true
