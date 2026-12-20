@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent, type RefObject } from 're
 import { Img } from './nodes';
 
 const HAS_POPOVER = 'popover' in HTMLElement.prototype;
+const REPO_URL = 'https://github.com/purplecofe/poe-crafting-blueprint';
 
 /** Site-level bar: what is being made, and sharing or resetting it. Canvas controls stay in `#bar`. */
 export function TopBar({ item, link, narrow, canUndo, onItem, onReset, onUndo }: {
@@ -110,6 +111,9 @@ function Help({ dialog, narrow }: { dialog: RefObject<HTMLDialogElement | null>;
       <p>這裡的流程僅供參考、提供做裝思路，不代表一定是百分之百正確或唯一正確的做裝流程。</p>
       <h3>保存和分享</h3>
       <p>你的選擇都存在網址裡。把連結加到書籤或傳給別人，打開就是同一份做法。</p>
+      <h3>回報問題</h3>
+      <p>詞綴翻譯、權重或做裝規則有錯，請到 <a href={`${REPO_URL}/issues`} target="_blank" rel="noreferrer">GitHub Issues</a> 回報，並附上「複製連結」的網址，方便重現同一份做法。</p>
+      <p>原始碼在 <a href={REPO_URL} target="_blank" rel="noreferrer">GitHub</a>。</p>
     </dialog>
   );
 }
