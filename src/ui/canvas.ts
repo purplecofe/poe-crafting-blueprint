@@ -24,6 +24,7 @@ export function useCanvas(narrow: boolean) {
   const world = useRef<HTMLDivElement>(null);
   const wire = useRef<SVGSVGElement>(null);
   const cam = useRef({ x: 0, y: 0, z: 0.8 });
+  const held = useRef<{ el: Element; left: number; top: number } | null>(null);
   const heroAt = useRef<{ l: number; t: number } | null>(null);
 
   const apply = () => {
@@ -37,6 +38,21 @@ export function useCanvas(narrow: boolean) {
     return { l: (a.left - w.left) / z, t: (a.top - w.top) / z, w: a.width / z, h: a.height / z };
   };
 
+  /** Put the held node back where it was, now that everything around it has changed size. */
+  const settle = () => {
+    const h = held.current;
+    held.current = null;
+    if (!h?.el.isConnected) return;
+    const r = h.el.getBoundingClientRect();
+    if (narrow) {
+      scrollBy({ top: r.top - h.top, behavior: 'instant' });
+      return;
+    }
+    cam.current.x -= r.left - h.left;
+    cam.current.y -= r.top - h.top;
+    apply();
+  };
+
   const draw = useCallback(() => {
     const w = world.current;
     if (!w || !wire.current) return;
@@ -44,6 +60,7 @@ export function useCanvas(narrow: boolean) {
       w.style.transform = '';
       wire.current.replaceChildren();
       heroAt.current = null;
+      settle();
       return;
     }
     const hero = w.querySelector('#hero');
@@ -56,6 +73,7 @@ export function useCanvas(narrow: boolean) {
     }
     heroAt.current = { l: h.l, t: h.t };
     apply();
+    settle();
 
     const parts: string[] = [];
     const link = (from: Element, kids: Element, left: boolean) => {
@@ -136,6 +154,16 @@ export function useCanvas(narrow: boolean) {
     },
     [narrow]
   );
+
+  /** Call before a change that resizes every node. Keeps `el` in place, or the node nearest the middle if it is off screen. */
+  const hold = (el: Element | null) => {
+    const onScreen = (r: DOMRect) => r.bottom > TOP_BAR && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
+    const distance = (r: DOMRect) =>
+      Math.hypot(Math.max(r.left - innerWidth / 2, innerWidth / 2 - r.right, 0), Math.max(r.top - innerHeight / 2, innerHeight / 2 - r.bottom, 0));
+    const nodes = el && onScreen(el.getBoundingClientRect()) ? [el] : [...world.current!.querySelectorAll('.n')];
+    const [nearest] = nodes.map((n) => ({ el: n, r: n.getBoundingClientRect() })).sort((a, b) => distance(a.r) - distance(b.r));
+    held.current = nearest && { el: nearest.el, left: nearest.r.left, top: nearest.r.top };
+  };
 
   const zoom = (f: number, cx = innerWidth / 2, cy = innerHeight / 2) => {
     const c = cam.current;
@@ -218,5 +246,5 @@ export function useCanvas(narrow: boolean) {
     };
   }, [narrow]);
 
-  return { view, world, wire, draw, focus, reveal, zoom };
+  return { view, world, wire, draw, focus, reveal, hold, zoom };
 }

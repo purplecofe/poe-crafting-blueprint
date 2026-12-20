@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { resolveWeaponPool } from '../src/data/loader';
+import { AppError } from '../src/errors';
 import { dataset, TEST_GOALS } from './fixtures';
 import { WEAPON_ESSENCES } from '../src/data/essences';
 import { ALL_MECHANISMS_ENABLED, type CraftingTargetSpec, type LevelCState } from '../src/data/types';
@@ -287,7 +288,7 @@ describe('Essence rules (poe2db)', () => {
           enabledMechanisms: ALL_MECHANISMS_ENABLED,
           restartPenalty: 0,
         })
-      ).toThrow(/前綴 3\/2/);
+      ).toThrow(new AppError({ code: 'sidesOverfull', used: { P: 3, S: 0 }, maxP: 2, maxS: 2 }));
 
       const ctx = resolveGoalContext(pool, {
         id: 'j-ok', title: 'j', description: '', baseId, ilvl: 82,

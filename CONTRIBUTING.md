@@ -23,7 +23,7 @@ npm run build                                 # Typecheck + Vite production buil
 ## Key Conventions
 
 - **Languages**:
-  - All user-facing UI text (including user-facing error messages) is **Traditional Chinese** using Taiwan-server *Path of Exile 2* terminology.
+  - The UI is in **Traditional Chinese** (Taiwan-server terminology) and **English** (English client terminology). Add every message to both `src/i18n/zh.ts` and `src/i18n/en.ts`; the typecheck fails if one is missing.
   - Code, comments, and commit messages are in **English**.
 - **Generated Data**:
   - Never edit `public/data/poe2-weapons.json` by hand. Update `scripts/sync-repoe-weapons.mjs` and run `npm run sync-data`.

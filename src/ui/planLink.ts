@@ -29,7 +29,7 @@ const isOrbTier = (s: string | null): s is CurrencyTier => CURRENCY_TIER_ORDER.s
 
 /**
  * URL fragment for a plan, or '' before a base is chosen. Each affix is stored as the id of its lowest
- * accepted mod, because pick keys contain display text that a data sync can change.
+ * accepted mod, because mod ids are short and outlive changes to how affixes are grouped.
  */
 export function planToHash(plan: Plan, kinds: readonly AffixKind[]): string {
   if (!plan.base) return '';
@@ -45,13 +45,19 @@ export function planToHash(plan: Plan, kinds: readonly AffixKind[]): string {
   return `#${q.toString().replace(/%2F/g, '/').replace(/%2C/g, ',').replace(/%3A/g, ':')}`;
 }
 
+/** Why the plan is not what the player asked for. */
+export type PlanNote =
+  | { readonly code: 'baseGone' }
+  | { readonly code: 'affixesLost'; readonly count: number }
+  | { readonly code: 'affixesDropped'; readonly kinds: readonly AffixKind[] };
+
 /** Links are hand-editable and outlive data syncs, so anything that no longer fits is dropped with a note. */
-export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; note: string | null } {
+export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; note: PlanNote | null } {
   const q = new URLSearchParams(hash.replace(/^#/, ''));
   const baseId = q.get('base');
   if (!baseId) return { plan: DEFAULT_PLAN, note: null };
   const base = data.bases.find((b) => b.id === ID_PREFIX + baseId);
-  if (!base) return { plan: DEFAULT_PLAN, note: '找不到連結裡的底子，請重新選一個。' };
+  if (!base) return { plan: DEFAULT_PLAN, note: { code: 'baseGone' } };
 
   const level = Number(q.get('ilvl') ?? DEFAULT_PLAN.ilvl);
   const ilvl = Number.isInteger(level) && level >= 1 && level <= MAX_ITEM_LEVEL ? level : DEFAULT_PLAN.ilvl;
@@ -74,6 +80,6 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
   const lost = ids.length - picks.length;
   return {
     plan: { base, ilvl, picks, mechs, orbTier: isOrbTier(orb) ? orb : DEFAULT_PLAN.orbTier },
-    note: lost ? `連結裡有 ${lost} 條詞綴不能用在這個底子上，已經拿掉` : null,
+    note: lost ? { code: 'affixesLost', count: lost } : null,
   };
 }

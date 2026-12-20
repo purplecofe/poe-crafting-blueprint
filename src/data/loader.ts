@@ -1,3 +1,4 @@
+import { AppError } from '../errors';
 import { PERFECT_ESSENCE_MOD_LEVEL, WEAPON_ESSENCES } from './essences';
 import { getItemProfile } from './types';
 import type {
@@ -11,7 +12,7 @@ import type {
 
 function assertObject(val: unknown, label: string): Record<string, unknown> {
   if (!val || typeof val !== 'object' || Array.isArray(val)) {
-    throw new Error(`無效的資料結構: ${label}`);
+    throw new AppError({ code: 'badDataset', field: label });
   }
   return val as Record<string, unknown>;
 }
@@ -23,7 +24,7 @@ function assertObject(val: unknown, label: string): Record<string, unknown> {
 export function parseWeaponDataset(raw: unknown): WeaponDataset {
   const root = assertObject(raw, 'dataset');
   if (!Array.isArray(root.bases) || !Array.isArray(root.mods) || !Array.isArray(root.weaponClasses)) {
-    throw new Error('資料檔缺少 bases、mods 或 weaponClasses 陣列。');
+    throw new AppError({ code: 'datasetIncomplete' });
   }
   const cur = assertObject(root.currencies, 'currencies');
   return {
@@ -128,6 +129,7 @@ function resolveSideWeights(
       groups: mod.groups,
       primaryGroup: mod.primaryGroup,
       requiredLevel: mod.requiredLevel,
+      stats: mod.stats,
       text: mod.text,
       textZh: mod.textZh,
       weight,
@@ -141,7 +143,7 @@ function perfectEssenceMods(itemClass: string, ilvl: number): ResolvedMod[] {
   if (ilvl < PERFECT_ESSENCE_MOD_LEVEL) return [];
   return WEAPON_ESSENCES.filter((e) => e.tier === 'perfect').flatMap((e) => {
     const grant = e.grants.find((g) => g.classes.includes(itemClass));
-    if (!grant?.textZh) return [];
+    if (!grant?.text) return [];
     const id = `essence:${e.name}`;
     return [{
       id,
@@ -152,7 +154,8 @@ function perfectEssenceMods(itemClass: string, ilvl: number): ResolvedMod[] {
       groups: [id],
       primaryGroup: id,
       requiredLevel: PERFECT_ESSENCE_MOD_LEVEL,
-      text: grant.textZh,
+      stats: [],
+      text: grant.text,
       textZh: grant.textZh,
       weight: 0,
       provenance: 'repoe_exact' as const,
@@ -172,7 +175,7 @@ export function resolveWeaponPool(
 ): ResolvedWeaponPool {
   const base = dataset.bases.find((b) => b.id === baseId);
   if (!base) {
-    throw new Error(`找不到指定的裝備基底: ${baseId}`);
+    throw new AppError({ code: 'unknownBase', baseId });
   }
   const baseTags = new Set(base.tags);
 

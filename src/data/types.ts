@@ -45,6 +45,7 @@ export type AbyssBoneId = 'jawbone' | 'rib' | 'collarbone' | 'cranium';
 
 export interface AbyssBoneSpec {
   readonly id: AbyssBoneId;
+  readonly name: string;
   readonly nameZh: string;
   readonly iconPath: string;
 }
@@ -56,27 +57,32 @@ export interface ItemCategoryProfile {
   readonly allowEssences: boolean;
   readonly abyssBone: AbyssBoneSpec;
   readonly hasDefenceFilter: boolean;
+  /** Chinese measure word; English does not use one. */
   readonly unitZh: string;
 }
 
 export const ABYSS_BONES: Readonly<Record<AbyssBoneId, AbyssBoneSpec>> = {
   jawbone: {
     id: 'jawbone',
+    name: 'Ancient Jawbone',
     nameZh: '古老的顎骨',
     iconPath: 'Art/2DItems/Currency/Abyss/AncientJawbone.webp',
   },
   rib: {
     id: 'rib',
+    name: 'Ancient Rib',
     nameZh: '古老的肋骨',
     iconPath: 'Art/2DItems/Currency/Abyss/AncientRibs.webp',
   },
   collarbone: {
     id: 'collarbone',
+    name: 'Ancient Collarbone',
     nameZh: '古老的鎖骨',
     iconPath: 'Art/2DItems/Currency/Abyss/AncientClavicle.webp',
   },
   cranium: {
     id: 'cranium',
+    name: 'Preserved Cranium',
     nameZh: '保存良好的顱骨',
     iconPath: 'Art/2DItems/Currency/Abyss/PreservedCranium.webp',
   },
@@ -222,6 +228,7 @@ export interface WeaponRequirements {
 }
 
 export interface WeaponClassMeta {
+  readonly name: string;
   readonly nameZh: string;
   readonly iconPath: string;
   readonly slug: string;
@@ -241,6 +248,7 @@ export interface WeaponBase {
   readonly properties?: WeaponProperties;
   readonly requirements?: WeaponRequirements;
   readonly implicitZh?: string;
+  readonly implicitEn?: string;
   readonly defenceArchetype?: DefenceArchetype;
   readonly isRuneforged?: boolean;
 }
@@ -254,6 +262,8 @@ export interface RawWeaponMod {
   readonly groups: readonly string[];
   readonly primaryGroup: string;
   readonly requiredLevel: number;
+  /** Sorted game stat ids: what the modifier does, whatever the language or tier. */
+  readonly stats: readonly string[];
   readonly text: string;
   readonly textZh?: string;
   /** Ordered [tag, binaryWeight] pairs preserved from RePoE spawn_weights. */
@@ -320,6 +330,7 @@ export interface ResolvedMod {
   readonly groups: readonly string[];
   readonly primaryGroup: string;
   readonly requiredLevel: number;
+  readonly stats: readonly string[];
   readonly text: string;
   readonly textZh?: string;
   readonly weight: number;
@@ -347,6 +358,7 @@ export interface EssenceOption {
 
 export interface CraftingTargetSpec {
   readonly id: string;
+  /** For logs and tests; the UI words targets itself. */
   readonly label: string;
   readonly side: AffixSide;
   readonly isDesecrated: boolean;

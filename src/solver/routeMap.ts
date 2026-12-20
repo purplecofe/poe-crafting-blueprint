@@ -1,6 +1,13 @@
 import { CURRENCY_ICON_PATHS as ICON, getEssenceIconPath } from '../data/assets';
-import type { LevelCState } from '../data/types';
-import { getEssenceNameZh, ORB_BASE_ZH, parseTieredAction, TIER_PREFIX_ZH } from '../rules/mechanicsRegistry';
+import type { AffixSide, LevelCState } from '../data/types';
+import {
+  getEssenceNameZh,
+  ORB_BASE_EN,
+  ORB_BASE_ZH,
+  parseTieredAction,
+  TIER_PREFIX_EN,
+  TIER_PREFIX_ZH,
+} from '../rules/mechanicsRegistry';
 import { desJunkOf, FRAC_DEAD, fracJunkOf, getStateCountsC, type ResolvedGoalContext } from '../rules/transitionEngine';
 import type { SolverSolution } from './howardSolver';
 import type { MdpGraph } from './mdpGraph';
@@ -8,19 +15,48 @@ import type { MdpGraph } from './mdpGraph';
 /*
  * Turns a solved policy into "you have this → do this → if you get X, do Y" branches.
  * Every probability is a real single-use outcome under the optimal policy; nothing is narrated
- * along a lucky path. Text uses [currency] {modifier} !warning! markup.
+ * along a lucky path. Nothing here is worded: `src/i18n` turns steps, slots and outcomes into sentences,
+ * so the language can change without solving again.
  */
 
 export interface RouteMaterial {
+  /** Official English name; also identifies the material. */
   readonly name: string;
+  readonly nameZh: string;
   readonly iconPath: string;
 }
 
-export type SlotKind = 'hit' | 'blocker' | 'locked' | 'junk' | 'lockedJunk' | 'abyssJunk' | 'empty';
+/** Targets are referred to by their index in the solved goal. */
+export type RouteSlot =
+  | { readonly kind: 'hit' | 'locked' | 'blocker'; readonly target: number }
+  | { readonly kind: 'junk' | 'lockedJunk' | 'empty'; readonly side: AffixSide }
+  | { readonly kind: 'abyssJunk'; readonly blocks: number | null };
 
-export interface RouteSlot {
-  readonly kind: SlotKind;
-  readonly label: string;
+export type OutcomeText =
+  | { readonly type: 'lockedBlocker' }
+  | { readonly type: 'lockedTarget'; readonly target: number }
+  | { readonly type: 'lockedJunk'; readonly side: AffixSide }
+  | { readonly type: 'gainedAndLost'; readonly gained: readonly number[]; readonly lost: readonly number[] }
+  | {
+      readonly type: 'gained';
+      readonly via: 'roll' | 'essence' | 'abyss';
+      readonly gained: readonly number[];
+      readonly replaced: AffixSide | null;
+    }
+  | { readonly type: 'lostToBlocker'; readonly lost: readonly number[] }
+  | { readonly type: 'blocked' | 'unblocked'; readonly targets: readonly number[] }
+  | { readonly type: 'lost'; readonly lost: readonly number[]; readonly added: AffixSide | null }
+  | { readonly type: 'abyssMissed'; readonly blocks: number | null }
+  | { readonly type: 'removedJunk'; readonly side: AffixSide | null }
+  | { readonly type: 'swappedJunk'; readonly removed: AffixSide; readonly added: AffixSide }
+  | { readonly type: 'addedJunk'; readonly side: AffixSide }
+  | { readonly type: 'stillJunk' };
+
+/** How many unlocked junk modifiers are below the level that Omen of Whittling would remove first. */
+export interface LowJunk {
+  readonly below: number;
+  readonly min: number;
+  readonly max: number;
 }
 
 export interface RouteBoard {
@@ -34,10 +70,10 @@ export interface RouteOutcome {
   readonly tone: 'good' | 'loss' | 'neutral' | 'brick';
   readonly kind: 'goal' | 'next' | 'repeat' | 'restart';
   readonly prob: number;
-  readonly label: string;
+  readonly text: OutcomeText;
   /** Set when another outcome reads the same; tells which one you have. */
-  readonly note: string | null;
-  readonly nextStepId: string | null;
+  readonly note: LowJunk | null;
+  readonly nextStepId: StepId | null;
   readonly nextSituationId: string | null;
   /** Expected uses from here, restarts included. */
   readonly remaining: number;
@@ -45,11 +81,11 @@ export interface RouteOutcome {
 
 export interface RouteSituation {
   readonly id: string;
-  readonly stepId: string;
+  readonly stepId: StepId;
   readonly rarity: 0 | 1 | 2;
   readonly board: RouteBoard;
   /** Extra check needed to tell this apart from a look-alike item with another best action. */
-  readonly hint: string | null;
+  readonly hint: LowJunk | null;
   readonly materials: readonly RouteMaterial[];
   /** Expected number of times this is reached per finished item. */
   readonly visits: number;
@@ -58,10 +94,8 @@ export interface RouteSituation {
 }
 
 export interface RouteStep {
-  readonly id: string;
-  readonly name: string;
+  readonly id: StepId;
   readonly icons: readonly string[];
-  readonly why: string;
   readonly uses: number;
   readonly situations: readonly RouteSituation[];
 }
@@ -73,50 +107,62 @@ export interface RouteMap {
   readonly expectedSteps: number;
 }
 
-const ANNUL: RouteMaterial = { name: '無效石', iconPath: ICON.annul };
-const omen = (name: string, iconPath: string): RouteMaterial => ({ name: `${name}之兆`, iconPath });
+const ANNUL: RouteMaterial = { name: 'Orb of Annulment', nameZh: '無效石', iconPath: ICON.annul };
+const omen = (name: string, nameZh: string, iconPath: string): RouteMaterial => ({
+  name: `Omen of ${name}`,
+  nameZh: `${nameZh}之兆`,
+  iconPath,
+});
 const OMEN: Readonly<Record<string, RouteMaterial>> = {
-  OMEN_SINISTRAL_EXALT: omen('左旋提升', ICON.omen_sinistral_exalt),
-  OMEN_DEXTRAL_EXALT: omen('右旋提升', ICON.omen_dextral_exalt),
-  OMEN_SINISTRAL_ERASURE_CHAOS: omen('左旋抹除', ICON.omen_sinistral_erasure),
-  OMEN_DEXTRAL_ERASURE_CHAOS: omen('右旋抹除', ICON.omen_dextral_erasure),
-  OMEN_WHITTLING_CHAOS: omen('削切', ICON.omen_whittling),
-  OMEN_SINISTRAL_ANNUL: omen('左旋廢止', ICON.omen_sinistral_annul),
-  OMEN_DEXTRAL_ANNUL: omen('右旋廢止', ICON.omen_dextral_annul),
-  OMEN_LIGHT_ANNUL: omen('光明', ICON.omen_light),
-  ESSENCE_SINISTRAL_CRYST: omen('左旋結晶', ICON.omen_sinistral_cryst),
-  ESSENCE_DEXTRAL_CRYST: omen('右旋結晶', ICON.omen_dextral_cryst),
+  OMEN_SINISTRAL_EXALT: omen('Sinistral Exaltation', '左旋提升', ICON.omen_sinistral_exalt),
+  OMEN_DEXTRAL_EXALT: omen('Dextral Exaltation', '右旋提升', ICON.omen_dextral_exalt),
+  OMEN_SINISTRAL_ERASURE_CHAOS: omen('Sinistral Erasure', '左旋抹除', ICON.omen_sinistral_erasure),
+  OMEN_DEXTRAL_ERASURE_CHAOS: omen('Dextral Erasure', '右旋抹除', ICON.omen_dextral_erasure),
+  OMEN_WHITTLING_CHAOS: omen('Whittling', '削切', ICON.omen_whittling),
+  OMEN_SINISTRAL_ANNUL: omen('Sinistral Annulment', '左旋廢止', ICON.omen_sinistral_annul),
+  OMEN_DEXTRAL_ANNUL: omen('Dextral Annulment', '右旋廢止', ICON.omen_dextral_annul),
+  OMEN_LIGHT_ANNUL: omen('Light', '光明', ICON.omen_light),
+  ESSENCE_SINISTRAL_CRYST: omen('Sinistral Crystallisation', '左旋結晶', ICON.omen_sinistral_cryst),
+  ESSENCE_DEXTRAL_CRYST: omen('Dextral Crystallisation', '右旋結晶', ICON.omen_dextral_cryst),
 };
 const NECROMANCY = {
-  P: omen('左旋死靈術', 'Art/2DItems/Currency/Omens/OmenOnAbyssAddPrefixes.webp'),
-  S: omen('右旋死靈術', 'Art/2DItems/Currency/Omens/OmenOnAbyssAddSuffixes.webp'),
+  P: omen('Sinistral Necromancy', '左旋死靈術', 'Art/2DItems/Currency/Omens/OmenOnAbyssAddPrefixes.webp'),
+  S: omen('Dextral Necromancy', '右旋死靈術', 'Art/2DItems/Currency/Omens/OmenOnAbyssAddSuffixes.webp'),
 } as const;
 
-const STEP_TEXT: Readonly<Record<string, readonly [string, string]>> = {
-  NEW_BASE_TRANSMUTE: ['點蛻變', '白底隨機出一條詞，出什麼決定下一手。'],
-  AUGMENT: ['補增幅', '藍裝只有一條詞時，一定補在空著的那一側。'],
-  REGAL: ['點富豪', '藍裝變黃裝，原本的詞留著，再隨機多一條。'],
-  EXALT: ['丟崇高', '隨機補一條詞，前後綴都可能。'],
-  OMEN_SINISTRAL_EXALT: ['補前綴', '預兆保證這手只補前綴。'],
-  OMEN_DEXTRAL_EXALT: ['補後綴', '預兆保證這手只補後綴。'],
-  CHAOS: ['洗詞', '隨機拿掉一條，再隨機補一條。'],
-  OMEN_SINISTRAL_ERASURE_CHAOS: ['洗前綴', '只會拿掉前綴。後綴滿了的話，補回來的也一定是前綴。'],
-  OMEN_DEXTRAL_ERASURE_CHAOS: ['洗後綴', '只會拿掉後綴。前綴滿了的話，補回來的也一定是後綴。'],
-  OMEN_WHITTLING_CHAOS: ['削掉低階詞', '一定拿掉需求等級最低的那條，再隨機補一條。'],
-  ANNUL: ['丟無效', '隨機拿掉一條，騰出空位。'],
-  OMEN_SINISTRAL_ANNUL: ['拔前綴', '只拿掉一條前綴，後綴不動。'],
-  OMEN_DEXTRAL_ANNUL: ['拔後綴', '只拿掉一條後綴，前綴不動。'],
-  OMEN_LIGHT_ANNUL: ['清掉深淵詞', '只拿掉深淵詞，其他詞都不動。'],
-  FRACTURE: ['上破裂', '隨機鎖死一條詞。鎖對了，後面怎麼洗都不會丟。'],
-  ESSENCE_REGAL: ['上精髓', '藍裝變黃裝，而且必定拿到指定的詞。!黃裝點不下去。!'],
-  ESSENCE_PERFECT: ['上完美精髓', '隨機拿掉一條詞，換成指定的詞。只能點黃裝。'],
-  ESSENCE_SINISTRAL_CRYST: ['精髓換前綴', '預兆讓完美精髓只拿掉前綴。'],
-  ESSENCE_DEXTRAL_CRYST: ['精髓換後綴', '預兆讓完美精髓只拿掉後綴。'],
-  DESECRATE_SINISTRAL: ['揭深淵前綴', '三選一，看有沒有要的詞。'],
-  DESECRATE_DEXTRAL: ['揭深淵後綴', '三選一，看有沒有要的詞。'],
-  DESECRATE_SINISTRAL_ECHOES: ['揭深淵前綴', '三選一沒中，可以再重抽一次。'],
-  DESECRATE_DEXTRAL_ECHOES: ['揭深淵後綴', '三選一沒中，可以再重抽一次。'],
-};
+export const STEP_IDS = [
+  'NEW_BASE_TRANSMUTE',
+  'AUGMENT',
+  'REGAL',
+  'EXALT',
+  'OMEN_SINISTRAL_EXALT',
+  'OMEN_DEXTRAL_EXALT',
+  'CHAOS',
+  'OMEN_SINISTRAL_ERASURE_CHAOS',
+  'OMEN_DEXTRAL_ERASURE_CHAOS',
+  'OMEN_WHITTLING_CHAOS',
+  'ANNUL',
+  'OMEN_SINISTRAL_ANNUL',
+  'OMEN_DEXTRAL_ANNUL',
+  'OMEN_LIGHT_ANNUL',
+  'FRACTURE',
+  'ESSENCE_REGAL',
+  'ESSENCE_PERFECT',
+  'ESSENCE_SINISTRAL_CRYST',
+  'ESSENCE_DEXTRAL_CRYST',
+  'DESECRATE_SINISTRAL',
+  'DESECRATE_DEXTRAL',
+  'DESECRATE_SINISTRAL_ECHOES',
+  'DESECRATE_DEXTRAL_ECHOES',
+] as const;
+export type StepId = (typeof STEP_IDS)[number];
+
+function stepOf(action: string): StepId {
+  const { base } = splitAction(action);
+  const id = STEP_IDS.find((s) => s === base);
+  if (!id) throw new Error(`No route step for action ${action}`);
+  return id;
+}
 
 function splitAction(action: string): { base: string; targetIdx: number } {
   const [head, idx] = action.split(':');
@@ -133,21 +179,23 @@ export function actionMaterials(
   const lead = OMEN[base] ? [OMEN[base]] : [];
   const { family, tier } = parseTieredAction(action);
   if (family) {
-    return [...lead, { name: TIER_PREFIX_ZH[tier] + ORB_BASE_ZH[family], iconPath: ICON[family] }];
+    const name = TIER_PREFIX_EN[tier] + ORB_BASE_EN[family];
+    return [...lead, { name, nameZh: TIER_PREFIX_ZH[tier] + ORB_BASE_ZH[family], iconPath: ICON[family] }];
   }
-  if (base === 'FRACTURE') return [{ name: '破裂石', iconPath: ICON.fracture }];
+  if (base === 'FRACTURE') return [{ name: 'Fracturing Orb', nameZh: '破裂石', iconPath: ICON.fracture }];
   if (base.endsWith('ANNUL')) return [...lead, ANNUL];
   if (base.startsWith('ESSENCE')) {
     const name = ctx.targets[targetIdx].essence?.name;
-    return [...lead, { name: getEssenceNameZh(name), iconPath: getEssenceIconPath(name) }];
+    return [...lead, { name: name ?? 'Essence', nameZh: getEssenceNameZh(name), iconPath: getEssenceIconPath(name) }];
   }
   if (base.startsWith('DESECRATE')) {
     const c = getStateCountsC(st, ctx.targets);
     const out: RouteMaterial[] = [];
     // With both sides open the bone picks a side at random unless an omen fixes it.
     if (c.p < ctx.maxP && c.s < ctx.maxS) out.push(NECROMANCY[ctx.targets[targetIdx].side]);
-    if (base.endsWith('ECHOES')) out.push(omen('深淵迴響', ICON.omen_abyssal_echoes));
-    out.push({ name: ctx.profile.abyssBone.nameZh, iconPath: ctx.profile.abyssBone.iconPath });
+    if (base.endsWith('ECHOES')) out.push(omen('Abyssal Echoes', '深淵迴響', ICON.omen_abyssal_echoes));
+    const { name, nameZh, iconPath } = ctx.profile.abyssBone;
+    out.push({ name, nameZh, iconPath });
     return out;
   }
   return [];
@@ -155,33 +203,29 @@ export function actionMaterials(
 
 function boardOf(st: LevelCState, ctx: ResolvedGoalContext): RouteBoard {
   const side = (s: 'P' | 'S'): RouteSlot[] => {
-    const word = s === 'P' ? '前綴' : '後綴';
     const out: RouteSlot[] = [];
     for (const t of ctx.targets) {
       if (t.side !== s || (st.mask & (1 << t.idx)) === 0) continue;
-      out.push({ kind: st.fracId === t.idx ? 'locked' : 'hit', label: t.label });
+      out.push({ kind: st.fracId === t.idx ? 'locked' : 'hit', target: t.idx });
     }
     let junk = s === 'P' ? st.lowP + st.highP : st.lowS + st.highS;
     for (const t of ctx.targets) {
       if (ctx.blockerSide[t.idx] !== s || (st.blk & (1 << t.idx)) === 0) continue;
-      out.push({ kind: 'blocker', label: `卡住${t.label}的同類詞` });
+      out.push({ kind: 'blocker', target: t.idx });
       junk--;
     }
     if (fracJunkOf(st.fracId)?.side === s) {
-      out.push({ kind: 'lockedJunk', label: `雜詞${word}` });
+      out.push({ kind: 'lockedJunk', side: s });
       junk--;
     }
     const abyss = desJunkOf(st.desSlot);
     if (abyss?.side === s && junk > 0) {
-      out.push({
-        kind: 'abyssJunk',
-        label: abyss.jams >= 0 ? `深淵雜詞，卡住${ctx.targets[abyss.jams].label}` : '深淵雜詞',
-      });
+      out.push({ kind: 'abyssJunk', blocks: abyss.jams >= 0 ? abyss.jams : null });
       junk--;
     }
-    for (; junk > 0; junk--) out.push({ kind: 'junk', label: `雜詞${word}` });
+    for (; junk > 0; junk--) out.push({ kind: 'junk', side: s });
     const room = st.rarity === 2 ? (s === 'P' ? ctx.maxP : ctx.maxS) : 1;
-    while (out.length < room) out.push({ kind: 'empty', label: `空${word}` });
+    while (out.length < room) out.push({ kind: 'empty', side: s });
     return out;
   };
   return { prefixes: side('P'), suffixes: side('S') };
@@ -190,28 +234,25 @@ function boardOf(st: LevelCState, ctx: ResolvedGoalContext): RouteBoard {
 const lowJunk = (st: LevelCState) => st.lowP + st.lowS - (fracJunkOf(st.fracId)?.isLow ? 1 : 0);
 
 /** Junk below this level is what Omen of Whittling would remove first, so it can change the plan. */
-function lowJunkHint(counts: readonly number[], ctx: ResolvedGoalContext): string {
-  const lo = Math.min(...counts);
-  const hi = Math.max(...counts);
-  return `沒鎖的雜詞裡，需求等級低於 ${ctx.whittleRefReq} 的有 ${lo === hi ? lo : `${lo}–${hi}`} 條`;
+function lowJunkHint(counts: readonly number[], ctx: ResolvedGoalContext): LowJunk {
+  return { below: ctx.whittleRefReq, min: Math.min(...counts), max: Math.max(...counts) };
 }
 
 const lookOf = (st: LevelCState) =>
   [st.rarity, st.mask, st.lowP + st.highP, st.lowS + st.highS, st.blk, fracJunkOf(st.fracId)?.side ?? st.fracId, st.desSlot].join('.');
 
-function outcomeLabel(
-  base: string,
+function outcomeOf(
+  base: StepId,
   from: LevelCState,
   to: LevelCState,
   ctx: ResolvedGoalContext
-): { label: string; tone: RouteOutcome['tone'] } {
-  const names = (bits: number) =>
-    ctx.targets.filter((t) => bits & (1 << t.idx)).map((t) => `{${t.label}}`).join('、');
-  if (to.fracId === FRAC_DEAD) return { label: '鎖到擋住目標的詞', tone: 'loss' };
+): { text: OutcomeText; tone: RouteOutcome['tone'] } {
+  const targetsIn = (bits: number) => ctx.targets.filter((t) => bits & (1 << t.idx)).map((t) => t.idx);
+  if (to.fracId === FRAC_DEAD) return { text: { type: 'lockedBlocker' }, tone: 'loss' };
   if (from.fracId === -1 && to.fracId !== -1) {
     return to.fracId < 100
-      ? { label: `鎖到 ${names(1 << to.fracId)}`, tone: 'good' }
-      : { label: `鎖到沒用的${fracJunkOf(to.fracId)?.side === 'P' ? '前綴' : '後綴'}`, tone: 'loss' };
+      ? { text: { type: 'lockedTarget', target: to.fracId }, tone: 'good' }
+      : { text: { type: 'lockedJunk', side: fracJunkOf(to.fracId)?.side ?? 'S' }, tone: 'loss' };
   }
   const gained = to.mask & ~from.mask;
   const lost = from.mask & ~to.mask;
@@ -219,27 +260,31 @@ function outcomeLabel(
   const freed = from.blk & ~to.blk & ~gained;
   const dP = to.lowP + to.highP - from.lowP - from.highP;
   const dS = to.lowS + to.highS - from.lowS - from.highS;
-  const added = dP > 0 ? '前綴' : dS > 0 ? '後綴' : null;
-  const removed = dP < 0 ? '前綴' : dS < 0 ? '後綴' : null;
+  const added = dP > 0 ? 'P' : dS > 0 ? 'S' : null;
+  const removed = dP < 0 ? 'P' : dS < 0 ? 'S' : null;
+  const isAbyss = base.startsWith('DESECRATE');
 
-  if (gained && lost) return { label: `出 ${names(gained)}，但洗掉 ${names(lost)}`, tone: 'loss' };
+  if (gained && lost) {
+    return { text: { type: 'gainedAndLost', gained: targetsIn(gained), lost: targetsIn(lost) }, tone: 'loss' };
+  }
   if (gained) {
-    const verb = base.startsWith('ESSENCE') ? '必定拿到' : base.startsWith('DESECRATE') ? '揭到' : '出';
-    return { label: `${verb} ${names(gained)}${removed ? `，換掉一條${removed}雜詞` : ''}`, tone: 'good' };
+    const via = base.startsWith('ESSENCE') ? 'essence' : isAbyss ? 'abyss' : 'roll';
+    return { text: { type: 'gained', via, gained: targetsIn(gained), replaced: removed }, tone: 'good' };
   }
-  if (lost && jammed) return { label: `洗掉 ${names(lost)}，補回一條同類但不合格的詞`, tone: 'loss' };
-  if (jammed) return { label: `出 ${names(jammed)} 的同類詞，但不合格，位子被卡住`, tone: 'loss' };
-  if (freed && !lost) return { label: `拿掉卡住 ${names(freed)} 的同類詞`, tone: 'good' };
-  if (lost) return { label: `洗掉 ${names(lost)}${added ? `，補回沒用的${added}` : ''}`, tone: 'loss' };
-  const jams = desJunkOf(to.desSlot)?.jams ?? -1;
-  if (base.startsWith('DESECRATE') && jams >= 0) {
-    return { label: `沒揭到，拿到會卡住 ${names(1 << jams)} 的深淵雜詞`, tone: 'loss' };
+  if (lost && jammed) return { text: { type: 'lostToBlocker', lost: targetsIn(lost) }, tone: 'loss' };
+  if (jammed) return { text: { type: 'blocked', targets: targetsIn(jammed) }, tone: 'loss' };
+  if (freed && !lost) return { text: { type: 'unblocked', targets: targetsIn(freed) }, tone: 'good' };
+  if (lost) return { text: { type: 'lost', lost: targetsIn(lost), added }, tone: 'loss' };
+  if (isAbyss) {
+    const blocks = desJunkOf(to.desSlot)?.jams ?? -1;
+    return blocks >= 0
+      ? { text: { type: 'abyssMissed', blocks }, tone: 'loss' }
+      : { text: { type: 'abyssMissed', blocks: null }, tone: 'neutral' };
   }
-  if (base.startsWith('DESECRATE')) return { label: '沒揭到，只能先拿一條深淵雜詞', tone: 'neutral' };
-  if (base.endsWith('ANNUL')) return { label: `拿掉一條${removed ?? ''}雜詞`, tone: 'good' };
-  if (added && removed) return { label: `${removed}雜詞換成${added}雜詞`, tone: 'neutral' };
-  if (added) return { label: `出沒用的${added}`, tone: 'neutral' };
-  return { label: '還是雜詞', tone: 'neutral' };
+  if (base.endsWith('ANNUL')) return { text: { type: 'removedJunk', side: removed }, tone: 'good' };
+  if (added && removed) return { text: { type: 'swappedJunk', removed, added }, tone: 'neutral' };
+  if (added) return { text: { type: 'addedJunk', side: added }, tone: 'neutral' };
+  return { text: { type: 'stillJunk' }, tone: 'neutral' };
 }
 
 /**
@@ -343,7 +388,7 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution): RouteMap 
   const actionOf = (s: number) => graph.actionsByState[s][sol.policy[s]];
 
   // One situation = items that look alike to the player and share the best action.
-  interface Draft { id: string; stepId: string; action: string; states: number[] }
+  interface Draft { id: string; stepId: StepId; action: string; states: number[] }
   const drafts = new Map<string, Draft>();
   const situationOf = new Map<number, string>();
   const actionsByLook = new Map<string, Set<string>>();
@@ -354,14 +399,14 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution): RouteMap 
     (actionsByLook.get(look) ?? actionsByLook.set(look, new Set()).get(look)!).add(action);
     if (actionOf(s).isRestart) continue;
     const id = `${look}|${action}`;
-    const draft = drafts.get(id) ?? { id, stepId: splitAction(action).base, action, states: [] };
+    const draft = drafts.get(id) ?? { id, stepId: stepOf(action), action, states: [] };
     draft.states.push(s);
     drafts.set(id, draft);
     situationOf.set(s, id);
   }
 
   const shopping = new Map<string, RouteMaterial & { count: number }>();
-  const steps = new Map<string, { situations: RouteSituation[]; uses: number; time: number }>();
+  const steps = new Map<StepId, { situations: RouteSituation[]; uses: number; time: number }>();
 
   for (const d of drafts.values()) {
     const weight = d.states.reduce((a, s) => a + visits[s], 0);
@@ -373,7 +418,7 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution): RouteMap 
       for (let i = 0; i < act.targets.length; i++) {
         const t = act.targets[i];
         const prob = (act.probs[i] * visits[s]) / weight;
-        const text = outcomeLabel(d.stepId, graph.states[s], graph.states[t], ctx);
+        const { text, tone } = outcomeOf(d.stepId, graph.states[s], graph.states[t], ctx);
         const nextSituationId = situationOf.get(t) ?? null;
         const kind = graph.isGoal[t]
           ? 'goal'
@@ -382,16 +427,16 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution): RouteMap 
           : nextSituationId === null
           ? 'restart'
           : 'next';
-        const key = `${text.label}|${kind}|${nextSituationId}`;
+        const key = `${JSON.stringify(text)}|${kind}|${nextSituationId}`;
         const prev = merged.get(key);
         const total = (prev?.prob ?? 0) + prob;
         lows.set(key, [...(lows.get(key) ?? []), lowJunk(graph.states[t])]);
         merged.set(key, {
           id: `${d.id}>${key}`,
-          tone: kind === 'goal' ? 'good' : kind === 'restart' ? 'brick' : text.tone,
+          tone: kind === 'goal' ? 'good' : kind === 'restart' ? 'brick' : tone,
           kind,
           prob: total,
-          label: text.label,
+          text,
           note: null,
           nextStepId: nextSituationId ? drafts.get(nextSituationId)!.stepId : null,
           nextSituationId,
@@ -400,8 +445,9 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution): RouteMap 
       }
     }
 
+    const sameText = (a: RouteOutcome, b: RouteOutcome) => JSON.stringify(a.text) === JSON.stringify(b.text);
     const outcomes = [...merged].map(([key, o]) =>
-      [...merged.values()].some((x) => x !== o && x.label === o.label)
+      [...merged.values()].some((x) => x !== o && sameText(x, o))
         ? { ...o, note: lowJunkHint(lows.get(key)!, ctx) }
         : o
     );
@@ -412,7 +458,7 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution): RouteMap 
       shopping.set(m.name, { ...m, count: (prev?.count ?? 0) + weight * bases });
     }
 
-    let hint: string | null = null;
+    let hint: LowJunk | null = null;
     if ((actionsByLook.get(lookOf(st))?.size ?? 0) > 1) {
       hint = lowJunkHint(d.states.map((s) => lowJunk(graph.states[s])), ctx);
     }
@@ -441,8 +487,6 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution): RouteMap 
         const situations = s.situations.sort((a, b) => b.visits - a.visits);
         return {
           id,
-          name: STEP_TEXT[id]?.[0] ?? id,
-          why: STEP_TEXT[id]?.[1] ?? '',
           icons: situations[0].materials.map((m) => m.iconPath),
           uses: s.uses,
           situations,

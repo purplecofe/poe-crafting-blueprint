@@ -313,16 +313,30 @@ async function loadRePoEJson(filename) {
   return { data: await res.json(), source: url };
 }
 
-const ELEMENT_ZH = {
-  fire: '火焰',
-  cold: '冰冷',
-  lightning: '閃電',
-  chaos: '混沌',
-  physical: '物理',
+// Wording for stats PoE2DB prints as raw ids. Its English and Chinese pages leave the same ones raw.
+const IMPLICIT_WORDS = {
+  zh: {
+    elements: { fire: '火焰', cold: '冰冷', lightning: '閃電', chaos: '混沌', physical: '物理' },
+    converted: (n, el) => `基礎傷害 ${n}% 轉為${el}傷害`,
+    smallRadius: '範圍：小',
+    adds: (min, max, el) => `附加 ${min}–${max} ${el}傷害`,
+    addsUpTo: (max, el) => `附加最多 ${max} ${el}傷害`,
+    addsAtLeast: (min, el) => `附加最少 ${min} ${el}傷害`,
+  },
+  en: {
+    elements: { fire: 'Fire', cold: 'Cold', lightning: 'Lightning', chaos: 'Chaos', physical: 'Physical' },
+    converted: (n, el) => `${n}% of base damage is ${el} Damage`,
+    smallRadius: 'Radius: Small',
+    adds: (min, max, el) => `Adds ${min} to ${max} ${el} Damage`,
+    addsUpTo: (max, el) => `Adds up to ${max} ${el} Damage`,
+    addsAtLeast: (min, el) => `Adds at least ${min} ${el} Damage`,
+  },
 };
 
-function cleanImplicitZh(raw) {
+function cleanImplicit(raw, lang) {
   if (!raw) return undefined;
+  const words = IMPLICIT_WORDS[lang];
+  const elementName = (id) => words.elements[id.toLowerCase()] ?? id;
   const parts = String(raw)
     .split(/\s*\/\s*/)
     .map((p) => p.trim())
@@ -334,8 +348,7 @@ function cleanImplicitZh(raw) {
   for (const part of parts) {
     const convMatch = part.match(/^local weapon implicit hidden %\s*base damage is\s*(\w+)\s*\[(\d+)\]/i);
     if (convMatch) {
-      const el = ELEMENT_ZH[convMatch[1].toLowerCase()] ?? convMatch[1];
-      out.push(`基礎傷害 ${convMatch[2]}% 轉為${el}傷害`);
+      out.push(words.converted(convMatch[2], elementName(convMatch[1])));
       continue;
     }
     const addMatch = part.match(/^local weapon implicit hidden added\s*(minimum|maximum)\s*(\w+)\s*damage\s*\[(\d+)\]/i);
@@ -352,7 +365,7 @@ function cleanImplicitZh(raw) {
       continue;
     }
     if (/^local jewel effect base radius\s*\[1000\]$/i.test(part)) {
-      out.push('範圍：小');
+      out.push(words.smallRadius);
       continue;
     }
     if (/^local level requirement override\s*\[\d+\]$/i.test(part)) {
@@ -362,13 +375,13 @@ function cleanImplicitZh(raw) {
   }
 
   for (const [elem, { minimum, maximum }] of addedDmg) {
-    const el = ELEMENT_ZH[elem] ?? elem;
+    const el = elementName(elem);
     if (minimum !== undefined && maximum !== undefined) {
-      out.push(`附加 ${minimum}–${maximum} ${el}傷害`);
+      out.push(words.adds(minimum, maximum, el));
     } else if (maximum !== undefined) {
-      out.push(`附加最多 ${maximum} ${el}傷害`);
+      out.push(words.addsUpTo(maximum, el));
     } else if (minimum !== undefined) {
-      out.push(`附加最少 ${minimum} ${el}傷害`);
+      out.push(words.addsAtLeast(minimum, el));
     }
   }
 
@@ -386,6 +399,37 @@ function cleanModTextZh(raw) {
     .map((p) => p.trim())
     .filter(Boolean);
   return parts.join(' / ');
+}
+
+/** PoE2DB English in RePoE's typography. */
+const hyphenate = (text) => text.replace(/[–—]/g, '-');
+
+/** The game wraps some long sentences; ' / ' should only separate modifiers. */
+const unwrap = (text) => text.replace(/ \/ (?=[a-z])/g, ' ').replace(/\b(on|that|an?|to|of|the|with|for) \/ /g, '$1 ');
+
+/** PoE2DB English for a modifier RePoE describes only in part, or '' if it adds nothing. */
+function fullerEnglish(poe2dbText) {
+  const text = hyphenate(poe2dbText)
+    .replace(/\s*\/\s*local jewel effect base radius\s*\[\d+\]/gi, '')
+    .replace(/minion area of effect \+%\s*\[(\d+)\s*,\s*(\d+)\]/gi, ' / Minions have ($1-$2)% increased Area of Effect')
+    .split(/\s*\/\s*/)
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .join(' / ');
+  return /Passive Skills in Radius also grant|^Minions have .* \/ Minions have .* Area of Effect$/.test(text) ? text : '';
+}
+
+/**
+ * English for the implicit PoE2DB shows in Chinese. Several bases share a name and PoE2DB lists one page for
+ * them, so RePoE's own text wins when it describes something else.
+ */
+function implicitEnglish(poe2dbText, implicitIds, rawMods) {
+  const own = implicitIds.map((id) => cleanModText(rawMods[id]?.text)).filter(Boolean).join(' / ');
+  if (!poe2dbText) return own || undefined;
+  const ownLines = new Set(own.split(' / ').map(modTextKey));
+  const lines = poe2dbText.split(' / ');
+  const onlyOnPoE2DB = /charm slot|^grants skill|base damage|^adds .* damage$|^radius:/i;
+  return !own || lines.some((l) => ownLines.has(modTextKey(l)) || onlyOnPoE2DB.test(l)) ? hyphenate(poe2dbText) : own;
 }
 
 /** Modifier text reduced to what identifies it, so RePoE and PoE2DB wording can be compared. */
@@ -437,12 +481,17 @@ function addUnique(map, key, entry) {
 function parsePoE2DBWeaponPage(html, enHtml, slug) {
   const baseByNormSlug = new Map();
   const baseByIcon = new Map();
-  const modByGroup = new Map(); // key: `${domain}|${side}|${group}` -> [{ level, nameZh, textZh, enKey, spawnTags }]
+  const modByGroup = new Map(); // key: `${domain}|${side}|${group}` -> [{ level, nameZh, textZh, textEn, enKey, spawnTags }]
   let modCount = 0;
 
   // 1. Parse base item cards in HTML
   const cardRx =
     /<img[^>]*src="https:\/\/cdn\.poe2db\.tw\/image\/([^"]+\.webp)"[^>]*>\s*<\/a><\/div><div class="flex-grow-1 ms-2"><a class="whiteitem[^"]*"[^>]*href="([^"#?]+)"[^>]*>([^<]+)<\/a>([\s\S]{0,1600}?)(?=<div class="col"|<\/section|<div class="tab-pane|<div class="d-flex mt-|$)/gi;
+  const implicitEnBySlug = new Map();
+  for (const card of (enHtml ?? '').matchAll(cardRx)) {
+    const imp = card[4].match(/<div class="implicitMod">([\s\S]*?)<\/div>/i);
+    if (imp) implicitEnBySlug.set(normKey(decodeURIComponent(card[2].trim())), cleanImplicit(stripHtml(imp[1]), 'en'));
+  }
   let m;
   while ((m = cardRx.exec(html)) !== null) {
     const iconPath = m[1].trim();
@@ -450,8 +499,8 @@ function parsePoE2DBWeaponPage(html, enHtml, slug) {
     const nameZh = stripHtml(m[3]);
     const body = m[4];
     const impMatch = body.match(/<div class="implicitMod">([\s\S]*?)<\/div>/i);
-    const implicitZh = impMatch ? cleanImplicitZh(stripHtml(impMatch[1])) : undefined;
-    const entry = { nameZh, implicitZh, slug: baseSlug, iconPath };
+    const implicitZh = impMatch ? cleanImplicit(stripHtml(impMatch[1]), 'zh') : undefined;
+    const entry = { nameZh, implicitZh, implicitEn: implicitEnBySlug.get(normKey(baseSlug)), slug: baseSlug, iconPath };
     baseByNormSlug.set(normKey(baseSlug), entry);
     baseByIcon.set(iconPath.toLowerCase(), entry);
   }
@@ -487,6 +536,7 @@ function parsePoE2DBWeaponPage(html, enHtml, slug) {
         level: Number(item.Level || 0),
         nameZh,
         textZh,
+        textEn: english ? stripHtml(english[i].str || '') : '',
         enKey: english ? modTextKey(stripHtml(english[i].str || '')) : '',
         spawnTags: Array.isArray(item.spawn_no) ? item.spawn_no : [],
       };
@@ -753,6 +803,11 @@ async function main() {
       hit?.implicitZh ??
       (b.item_class === 'Jewel' && tags.includes('radius_jewel') ? '範圍：小' : undefined);
 
+    const implicitEn =
+      b.item_class === 'Jewel' && tags.includes('radius_jewel')
+        ? IMPLICIT_WORDS.en.smallRadius
+        : implicitEnglish(hit?.implicitEn, b.implicits ?? [], rawMods);
+
     bases.push({
       id,
       name: b.name,
@@ -766,6 +821,7 @@ async function main() {
       ...(properties ? { properties } : {}),
       ...(requirements ? { requirements } : {}),
       ...(implicitZh ? { implicitZh } : {}),
+      ...(implicitEn ? { implicitEn: unwrap(implicitEn) } : {}),
       ...(defenceArchetype ? { defenceArchetype } : {}),
       ...(isRuneforged ? { isRuneforged: true } : {}),
     });
@@ -787,7 +843,7 @@ async function main() {
       if (!html) return;
       const t = (html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || ['', ''])[1].split(' - ')[0].trim();
       const impMatch = html.match(/<div class="implicitMod">([\s\S]*?)<\/div>/i);
-      const implicitZh = impMatch ? cleanImplicitZh(stripHtml(impMatch[1])) : undefined;
+      const implicitZh = impMatch ? cleanImplicit(stripHtml(impMatch[1]), 'zh') : undefined;
       if (t && !/^[\x00-\x7F]+$/.test(t)) {
         directHits.set(name, { nameZh: t, implicitZh });
       }
@@ -833,6 +889,7 @@ async function main() {
   for (const def of WEAPON_CLASS_DEFS) {
     const repBase = pickRepresentativeBase(bases, def.id);
     weaponClassMeta[def.id] = {
+      name: def.slug.replace(/_/g, ' '),
       nameZh: def.nameZh,
       slug: def.slug,
       macro: def.macro,
@@ -905,7 +962,8 @@ async function main() {
       groups,
       primaryGroup,
       requiredLevel,
-      text: cleanedText,
+      stats: (m.stats ?? []).map((s) => s.id).sort(),
+      text: unwrap(fullerEnglish(hit?.textEn ?? '') || cleanedText),
       ...(hit?.textZh ? { textZh: hit.textZh } : {}),
       spawnWeights: relevantWeights,
     });
@@ -983,6 +1041,9 @@ async function main() {
     });
   }
 
+  // Show an implicit in both languages or in neither.
+  for (const b of bases) if (!b.implicitZh) delete b.implicitEn;
+
   for (const k of Object.keys(currencies)) {
     currencies[k].sort((a, b) => a.name.localeCompare(b.name));
   }
@@ -1018,6 +1079,8 @@ async function main() {
   console.log(`  Mods: ${mods.length} (item=${itemModCount}, desecrated=${desecratedModCount}) | sameTextZh=${exactModZh}, guessedZh=${fallbackModZh}, totalZh=${exactModZh + fallbackModZh}/${mods.length}`);
   console.log(`  GroupLabelsZh: ${Object.keys(autoGroupLabelsZh).length}`);
   console.log(`  Currencies: total=${allCurrEntries.length} | nameZh=${currZhCount}/${allCurrEntries.length} | icon=${currIconCount}/${allCurrEntries.length}`);
+  const oneLanguage = bases.filter((b) => b.implicitZh && !b.implicitEn).map((b) => b.name);
+  if (oneLanguage.length > 0) console.log(`  Implicit has no English (${oneLanguage.length}):`, oneLanguage.slice(0, 20));
   const stillMissingBases = bases.filter((b) => b.nameZh === b.name).map((b) => `${b.itemClass}: ${b.name}`);
   if (stillMissingBases.length > 0) {
     console.log(`  Still English bases (${stillMissingBases.length}):`, stillMissingBases.slice(0, 20));

@@ -1,3 +1,4 @@
+import { AppError } from '../errors';
 import {
   ALL_MIN_MOD_LEVELS,
   enabledOrbTiers,
@@ -121,15 +122,15 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
   const maxS = profile.maxSuffixes;
   const maxTotal = maxP + maxS;
   if (goal.targets.length === 0) {
-    throw new Error('請至少選擇 1 條目標詞綴。');
+    throw new AppError({ code: 'noTargets' });
   }
   if (goal.targets.length > maxTotal) {
-    throw new Error(`目標詞綴數量最多為 ${maxTotal} 條（${maxP} 前綴 + ${maxS} 後綴）。`);
+    throw new AppError({ code: 'tooManyTargets', max: maxTotal, maxP, maxS });
   }
   const pCount = goal.targets.filter((t) => t.side === 'P').length;
   const sCount = goal.targets.filter((t) => t.side === 'S').length;
   if (pCount > maxP || sCount > maxS) {
-    throw new Error(`詞綴槽位超限：前綴 ${pCount}/${maxP}，後綴 ${sCount}/${maxS}。`);
+    throw new AppError({ code: 'sidesOverfull', used: { P: pCount, S: sCount }, maxP, maxS });
   }
 
   const targets: ResolvedTarget[] = goal.targets.map((spec, idx) => {
@@ -146,9 +147,7 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
     });
 
     if (matchingMods.length === 0) {
-      throw new Error(
-        `目標「${spec.label}」在 ${pool.base.name} (ilvl ${pool.ilvl}) 詞綴池中無符合條件的詞綴（可能被基底標籤排除或等級不足）。`
-      );
+      throw new AppError({ code: 'targetNotInPool', target: idx, baseName: pool.base.name, ilvl: pool.ilvl });
     }
 
     const matchingIds = new Set(matchingMods.map((m) => m.id));
@@ -473,7 +472,7 @@ function normalizeTransitions(list: readonly RawOutcome[]) {
     else map.set(key, { state: item.state, key, prob: item.prob });
   }
   if (Math.abs(sum - 1) > 1e-6) {
-    throw new Error(`轉移機率總和異常: ${sum}`);
+    throw new AppError({ code: 'badProbabilities', sum });
   }
   const inv = 1 / sum;
   const out = [];

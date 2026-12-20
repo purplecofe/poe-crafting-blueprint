@@ -1,0 +1,231 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import ts from 'typescript';
+import { describe, expect, it } from 'vitest';
+import { WEAPON_ESSENCES } from '../src/data/essences';
+import { resolveWeaponPool } from '../src/data/loader';
+import { ABYSS_BONES, getItemProfile, type MacroCategory } from '../src/data/types';
+import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
+import { errorDetail, type ErrorDetail } from '../src/errors';
+import { WORDS } from '../src/i18n';
+import { pickLocale, type Locale } from '../src/i18n/locale';
+import { STEP_IDS, extractRouteMap, type OutcomeText, type RouteMaterial, type RouteSlot } from '../src/solver/routeMap';
+import { buildKinds, clashWith, defaultMinReq, matchesSearch, toTarget, type AffixKind } from '../src/ui/affixes';
+import { dataset, solveGoal } from './fixtures';
+
+const CJK = /[\p{Script=Han}\u3000-\u303f]/u;
+const LOCALES: readonly Locale[] = ['zh', 'en'];
+const numbers = (s: string) => (s.replace(/[–—]/g, '-').match(/\d+(?:\.\d+)?/g) ?? []).sort();
+
+const basesByClass = dataset.weaponClasses.map((c) =>
+  dataset.bases.filter((b) => b.itemClass === c && !b.isRuneforged).reduce((a, b) => (b.dropLevel > a.dropLevel ? b : a))
+);
+const kindsOf = (baseId: string) => buildKinds(resolveWeaponPool(dataset, baseId, 82, DEFAULT_COMMUNITY_OVERLAY));
+
+/** One goal per item category, mixing every source of modifiers the category has. */
+const goals = (['weapon', 'armour', 'offhand', 'accessory', 'jewel'] satisfies MacroCategory[]).map((macro) => {
+  const base = basesByClass.find((b) => getItemProfile(b.itemClass).macro === macro)!;
+  const chosen: AffixKind[] = [];
+  for (const source of ['roll', 'abyss', 'essence'] as const) {
+    const next = kindsOf(base.id).find((k) => k.source === source && !clashWith(k, chosen, getItemProfile(base.itemClass)));
+    if (next) chosen.push(next);
+  }
+  return { macro, base, chosen };
+});
+
+describe('both languages describe the same route', () => {
+  const materials = new Map<string, RouteMaterial>();
+  for (const { macro, base, chosen } of goals) {
+    it(`${macro}: ${base.name}`, () => {
+      const { graph, sol } = solveGoal({
+        id: '', title: '', description: '', baseId: base.id, ilvl: 82, targets: chosen.map((k) => toTarget(k, defaultMinReq(k))),
+      });
+      const map = extractRouteMap(graph, sol);
+      // Solving never sees a language, so one route is worded twice.
+      expect(JSON.stringify(map).replaceAll(/"nameZh":"[^"]*"/g, '')).not.toMatch(CJK);
+      const say = (locale: Locale) => {
+        const { m, nameOf } = WORDS[locale];
+        const name = (i: number) => chosen[i].label[locale];
+        return [
+          ...map.shopping.map(nameOf),
+          ...map.steps.flatMap((s) => [
+            ...m.steps[s.id],
+            ...s.situations.flatMap((x) => [
+              m.use(x.materials.map(nameOf)),
+              ...[...x.board.prefixes, ...x.board.suffixes].map((q) => m.slot(q, name)),
+              ...(x.hint ? [m.lowJunk(x.hint)] : []),
+              ...x.outcomes.flatMap((o) => [m.outcome(o.text, name), ...(o.note ? [m.lowJunk(o.note)] : [])]),
+            ]),
+          ]),
+        ];
+      };
+      const [zh, en] = LOCALES.map(say);
+      expect(en).toHaveLength(zh.length);
+      zh.forEach((text, i) => {
+        expect(text).toMatch(CJK);
+        expect(en[i], text).toMatch(/[a-z]/i);
+        expect(en[i], text).not.toMatch(CJK);
+        expect(en[i] + text).not.toMatch(/undefined|null|NaN|\[object/);
+      });
+      for (const x of map.shopping) materials.set(x.name, x);
+    }, 60000);
+  }
+
+  it('names materials as the game data does', () => {
+    const official = new Map(Object.values(dataset.currencies).flat().map((c) => [c.name, c.nameZh]));
+    expect(materials.size).toBeGreaterThan(5);
+    for (const x of [...materials.values(), ...Object.values(ABYSS_BONES), ...WEAPON_ESSENCES]) {
+      expect(official.get(x.name), x.name).toBe(x.nameZh);
+    }
+  });
+
+  it('words every kind of result, slot and error', () => {
+    const sides = ['P', 'S'] as const;
+    const outcomes: OutcomeText[] = [
+      { type: 'lockedBlocker' },
+      { type: 'lockedTarget', target: 0 },
+      { type: 'gainedAndLost', gained: [0, 1], lost: [2] },
+      ...(['roll', 'essence', 'abyss'] as const).flatMap((via) =>
+        [null, ...sides].map((replaced) => ({ type: 'gained' as const, via, gained: [0], replaced }))
+      ),
+      { type: 'lostToBlocker', lost: [0] },
+      { type: 'blocked', targets: [0] },
+      { type: 'unblocked', targets: [0] },
+      ...[null, ...sides].map((added) => ({ type: 'lost' as const, lost: [0], added })),
+      { type: 'abyssMissed', blocks: null },
+      { type: 'abyssMissed', blocks: 0 },
+      ...[null, ...sides].map((side) => ({ type: 'removedJunk' as const, side })),
+      { type: 'swappedJunk', removed: 'P', added: 'S' },
+      ...sides.flatMap((side) => [{ type: 'addedJunk' as const, side }, { type: 'lockedJunk' as const, side }]),
+      { type: 'stillJunk' },
+    ];
+    const slots: RouteSlot[] = [
+      { kind: 'hit', target: 0 },
+      { kind: 'blocker', target: 0 },
+      ...sides.flatMap((side) => [{ kind: 'junk' as const, side }, { kind: 'empty' as const, side }]),
+      { kind: 'abyssJunk', blocks: null },
+      { kind: 'abyssJunk', blocks: 0 },
+    ];
+    const errors: ErrorDetail[] = [
+      { code: 'badDataset', field: 'x' }, { code: 'datasetIncomplete' }, { code: 'unknownBase', baseId: 'x' }, { code: 'noTargets' },
+      { code: 'tooManyTargets', max: 4, maxP: 2, maxS: 2 },
+      { code: 'sidesOverfull', used: { P: 3, S: 0 }, maxP: 2, maxS: 2 },
+      { code: 'targetNotInPool', target: 0, baseName: 'x', ilvl: 1 },
+      { code: 'tooManyStates', max: 1 }, { code: 'unreachable' }, { code: 'badProbabilities', sum: 2 }, { code: 'notSolvedYet' }, { code: 'workerCrashed' },
+    ];
+    for (const locale of LOCALES) {
+      const { m } = WORDS[locale];
+      const name = (i: number) => `T${i}`;
+      const said = [
+        ...outcomes.map((o) => m.outcome(o, name)),
+        ...slots.map((s) => m.slot(s, name)),
+        ...errors.map((e) => m.error(e, name)),
+      ];
+      expect(new Set(said).size, 'two situations read the same').toBe(said.length);
+      for (const text of said) expect(CJK.test(text), text).toBe(locale === 'zh' && text !== 'T0');
+    }
+    expect(WORDS.zh.m.error(errors[5], String)).toContain('前綴 3/2');
+    expect(WORDS.en.m.outcome(outcomes[2], (i) => `T${i}`)).toBe('Hit {T0} and {T1}, but lost {T2}');
+    expect(Object.keys(WORDS.en.m.steps).sort()).toEqual([...STEP_IDS].sort());
+    expect(errorDetail(new Error('x'))).toEqual({ code: 'unexpected', message: 'x' });
+  });
+
+  it('counts in English', () => {
+    const { m } = WORDS.en;
+    expect(m.averageUses('1.0')).toBe('1.0 uses on average');
+    expect(m.usesDone(1)).toBe('1 use done');
+    expect(m.usesDone(2)).toBe('2 uses done');
+    expect(m.numberFormat.format(12345)).toBe('12,345');
+  });
+});
+
+describe('game data in both languages', () => {
+  it('has English without Chinese for every name, modifier and implicit', () => {
+    for (const b of dataset.bases) {
+      expect(`${b.name} ${b.implicitEn ?? ''}`, b.id).not.toMatch(CJK);
+      expect(!!b.implicitEn, b.id).toBe(!!b.implicitZh);
+    }
+    for (const x of dataset.mods) {
+      expect(x.text, x.id).toMatch(/[a-z]/i);
+      expect(x.text, x.id).not.toMatch(CJK);
+      expect(x.stats.length, x.id).toBeGreaterThan(0);
+      // A modifier with two effects says so in both languages.
+      expect(x.text.split(' / ').length, `${x.text} ~ ${x.textZh}`).toBe(x.textZh!.split(' / ').length);
+    }
+    for (const c of Object.values(dataset.weaponClassMeta)) expect(c.name).toMatch(/^[A-Z][A-Za-z ]+$/);
+    for (const g of WEAPON_ESSENCES.flatMap((e) => e.grants)) {
+      expect(!!g.text).toBe(!!g.textZh);
+      expect(numbers(g.text ?? '')).toEqual(numbers(g.textZh ?? ''));
+    }
+  });
+
+  it('gives each affix of an item its own label, and a key without words from either', () => {
+    for (const base of basesByClass) {
+      for (const locale of LOCALES) {
+        const seen = kindsOf(base.id).map((k) => `${k.source} ${k.side} ${k.label[locale]}`);
+        expect(new Set(seen).size, `${base.itemClass} ${locale}`).toBe(seen.length);
+      }
+      for (const k of kindsOf(base.id)) expect(k.key).not.toMatch(CJK);
+    }
+  });
+
+  it('searches in the language on screen', () => {
+    const ring = kindsOf(basesByClass.find((b) => b.itemClass === 'Ring')!.id);
+    const found = (q: string, locale: Locale) => ring.filter((k) => matchesSearch(k, q, locale)).map((k) => k.label.en);
+    expect(found('fire RES', 'en')).toContain('+#% to Fire Resistance');
+    expect(found('火焰抗性', 'zh')).toContain('+#% to Fire Resistance');
+    expect(found('火焰抗性', 'en')).toEqual([]);
+    expect(found('', 'en')).toHaveLength(ring.length);
+  });
+});
+
+describe('choosing a language', () => {
+  const visit = { saved: null, path: '/', languages: ['en-US'], userAgent: 'Mozilla/5.0' };
+  it.each([
+    ['browser in English', {}, 'en'],
+    ['browser in Traditional Chinese', { languages: ['zh-TW', 'en'] }, 'zh'],
+    ['browser in another language', { languages: ['ja'] }, 'en'],
+    ['English page opened with a Chinese browser', { path: '/en/', languages: ['zh-TW'] }, 'en'],
+    ['English page without its last slash', { path: '/en', languages: ['zh-TW'] }, 'en'],
+    ['saved choice beats page and browser', { saved: 'zh', path: '/en/' }, 'zh'],
+    ['unknown saved value', { saved: 'fr', languages: ['zh-TW'] }, 'zh'],
+    ['crawler on the Chinese page', { userAgent: 'Mozilla/5.0 (compatible; Googlebot/2.1)' }, 'zh'],
+    ['crawler on the English page', { path: '/en/', userAgent: 'Googlebot' }, 'en'],
+  ] as const)('%s', (_, change, expected) => {
+    expect(pickLocale({ ...visit, ...change })).toBe(expected);
+  });
+
+  it('keeps the static pages in step with the app', () => {
+    const pages = { zh: 'index.html', en: 'en/index.html' };
+    for (const locale of LOCALES) {
+      const html = fs.readFileSync(pages[locale], 'utf8');
+      expect(html).toContain(`<title>${WORDS[locale].m.title}</title>`);
+      for (const url of ['hreflang="zh-Hant" href="https://poeblueprint.com/"', 'hreflang="en" href="https://poeblueprint.com/en/"']) {
+        expect(html).toContain(url);
+      }
+      if (locale === 'en') expect(html).not.toMatch(CJK);
+    }
+  });
+});
+
+it('leaves no Chinese wording outside the catalog and the game data', () => {
+  // Names from the game and the patterns that read them, the language switch, and what the UI never shows
+  // (policy graph, Monte Carlo, weight files).
+  const allowed = new Set([
+    'data/essences.ts', 'data/types.ts', 'i18n/zh.ts', 'rules/mechanicsRegistry.ts', 'solver/policyGraphExtractor.ts',
+    'solver/routeMap.ts', 'ui/affixes.ts', 'ui/topbar.tsx', 'solver/monteCarlo.ts', 'data/weightOverlay.ts',
+  ]);
+  const found: string[] = [];
+  for (const file of fs.readdirSync('src', { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f))) {
+    const rel = file.split(path.sep).join('/');
+    if (allowed.has(rel)) continue;
+    const source = ts.createSourceFile(rel, fs.readFileSync(path.join('src', file), 'utf8'), ts.ScriptTarget.Latest, true);
+    const visit = (node: ts.Node) => {
+      const isText = ts.isStringLiteralLike(node) || ts.isJsxText(node) || ts.isTemplateHead(node) || ts.isTemplateMiddleOrTemplateTail(node);
+      if (isText && CJK.test(node.text)) found.push(`${rel}: ${node.text.trim()}`);
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+  expect(found).toEqual([]);
+});

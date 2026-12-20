@@ -1,0 +1,27 @@
+import type { AffixSide } from './data/types';
+
+/** What went wrong, for the UI to word in the player's language. */
+export type ErrorDetail =
+  | { readonly code: 'badDataset'; readonly field: string }
+  | { readonly code: 'datasetIncomplete' }
+  | { readonly code: 'unknownBase'; readonly baseId: string }
+  | { readonly code: 'noTargets' }
+  | { readonly code: 'tooManyTargets'; readonly max: number; readonly maxP: number; readonly maxS: number }
+  | { readonly code: 'sidesOverfull'; readonly used: Readonly<Record<AffixSide, number>>; readonly maxP: number; readonly maxS: number }
+  | { readonly code: 'targetNotInPool'; readonly target: number; readonly baseName: string; readonly ilvl: number }
+  | { readonly code: 'tooManyStates'; readonly max: number }
+  | { readonly code: 'unreachable' }
+  | { readonly code: 'badProbabilities'; readonly sum: number }
+  | { readonly code: 'notSolvedYet' }
+  | { readonly code: 'workerCrashed' }
+  | { readonly code: 'unexpected'; readonly message: string };
+
+export class AppError extends Error {
+  constructor(readonly detail: ErrorDetail) {
+    super(JSON.stringify(detail));
+    this.name = 'AppError';
+  }
+}
+
+export const errorDetail = (err: unknown): ErrorDetail =>
+  err instanceof AppError ? err.detail : { code: 'unexpected', message: err instanceof Error ? err.message : String(err) };

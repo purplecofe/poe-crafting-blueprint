@@ -43,7 +43,7 @@ describe('plan links', () => {
     expect(plan.picks).toHaveLength(1);
     expect(plan.ilvl).toBe(82);
     expect(plan.orbTier).toBe('perfect');
-    expect(note).toContain('2 條詞綴');
+    expect(note).toEqual({ code: 'affixesLost', count: 2 });
   });
 
   it('starts empty without a usable base', () => {

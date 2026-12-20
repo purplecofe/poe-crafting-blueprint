@@ -6,7 +6,7 @@ This directory is the maintained source for verifying the user-facing behavior o
 
 - Production bundle built with `npm run build` and served at `http://127.0.0.1:4173` (or another dedicated port).
 - Doctor check returns HTTP `200` for `/` and `/data/poe2-weapons.json`.
-- Initial hero heading `#hero h1` reads `想做哪件裝備？`.
+- The UI is in Traditional Chinese (see the language note in `SKILL.md`), so `#hero h1` reads `想做哪件裝備？`.
 - Never drive a server instance that was not started by this verification run.
 
 ## Driving conventions
@@ -32,4 +32,5 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 - [Select weapon and affixes](./select-weapon-and-affixes.md) covers picking a weapon class, base, prefix/suffix affixes, and changing minimum tier.
 - [Solve and read route](./solve-and-read-route.md) covers waiting for the Web Worker MDP solve, verifying hero odds, shopping list, and route step nodes.
 - [Configure limits](./configure-limits.md) covers toggling crafting mechanisms, changing orb tier cap, and adjusting item level.
+- [Switch language](./switch-language.md) covers changing between Traditional Chinese and English without losing the plan.
 - [Follow-along mode](./follow-along-mode.md) covers stepping through crafting outcomes with `跟著做`, `上一步`, and `結束跟做`.
