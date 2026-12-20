@@ -1,5 +1,7 @@
 # 流亡藍圖（PoE Crafting Blueprint）
 
+![流亡藍圖](./public/og-image.png)
+
 > **語言切換：** [English](./README.md) | 繁體中文
 > **線上使用：** https://poeblueprint.com
 

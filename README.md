@@ -1,5 +1,7 @@
 # PoE Crafting Blueprint (流亡藍圖)
 
+![PoE Crafting Blueprint](./public/og-image.png)
+
 > **Language:** English | [繁體中文](./README.zh-TW.md)
 > **Live Demo:** https://poeblueprint.com
 
