@@ -35,18 +35,7 @@ export const CURRENCY_ICON_PATHS: Readonly<Record<string, string>> = {
   omen_sinistral_cryst: 'Art/2DItems/Currency/Omens/OmenOnPerfectEssencePrefix.webp',
   omen_dextral_cryst: 'Art/2DItems/Currency/Omens/OmenOnPerfectEssenceSuffix.webp',
   jawbone_ancient: 'Art/2DItems/Currency/Abyss/AncientJawbone.webp',
-  jawbone_preserved: 'Art/2DItems/Currency/Abyss/PreservedJawbone.webp',
-  rib_ancient: 'Art/2DItems/Currency/Abyss/AncientRibs.webp',
-  collarbone_ancient: 'Art/2DItems/Currency/Abyss/AncientClavicle.webp',
-  cranium_preserved: 'Art/2DItems/Currency/Abyss/PreservedCranium.webp',
-  essence_abrasion: 'Art/2DItems/Currency/Essence/PhysicalEssencePerfect.webp',
-  essence_flames: 'Art/2DItems/Currency/Essence/FireEssencePerfect.webp',
-  essence_ice: 'Art/2DItems/Currency/Essence/ColdEssencePerfect.webp',
-  essence_electricity: 'Art/2DItems/Currency/Essence/LightningEssencePerfect.webp',
   essence_haste: 'Art/2DItems/Currency/Essence/SpeedEssencePerfect.webp',
-  essence_sorcery: 'Art/2DItems/Currency/Essence/CasterEssencePerfect.webp',
-  essence_seeking: 'Art/2DItems/Currency/Essence/CriticalEssencePerfect.webp',
-  essence_battle: 'Art/2DItems/Currency/Essence/AttackEssencePerfect.webp',
 };
 
 export function getEssenceIconPath(essenceName?: string | null): string {

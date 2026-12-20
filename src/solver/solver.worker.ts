@@ -3,7 +3,6 @@
 import { resolveWeaponPool } from '../data/loader';
 import type { CraftingGoal, SpawnWeightOverlay, WeaponDataset } from '../data/types';
 import { resolveGoalContext, type ResolvedGoalContext } from '../rules/transitionEngine';
-import { evaluateLowWeightFirstHeuristic } from './heuristicBaseline';
 import { solveMdp, type SolverSolution } from './howardSolver';
 import { buildMdpGraph, type MdpGraph } from './mdpGraph';
 import { runConcreteMonteCarlo, type MonteCarloReport } from './monteCarlo';
@@ -13,23 +12,21 @@ import { extractPolicyGraph, type PolicyGraphModel } from './policyGraphExtracto
 export type WorkerRequest =
   | {
       type: 'SOLVE';
-      requestId: number;
       dataset: WeaponDataset;
       goal: CraftingGoal;
       overlay: SpawnWeightOverlay;
     }
   | {
       type: 'RUN_MC';
-      requestId: number;
       trials: number;
       seed?: number;
     };
 
 export type WorkerResponse =
-  | { type: 'SOLVED'; requestId: number; model: PolicyGraphModel; route: RouteMap }
-  | { type: 'MC_PROGRESS'; requestId: number; done: number; total: number }
-  | { type: 'MC_RESULT'; requestId: number; report: MonteCarloReport }
-  | { type: 'ERROR'; requestId: number; message: string };
+  | { type: 'SOLVED'; model: PolicyGraphModel; route: RouteMap }
+  | { type: 'MC_PROGRESS'; done: number; total: number }
+  | { type: 'MC_RESULT'; report: MonteCarloReport }
+  | { type: 'ERROR'; message: string };
 
 let lastCtx: ResolvedGoalContext | null = null;
 let lastGraph: MdpGraph | null = null;
@@ -46,20 +43,14 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
         throw new Error('這組詞綴在目前允許的做法下做不出來，請放寬做法或換一條詞綴。');
       }
       const sol = solveMdp(graph, { restartPenalty: msg.goal.restartPenalty });
-      let heurSteps: number | null = null;
-      try {
-        const heur = evaluateLowWeightFirstHeuristic(graph);
-        if (Number.isFinite(heur.expectedSteps)) heurSteps = heur.expectedSteps;
-      } catch {
-        heurSteps = null;
-      }
-      const model = extractPolicyGraph(graph, sol, heurSteps);
+      // The low-weight-first baseline costs another linear solve and the UI never shows it.
+      const model = extractPolicyGraph(graph, sol, null);
 
       lastCtx = ctx;
       lastGraph = graph;
       lastSol = sol;
 
-      const response: WorkerResponse = { type: 'SOLVED', requestId: msg.requestId, model, route: extractRouteMap(graph, sol) };
+      const response: WorkerResponse = { type: 'SOLVED', model, route: extractRouteMap(graph, sol) };
       self.postMessage(response);
       return;
     }
@@ -77,18 +68,17 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
           trials: msg.trials,
           seed: msg.seed,
           onProgress: (done, total) => {
-            const prog: WorkerResponse = { type: 'MC_PROGRESS', requestId: msg.requestId, done, total };
+            const prog: WorkerResponse = { type: 'MC_PROGRESS', done, total };
             self.postMessage(prog);
           },
         }
       );
-      const response: WorkerResponse = { type: 'MC_RESULT', requestId: msg.requestId, report };
+      const response: WorkerResponse = { type: 'MC_RESULT', report };
       self.postMessage(response);
     }
   } catch (err) {
     const response: WorkerResponse = {
       type: 'ERROR',
-      requestId: msg.requestId,
       message: err instanceof Error ? err.message : String(err),
     };
     self.postMessage(response);

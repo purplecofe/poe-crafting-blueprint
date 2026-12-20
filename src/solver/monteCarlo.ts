@@ -17,7 +17,6 @@ export interface MonteCarloReport {
   readonly gapPct: number;
   readonly missingPolicyHits: number;
   readonly timeoutCount: number;
-  readonly invalidStateCount: number;
 }
 
 interface CompiledPoolSide {
@@ -207,8 +206,8 @@ export function runConcreteMonteCarlo(
     };
   };
 
-  const subPoolP: (TierSubPool | null)[] = new Array(71).fill(null);
-  const subPoolS: (TierSubPool | null)[] = new Array(71).fill(null);
+  const subPoolP: TierSubPool[] = [];
+  const subPoolS: TierSubPool[] = [];
   for (const minLvl of ALL_MIN_MOD_LEVELS) {
     subPoolP[minLvl] = compileSubPool(P, minLvl);
     subPoolS[minLvl] = compileSubPool(S, minLvl);
@@ -273,7 +272,6 @@ export function runConcreteMonteCarlo(
   let sumRestarts = 0;
   let missingPolicyHits = 0;
   let timeoutCount = 0;
-  let invalidStateCount = 0;
 
   let len = 0;
   let rarity = 0;
@@ -391,47 +389,30 @@ export function runConcreteMonteCarlo(
     }
   };
 
+  /** Whether the item already has a modifier from one of this modifier's groups. */
+  const groupTaken = (pool: CompiledPoolSide, modIdx: number): boolean => {
+    const gs = pool.groupIds[modIdx];
+    for (let k = 0; k < gs.length; k++) if (groupCnt[gs[k]] > 0) return true;
+    return false;
+  };
+
   const rollUnblockedSub = (pool: CompiledPoolSide, sub: TierSubPool): number => {
     if (sub.n === 0 || sub.total <= 0) return -1;
     for (let tries = 0; tries < 24; tries++) {
       const sIdx = cdfPick(sub.cdf, sub.total, sub.n, rng);
       const idx = sub.masterIdx[sIdx];
-      const gs = pool.groupIds[idx];
-      let blk = false;
-      for (let k = 0; k < gs.length; k++) {
-        if (groupCnt[gs[k]] > 0) {
-          blk = true;
-          break;
-        }
-      }
-      if (!blk) return idx;
+      if (!groupTaken(pool, idx)) return idx;
     }
     let tot = 0;
     for (let i = 0; i < sub.n; i++) {
       const idx = sub.masterIdx[i];
-      const gs = pool.groupIds[idx];
-      let blk = false;
-      for (let k = 0; k < gs.length; k++) {
-        if (groupCnt[gs[k]] > 0) {
-          blk = true;
-          break;
-        }
-      }
-      if (!blk) tot += sub.weights[i];
+      if (!groupTaken(pool, idx)) tot += sub.weights[i];
     }
     if (tot <= 0) return -1;
     let r = rng() * tot;
     for (let i = 0; i < sub.n; i++) {
       const idx = sub.masterIdx[i];
-      const gs = pool.groupIds[idx];
-      let blk = false;
-      for (let k = 0; k < gs.length; k++) {
-        if (groupCnt[gs[k]] > 0) {
-          blk = true;
-          break;
-        }
-      }
-      if (blk) continue;
+      if (groupTaken(pool, idx)) continue;
       r -= sub.weights[i];
       if (r <= 0) return idx;
     }
@@ -439,8 +420,8 @@ export function runConcreteMonteCarlo(
   };
 
   const addRandom = (forceSide: -1 | 0 | 1, minLvl = 1) => {
-    const spP = subPoolP[minLvl] ?? subPoolP[1]!;
-    const spS = subPoolS[minLvl] ?? subPoolS[1]!;
+    const spP = subPoolP[minLvl];
+    const spS = subPoolS[minLvl];
     let side = forceSide;
     if (side === -1) {
       const canP = pCnt < maxP && spP.n > 0;
@@ -467,19 +448,16 @@ export function runConcreteMonteCarlo(
     return c;
   };
 
+  const removeRandom = (sideFilter: -1 | 0 | 1) => {
+    const c = collectRemovable(sideFilter);
+    if (c > 0) removeSlot(candBuf[Math.floor(rng() * c)]);
+  };
+
   const runDesecrate = (side: 0 | 1, draws: number, tIdx: number) => {
     const pool = side === 0 ? desP : desS;
     let avLen = 0;
     for (let i = 0; i < pool.n; i++) {
-      const gs = pool.groupIds[i];
-      let blk = false;
-      for (let k = 0; k < gs.length; k++) {
-        if (groupCnt[gs[k]] > 0) {
-          blk = true;
-          break;
-        }
-      }
-      if (!blk) desAvail[avLen++] = i;
+      if (!groupTaken(pool, i)) desAvail[avLen++] = i;
     }
     let chosen = -1;
     let firstPicked = -1;
@@ -539,48 +517,26 @@ export function runConcreteMonteCarlo(
           clearItem();
           rarity = 1;
           addRandom(rng() < 0.5 ? 0 : 1, minLvl);
-          steps++;
           break;
         case 2:
           addRandom(pCnt === 1 ? 1 : 0, minLvl);
-          steps++;
           break;
         case 3:
           rarity = 2;
           addRandom(-1, minLvl);
-          steps++;
           break;
         case 4: {
           rarity = 2;
           const ep = essPools[arg];
           if (ep) addMod(ep.pool, ep.modIdx, 0);
-          steps++;
           break;
         }
-        case 5: addRandom(-1, minLvl); steps++; break;
-        case 6: addRandom(0, minLvl); steps++; break;
-        case 7: addRandom(1, minLvl); steps++; break;
-        case 8: {
-          const c = collectRemovable(-1);
-          if (c > 0) removeSlot(candBuf[Math.floor(rng() * c)]);
-          addRandom(-1, minLvl);
-          steps++;
-          break;
-        }
-        case 9: {
-          const c = collectRemovable(0);
-          if (c > 0) removeSlot(candBuf[Math.floor(rng() * c)]);
-          addRandom(-1, minLvl);
-          steps++;
-          break;
-        }
-        case 10: {
-          const c = collectRemovable(1);
-          if (c > 0) removeSlot(candBuf[Math.floor(rng() * c)]);
-          addRandom(-1, minLvl);
-          steps++;
-          break;
-        }
+        case 5: addRandom(-1, minLvl); break;
+        case 6: addRandom(0, minLvl); break;
+        case 7: addRandom(1, minLvl); break;
+        case 8: removeRandom(-1); addRandom(-1, minLvl); break;
+        case 9: removeRandom(0); addRandom(-1, minLvl); break;
+        case 10: removeRandom(1); addRandom(-1, minLvl); break;
         case 11: {
           const c = collectRemovable(-1);
           if (c > 0) {
@@ -597,39 +553,19 @@ export function runConcreteMonteCarlo(
             removeSlot(lowPicked[Math.floor(rng() * lc)]);
           }
           addRandom(-1, minLvl);
-          steps++;
           break;
         }
-        case 12: {
-          const c = collectRemovable(-1);
-          if (c > 0) removeSlot(candBuf[Math.floor(rng() * c)]);
-          steps++;
-          break;
-        }
-        case 13: {
-          const c = collectRemovable(0);
-          if (c > 0) removeSlot(candBuf[Math.floor(rng() * c)]);
-          steps++;
-          break;
-        }
-        case 14: {
-          const c = collectRemovable(1);
-          if (c > 0) removeSlot(candBuf[Math.floor(rng() * c)]);
-          steps++;
-          break;
-        }
+        case 12: removeRandom(-1); break;
+        case 13: removeRandom(0); break;
+        case 14: removeRandom(1); break;
         case 15:
           if (desSlotIdx >= 0 && desSlotIdx !== fracSlot) removeSlot(desSlotIdx);
-          steps++;
           break;
         case 16:
         case 17: {
-          const remSide: 0 | 1 = code === 16 ? 0 : 1;
-          const c = collectRemovable(remSide);
-          if (c > 0) removeSlot(candBuf[Math.floor(rng() * c)]);
+          removeRandom(code === 16 ? 0 : 1);
           const ep = essPools[arg];
           if (ep) addMod(ep.pool, ep.modIdx, 0);
-          steps++;
           break;
         }
         case 23: {
@@ -637,11 +573,9 @@ export function runConcreteMonteCarlo(
           if (ep) {
             const side = ep.pool.sideNum;
             const full = (side === 0 ? pCnt : sCnt) >= (side === 0 ? maxP : maxS);
-            const c = collectRemovable(full ? side : -1);
-            if (c > 0) removeSlot(candBuf[Math.floor(rng() * c)]);
+            removeRandom(full ? side : -1);
             addMod(ep.pool, ep.modIdx, 0);
           }
-          steps++;
           break;
         }
         case 18: {
@@ -652,19 +586,18 @@ export function runConcreteMonteCarlo(
               : slotBlocks[fracSlot] >= 0 || slotIsDes[fracSlot]
                 ? 13
                 : (slotIsLow[fracSlot] ? 11 : 14) + slotSide[fracSlot];
-          steps++;
           break;
         }
-        case 19: runDesecrate(0, 3, arg); steps++; break;
-        case 20: runDesecrate(0, 6, arg); steps++; break;
-        case 21: runDesecrate(1, 3, arg); steps++; break;
-        case 22: runDesecrate(1, 6, arg); steps++; break;
+        case 19: runDesecrate(0, 3, arg); break;
+        case 20: runDesecrate(0, 6, arg); break;
+        case 21: runDesecrate(1, 3, arg); break;
+        case 22: runDesecrate(1, 6, arg); break;
         default:
           throw new Error(`Unhandled MC code ${code}`);
       }
+      if (code !== 0) steps++;
 
       if (pCnt > maxP || sCnt > maxS) {
-        invalidStateCount++;
         throw new Error(`非法詞綴槽位數: P=${pCnt}, S=${sCnt}`);
       }
     }
@@ -699,6 +632,5 @@ export function runConcreteMonteCarlo(
     gapPct: +gapPct.toFixed(2),
     missingPolicyHits,
     timeoutCount,
-    invalidStateCount,
   };
 }

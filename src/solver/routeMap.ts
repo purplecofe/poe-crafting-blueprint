@@ -1,7 +1,7 @@
 import { CURRENCY_ICON_PATHS as ICON, getEssenceIconPath } from '../data/assets';
-import type { LevelCState, OrbFamily } from '../data/types';
-import { getEssenceNameZh, parseTieredAction } from '../rules/mechanicsRegistry';
-import { desJunkOf, getStateCountsC, type ResolvedGoalContext } from '../rules/transitionEngine';
+import type { LevelCState } from '../data/types';
+import { getEssenceNameZh, ORB_BASE_ZH, parseTieredAction, TIER_PREFIX_ZH } from '../rules/mechanicsRegistry';
+import { desJunkOf, FRAC_DEAD, fracJunkOf, getStateCountsC, type ResolvedGoalContext } from '../rules/transitionEngine';
 import type { SolverSolution } from './howardSolver';
 import type { MdpGraph } from './mdpGraph';
 
@@ -71,17 +71,8 @@ export interface RouteMap {
   readonly shopping: readonly (RouteMaterial & { readonly count: number })[];
   readonly bases: number;
   readonly expectedSteps: number;
-  readonly targetLabels: readonly string[];
 }
 
-const TIER_ZH = { normal: '', greater: '高階', perfect: '完美' } as const;
-const ORB: Readonly<Record<OrbFamily, readonly [string, string]>> = {
-  transmute: ['蛻變石', ICON.transmute],
-  augment: ['增幅石', ICON.augment],
-  regal: ['富豪石', ICON.regal],
-  exalt: ['崇高石', ICON.exalt],
-  chaos: ['混沌石', ICON.chaos],
-};
 const ANNUL: RouteMaterial = { name: '無效石', iconPath: ICON.annul };
 const omen = (name: string, iconPath: string): RouteMaterial => ({ name: `${name}之兆`, iconPath });
 const OMEN: Readonly<Record<string, RouteMaterial>> = {
@@ -142,8 +133,7 @@ export function actionMaterials(
   const lead = OMEN[base] ? [OMEN[base]] : [];
   const { family, tier } = parseTieredAction(action);
   if (family) {
-    const [name, iconPath] = ORB[family];
-    return [...lead, { name: TIER_ZH[tier] + name, iconPath }];
+    return [...lead, { name: TIER_PREFIX_ZH[tier] + ORB_BASE_ZH[family], iconPath: ICON[family] }];
   }
   if (base === 'FRACTURE') return [{ name: '破裂石', iconPath: ICON.fracture }];
   if (base.endsWith('ANNUL')) return [...lead, ANNUL];
@@ -163,9 +153,6 @@ export function actionMaterials(
   return [];
 }
 
-const lockedJunkSide = (st: LevelCState) =>
-  st.fracId === 100 || st.fracId === 103 ? 'P' : st.fracId === 101 || st.fracId === 104 ? 'S' : null;
-
 function boardOf(st: LevelCState, ctx: ResolvedGoalContext): RouteBoard {
   const side = (s: 'P' | 'S'): RouteSlot[] => {
     const word = s === 'P' ? '前綴' : '後綴';
@@ -180,7 +167,7 @@ function boardOf(st: LevelCState, ctx: ResolvedGoalContext): RouteBoard {
       out.push({ kind: 'blocker', label: `卡住${t.label}的同類詞` });
       junk--;
     }
-    if (lockedJunkSide(st) === s) {
+    if (fracJunkOf(st.fracId)?.side === s) {
       out.push({ kind: 'lockedJunk', label: `雜詞${word}` });
       junk--;
     }
@@ -200,7 +187,7 @@ function boardOf(st: LevelCState, ctx: ResolvedGoalContext): RouteBoard {
   return { prefixes: side('P'), suffixes: side('S') };
 }
 
-const lowJunk = (st: LevelCState) => st.lowP + st.lowS - (st.fracId === 103 || st.fracId === 104 ? 1 : 0);
+const lowJunk = (st: LevelCState) => st.lowP + st.lowS - (fracJunkOf(st.fracId)?.isLow ? 1 : 0);
 
 /** Junk below this level is what Omen of Whittling would remove first, so it can change the plan. */
 function lowJunkHint(counts: readonly number[], ctx: ResolvedGoalContext): string {
@@ -210,7 +197,7 @@ function lowJunkHint(counts: readonly number[], ctx: ResolvedGoalContext): strin
 }
 
 const lookOf = (st: LevelCState) =>
-  [st.rarity, st.mask, st.lowP + st.highP, st.lowS + st.highS, st.blk, lockedJunkSide(st) ?? st.fracId, st.desSlot].join('.');
+  [st.rarity, st.mask, st.lowP + st.highP, st.lowS + st.highS, st.blk, fracJunkOf(st.fracId)?.side ?? st.fracId, st.desSlot].join('.');
 
 function outcomeLabel(
   base: string,
@@ -220,11 +207,11 @@ function outcomeLabel(
 ): { label: string; tone: RouteOutcome['tone'] } {
   const names = (bits: number) =>
     ctx.targets.filter((t) => bits & (1 << t.idx)).map((t) => `{${t.label}}`).join('、');
-  if (to.fracId === 102) return { label: '鎖到擋住目標的詞', tone: 'loss' };
+  if (to.fracId === FRAC_DEAD) return { label: '鎖到擋住目標的詞', tone: 'loss' };
   if (from.fracId === -1 && to.fracId !== -1) {
     return to.fracId < 100
       ? { label: `鎖到 ${names(1 << to.fracId)}`, tone: 'good' }
-      : { label: `鎖到沒用的${lockedJunkSide(to) === 'P' ? '前綴' : '後綴'}`, tone: 'loss' };
+      : { label: `鎖到沒用的${fracJunkOf(to.fracId)?.side === 'P' ? '前綴' : '後綴'}`, tone: 'loss' };
   }
   const gained = to.mask & ~from.mask;
   const lost = from.mask & ~to.mask;
@@ -464,7 +451,6 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution): RouteMap 
     shopping: [...shopping.values()].sort((a, b) => b.count - a.count),
     bases,
     expectedSteps: sol.expectedSteps,
-    targetLabels: ctx.targets.map((t) => t.label),
   };
 }
 

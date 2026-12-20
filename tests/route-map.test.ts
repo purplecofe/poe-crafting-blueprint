@@ -1,22 +1,15 @@
-import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { parseWeaponDataset, resolveWeaponPool } from '../src/data/loader';
-import { TEST_GOALS } from './fixtures';
-import { ALL_MECHANISMS_ENABLED, type CraftingGoal, type CraftingTargetSpec } from '../src/data/types';
-import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
-import { resolveGoalContext } from '../src/rules/transitionEngine';
-import { solveMdp } from '../src/solver/howardSolver';
-import { buildMdpGraph } from '../src/solver/mdpGraph';
+import type { CraftingTargetSpec } from '../src/data/types';
 import { runConcreteMonteCarlo } from '../src/solver/monteCarlo';
 import { actionMaterials, extractRouteMap } from '../src/solver/routeMap';
+import { solveGoal, TEST_GOALS, TIMELOST_RUBY, TIMELOST_RUBY_TARGETS, type GoalFixture } from './fixtures';
 
-const dataset = parseWeaponDataset(JSON.parse(fs.readFileSync('public/data/poe2-weapons.json', 'utf8')));
 const t = (group: string, side: 'P' | 'S', minReq: number): CraftingTargetSpec => ({
   id: group, label: group, side, group, minReq, isDesecrated: false, isEssenceOnly: group.startsWith('essence:'),
 });
 const SWORD = 'Metadata/Items/Weapons/TwoHandWeapons/TwoHandSwords/FourTwoHandSword16';
 
-const cases: readonly Omit<CraftingGoal, 'enabledMechanisms' | 'restartPenalty'>[] = [
+const cases: readonly GoalFixture[] = [
   ...TEST_GOALS,
   {
     id: 'sword_3', title: '', description: '', baseId: SWORD, ilvl: 82,
@@ -50,22 +43,15 @@ const cases: readonly Omit<CraftingGoal, 'enabledMechanisms' | 'restartPenalty'>
     ],
   },
   {
-    id: 'timelost_ruby_route', title: '', description: '', baseId: 'Metadata/Items/Jewels/JewelRadiusStr', ilvl: 82,
-    targets: [
-      { id: 'aoe', label: '範圍效果', side: 'P', isDesecrated: false, group: 'AreaOfEffect', modId: 'JewelRadiusAreaofEffect', minReq: 1 },
-      { id: 'atk', label: '攻擊傷害', side: 'P', isDesecrated: false, group: 'AttackDamage', modId: 'JewelRadiusAttackDamage', minReq: 1 },
-      { id: 'abyss_s', label: '魔力消耗效用', side: 'S', isDesecrated: true, group: 'AbyssRadiusJewelMod', modId: 'AbyssModRadiusJewelPrefixManaCostEfficiency', minReq: 1 },
-    ],
+    id: 'timelost_ruby_route', title: '', description: '', baseId: TIMELOST_RUBY, ilvl: 82,
+    targets: TIMELOST_RUBY_TARGETS,
   },
 ];
 
 describe('Route map built from the solved policy', () => {
   for (const c of cases) {
     it(`${c.id}: branches are complete and reconcile with the solver`, () => {
-      const pool = resolveWeaponPool(dataset, c.baseId, c.ilvl, DEFAULT_COMMUNITY_OVERLAY);
-      const ctx = resolveGoalContext(pool, { ...c, enabledMechanisms: ALL_MECHANISMS_ENABLED, restartPenalty: 0 });
-      const graph = buildMdpGraph(ctx);
-      const sol = solveMdp(graph, { restartPenalty: 0 });
+      const { ctx, graph, sol } = solveGoal(c);
       const map = extractRouteMap(graph, sol);
       const situations = map.steps.flatMap((s) => s.situations);
       const ids = new Set(situations.map((s) => s.id));
@@ -129,46 +115,20 @@ describe('Route map built from the solved policy', () => {
 // Each of these once sent a concrete item round in circles: the model merged items that behave differently.
 describe('Concrete items never get stuck on the solved policy', () => {
   const abyss = (group: string, side: 'P' | 'S'): CraftingTargetSpec => ({ ...t(group, side, 65), isDesecrated: true });
-  const stuck = {
+  const stuck: Readonly<Record<string, readonly [baseId: string, targets: readonly CraftingTargetSpec[]]>> = {
     'abyss target blocked from the other side, abyss junk fractured': [
-      abyss('DamageWhileActiveBuriedBlades', 'P'), t('AilmentEffect', 'S', 55), t('MaximumRage', 'S', 55),
+      SWORD, [abyss('DamageWhileActiveBuriedBlades', 'P'), t('AilmentEffect', 'S', 55), t('MaximumRage', 'S', 55)],
     ],
-    'low tiers of a target hold its group': [t('LocalPhysicalDamagePercent', 'P', 75), t('LightningDamage', 'P', 75)],
+    'low tiers of a target hold its group': [SWORD, [t('LocalPhysicalDamagePercent', 'P', 75), t('LightningDamage', 'P', 75)]],
+    'Time-Lost Ruby 2P+1S with Preserved Cranium': [TIMELOST_RUBY, TIMELOST_RUBY_TARGETS],
   };
-  for (const [name, targets] of Object.entries(stuck)) {
+  for (const [name, [baseId, targets]] of Object.entries(stuck)) {
     it(name, () => {
-      const pool = resolveWeaponPool(dataset, SWORD, 82, DEFAULT_COMMUNITY_OVERLAY);
-      const ctx = resolveGoalContext(pool, {
-        id: '', title: '', description: '', baseId: SWORD, ilvl: 82, targets,
-        enabledMechanisms: ALL_MECHANISMS_ENABLED, restartPenalty: 0,
-      });
-      const graph = buildMdpGraph(ctx);
-      const sol = solveMdp(graph, { restartPenalty: 0 });
+      const { ctx, graph, sol } = solveGoal({ id: '', title: '', description: '', baseId, ilvl: 82, targets });
       const mc = runConcreteMonteCarlo(ctx, graph, sol.policyNames, sol.expectedSteps, { trials: 5000 });
       expect(mc.timeoutCount).toBe(0);
       expect(mc.missingPolicyHits).toBe(0);
       expect(Math.abs(mc.gapPct)).toBeLessThan(10);
     }, 60000);
   }
-
-  it('Time-Lost Ruby 2P+1S with Preserved Cranium never gets stuck', () => {
-    const baseId = 'Metadata/Items/Jewels/JewelRadiusStr';
-    const pool = resolveWeaponPool(dataset, baseId, 82, DEFAULT_COMMUNITY_OVERLAY);
-    const ctx = resolveGoalContext(pool, {
-      id: 'tl-stuck', title: '', description: '', baseId, ilvl: 82,
-      targets: [
-        { id: 'aoe', label: '範圍效果', side: 'P', isDesecrated: false, group: 'AreaOfEffect', modId: 'JewelRadiusAreaofEffect', minReq: 1 },
-        { id: 'atk', label: '攻擊傷害', side: 'P', isDesecrated: false, group: 'AttackDamage', modId: 'JewelRadiusAttackDamage', minReq: 1 },
-        { id: 'abyss_s', label: '魔力消耗效用', side: 'S', isDesecrated: true, group: 'AbyssRadiusJewelMod', modId: 'AbyssModRadiusJewelPrefixManaCostEfficiency', minReq: 1 },
-      ],
-      enabledMechanisms: ALL_MECHANISMS_ENABLED,
-      restartPenalty: 0,
-    });
-    const graph = buildMdpGraph(ctx);
-    const sol = solveMdp(graph, { restartPenalty: 0 });
-    const mc = runConcreteMonteCarlo(ctx, graph, sol.policyNames, sol.expectedSteps, { trials: 5000 });
-    expect(mc.timeoutCount).toBe(0);
-    expect(mc.missingPolicyHits).toBe(0);
-    expect(Math.abs(mc.gapPct)).toBeLessThan(10);
-  }, 60000);
 });

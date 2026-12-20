@@ -126,18 +126,6 @@ export const REPOE_UNIFORM_OVERLAY: SpawnWeightOverlay = {
   overrides: {},
 };
 
-export function cloneOverlay(overlay: SpawnWeightOverlay): SpawnWeightOverlay {
-  return {
-    ...overlay,
-    groupWeights: { ...overlay.groupWeights },
-    tierDecay: { ...overlay.tierDecay },
-    chaseMultipliers: overlay.chaseMultipliers.map((c) => ({ ...c })),
-    overrides: Object.fromEntries(
-      Object.entries(overlay.overrides).map(([k, v]) => [k, { ...v }])
-    ),
-  };
-}
-
 export function withGroupWeightOverride(
   overlay: SpawnWeightOverlay,
   group: string,
@@ -150,21 +138,6 @@ export function withGroupWeightOverride(
     overrides: {
       ...overlay.overrides,
       [`group:${group}`]: { weight: safe, provenance: 'manual_override' },
-    },
-  };
-}
-
-export function withModWeightOverride(
-  overlay: SpawnWeightOverlay,
-  modId: string,
-  weight: number
-): SpawnWeightOverlay {
-  const safe = Math.max(1, Math.round(weight));
-  return {
-    ...overlay,
-    overrides: {
-      ...overlay.overrides,
-      [modId]: { weight: safe, provenance: 'manual_override' },
     },
   };
 }

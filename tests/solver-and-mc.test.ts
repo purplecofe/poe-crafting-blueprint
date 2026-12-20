@@ -1,21 +1,10 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { parseWeaponDataset, resolveWeaponPool } from '../src/data/loader';
-import { TEST_GOALS } from './fixtures';
-import { ALL_MECHANISMS_ENABLED, type CraftingGoal } from '../src/data/types';
-import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
-import { resolveGoalContext } from '../src/rules/transitionEngine';
 import { evaluateLowWeightFirstHeuristic } from '../src/solver/heuristicBaseline';
-import { solveMdp } from '../src/solver/howardSolver';
-import { buildMdpGraph } from '../src/solver/mdpGraph';
 import { runConcreteMonteCarlo } from '../src/solver/monteCarlo';
 import { extractPolicyGraph } from '../src/solver/policyGraphExtractor';
+import { solveGoal, TEST_GOALS, TIMELOST_RUBY, TIMELOST_RUBY_TARGETS, type GoalFixture } from './fixtures';
 
-const DATASET_PATH = path.resolve(process.cwd(), 'public/data/poe2-weapons.json');
-const dataset = parseWeaponDataset(JSON.parse(fs.readFileSync(DATASET_PATH, 'utf8')));
-
-const NON_WEAPON_GOALS: readonly Omit<CraftingGoal, 'enabledMechanisms' | 'restartPenalty'>[] = [
+const NON_WEAPON_GOALS: readonly GoalFixture[] = [
   {
     id: 'boots_es_eva_4',
     title: '捷足輕鞋 移速/防禦/抗性/深淵',
@@ -45,29 +34,17 @@ const NON_WEAPON_GOALS: readonly Omit<CraftingGoal, 'enabledMechanisms' | 'resta
     id: 'timelost_ruby_3',
     title: '時迭紅寶石 2P+1S (含顱骨)',
     description: '',
-    baseId: 'Metadata/Items/Jewels/JewelRadiusStr',
+    baseId: TIMELOST_RUBY,
     ilvl: 82,
-    targets: [
-      { id: 'aoe', label: '範圍效果', side: 'P', isDesecrated: false, group: 'AreaOfEffect', modId: 'JewelRadiusAreaofEffect', minReq: 1 },
-      { id: 'atk', label: '攻擊傷害', side: 'P', isDesecrated: false, group: 'AttackDamage', modId: 'JewelRadiusAttackDamage', minReq: 1 },
-      { id: 'abyss_s', label: '魔力消耗效用', side: 'S', isDesecrated: true, group: 'AbyssRadiusJewelMod', modId: 'AbyssModRadiusJewelPrefixManaCostEfficiency', minReq: 1 },
-    ],
+    targets: TIMELOST_RUBY_TARGETS,
   },
 ];
 
 describe('Layer C: Exact Howard MDP + 50,000-trial concrete MC backtests', () => {
   for (const preset of [...TEST_GOALS, ...NON_WEAPON_GOALS]) {
     it(`backtests ${preset.id} against 50,000 concrete-item MC trials`, () => {
-      const pool = resolveWeaponPool(dataset, preset.baseId, preset.ilvl, DEFAULT_COMMUNITY_OVERLAY);
-      const ctx = resolveGoalContext(pool, {
-        ...preset,
-        enabledMechanisms: ALL_MECHANISMS_ENABLED,
-        restartPenalty: 0,
-      });
-      const graph = buildMdpGraph(ctx);
+      const { ctx, graph, sol } = solveGoal(preset);
       expect(graph.probErrorCount).toBe(0);
-
-      const sol = solveMdp(graph, { restartPenalty: 0 });
       expect(sol.nanCount).toBe(0);
       expect(Number.isFinite(sol.expectedSteps)).toBe(true);
 
@@ -84,7 +61,6 @@ describe('Layer C: Exact Howard MDP + 50,000-trial concrete MC backtests', () =>
       );
 
       expect(mc.missingPolicyHits).toBe(0);
-      expect(mc.invalidStateCount).toBe(0);
       expect(mc.timeoutCount).toBe(0);
       const maxGap = preset.id === 'lightning_wand_5' ? 12 : 5;
       expect(Math.abs(mc.gapPct)).toBeLessThan(maxGap);

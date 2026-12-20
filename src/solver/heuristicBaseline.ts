@@ -2,18 +2,11 @@ import { getStateCountsC } from '../rules/transitionEngine';
 import { evaluatePolicy } from './howardSolver';
 import type { MdpGraph } from './mdpGraph';
 
-export interface HeuristicResult {
-  readonly expectedSteps: number;
-  readonly expectedRestarts: number;
-  readonly policy: Int32Array;
-  readonly policyNames: readonly string[];
-}
-
 /**
  * Low-Weight-First greedy crafting heuristic used solely as a diagnostic baseline
  * to quantify how many attempts the exact MDP saves.
  */
-export function evaluateLowWeightFirstHeuristic(graph: MdpGraph): HeuristicResult {
+export function evaluateLowWeightFirstHeuristic(graph: MdpGraph): { readonly expectedSteps: number } {
   const n = graph.numStates;
   const { targets, maxP, maxS } = graph.ctx;
   const naturalTargets = targets
@@ -25,23 +18,19 @@ export function evaluateLowWeightFirstHeuristic(graph: MdpGraph): HeuristicResul
   const rarestSide = targets[rarestIdx].side;
 
   const policy = new Int32Array(n);
-  const policyNames = new Array<string>(n);
   const pickByName = (list: readonly { name: string }[], name: string) =>
     list.findIndex((a) => a.name === name);
 
   for (let s = 0; s < n; s++) {
     if (graph.isGoal[s]) {
       policy[s] = -1;
-      policyNames[s] = 'GOAL';
       continue;
     }
     const st = graph.states[s];
     const list = graph.actionsByState[s];
     const c = getStateCountsC(st, targets);
     const choose = (idx: number) => {
-      const chosen = idx >= 0 ? idx : Math.max(0, pickByName(list, 'RESTART'));
-      policy[s] = chosen;
-      policyNames[s] = list[chosen].name;
+      policy[s] = idx >= 0 ? idx : Math.max(0, pickByName(list, 'RESTART'));
     };
 
     if (st.rarity === 0) {
@@ -136,11 +125,9 @@ export function evaluateLowWeightFirstHeuristic(graph: MdpGraph): HeuristicResul
       const cS = pickByName(list, `ESSENCE_DEXTRAL_CRYST:${et.idx}`);
       const tP = targets.filter((t) => t.side === 'P' && (st.mask & (1 << t.idx)) !== 0 && t.idx !== st.fracId).length;
       const tS = targets.filter((t) => t.side === 'S' && (st.mask & (1 << t.idx)) !== 0 && t.idx !== st.fracId).length;
-      const jP = c.otherP - (st.fracId === 100 ? 1 : 0);
-      const jS = c.otherS - (st.fracId === 101 ? 1 : 0);
-      if (cP >= 0 && jP > 0 && tP === 0) { choose(cP); continue; }
-      if (cS >= 0 && jS > 0 && tS === 0) { choose(cS); continue; }
-      if (cP >= 0 && jP >= jS && tP <= tS) { choose(cP); continue; }
+      if (cP >= 0 && c.otherP > 0 && tP === 0) { choose(cP); continue; }
+      if (cS >= 0 && c.otherS > 0 && tS === 0) { choose(cS); continue; }
+      if (cP >= 0 && c.otherP >= c.otherS && tP <= tS) { choose(cP); continue; }
       if (cS >= 0) { choose(cS); continue; }
       if (cP >= 0) { choose(cP); continue; }
       const exIdx = pickByName(list, 'EXALT');
@@ -150,11 +137,5 @@ export function evaluateLowWeightFirstHeuristic(graph: MdpGraph): HeuristicResul
     choose(pickByName(list, 'RESTART'));
   }
 
-  const ev = evaluatePolicy(graph, policy);
-  return {
-    expectedSteps: ev.expectedSteps,
-    expectedRestarts: ev.expectedRestarts,
-    policy,
-    policyNames,
-  };
+  return { expectedSteps: evaluatePolicy(graph, policy).expectedSteps };
 }

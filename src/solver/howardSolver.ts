@@ -1,4 +1,4 @@
-import type { MdpGraph } from './mdpGraph';
+import type { CompiledAction, MdpGraph } from './mdpGraph';
 
 export interface SolverSolution {
   readonly restartPenalty: number;
@@ -24,6 +24,40 @@ interface CsrSystem {
   readonly restartCount: number;
 }
 
+/** Index of the restart action, or 0 when there is none. */
+const restartIndex = (list: readonly CompiledAction[]) => Math.max(0, list.findIndex((a) => a.isRestart));
+
+/** Walk `rev` backwards from the first `count` queued states, marking everything that leads to them. */
+function floodBack(rev: readonly (readonly number[])[], queue: Int32Array, count: number, seen: Uint8Array): void {
+  let tail = count;
+  for (let head = 0; head < tail; head++) {
+    for (const v of rev[queue[head]]) {
+      if (seen[v]) continue;
+      seen[v] = 1;
+      queue[tail++] = v;
+    }
+  }
+}
+
+const policyNamesOf = (graph: MdpGraph, policy: Int32Array): string[] =>
+  Array.from(policy, (a, s) => (a >= 0 ? graph.actionsByState[s][a].name : 'GOAL'));
+
+/** Combine the two linear solves into state values for a known restart value. */
+function fillValues(
+  graph: MdpGraph,
+  ev: { readonly v0: Float64Array; readonly pR: Float64Array },
+  restartVal: number,
+  V: Float64Array
+): void {
+  for (let s = 0; s < V.length; s++) V[s] = graph.isGoal[s] ? 0 : ev.v0[s] + ev.pR[s] * restartVal;
+}
+
+function countInvalid(V: Float64Array): number {
+  let count = 0;
+  for (const v of V) if (!Number.isFinite(v) || v < -1e-4) count++;
+  return count;
+}
+
 function computeForcedRestart(graph: MdpGraph): Uint8Array {
   const n = graph.numStates;
   const rev: number[][] = Array.from({ length: n }, () => []);
@@ -40,7 +74,6 @@ function computeForcedRestart(graph: MdpGraph): Uint8Array {
   }
   const canReach = new Uint8Array(n);
   const queue = new Int32Array(n);
-  let head = 0;
   let tail = 0;
   for (let s = 0; s < n; s++) {
     if (graph.isGoal[s]) {
@@ -48,17 +81,7 @@ function computeForcedRestart(graph: MdpGraph): Uint8Array {
       queue[tail++] = s;
     }
   }
-  while (head < tail) {
-    const u = queue[head++];
-    const prevs = rev[u];
-    for (let i = 0; i < prevs.length; i++) {
-      const v = prevs[i];
-      if (!canReach[v]) {
-        canReach[v] = 1;
-        queue[tail++] = v;
-      }
-    }
-  }
+  floodBack(rev, queue, tail, canReach);
   const forced = new Uint8Array(n);
   for (let s = 0; s < n; s++) {
     if (!graph.isGoal[s] && !canReach[s]) forced[s] = 1;
@@ -71,7 +94,6 @@ function breakClosedPolicyCycles(graph: MdpGraph, policy: Int32Array): void {
   const rev: number[][] = Array.from({ length: n }, () => []);
   const reached = new Uint8Array(n);
   const queue = new Int32Array(n);
-  let head = 0;
   let tail = 0;
 
   for (let s = 0; s < n; s++) {
@@ -85,17 +107,7 @@ function breakClosedPolicyCycles(graph: MdpGraph, policy: Int32Array): void {
       if (tg[i] !== s) rev[tg[i]].push(s);
     }
   }
-  while (head < tail) {
-    const u = queue[head++];
-    const prevs = rev[u];
-    for (let i = 0; i < prevs.length; i++) {
-      const v = prevs[i];
-      if (!reached[v]) {
-        reached[v] = 1;
-        queue[tail++] = v;
-      }
-    }
-  }
+  floodBack(rev, queue, tail, reached);
   for (let s = 0; s < n; s++) {
     if (!reached[s]) {
       const rIdx = graph.actionsByState[s].findIndex((a) => a.isRestart);
@@ -452,13 +464,13 @@ function warmInitPolicy(
   graph: MdpGraph,
   forcedRestart: Uint8Array,
   restartPenalty: number,
-  policy: Int32Array,
-  startRInit = 80000
+  policy: Int32Array
 ): number {
   const n = graph.numStates;
   const V = new Float64Array(n);
-  let rInit = startRInit;
+  let rInit = 80000;
   let totalSweeps = 0;
+  const restartIdx = graph.actionsByState.map(restartIndex);
 
   for (let attempt = 0; attempt < 6; attempt++) {
     const restartVal = rInit + restartPenalty;
@@ -474,25 +486,16 @@ function warmInitPolicy(
           continue;
         }
         const list = graph.actionsByState[s];
-        const rIdx = list.findIndex((a) => a.isRestart);
+        let bestIdx = restartIdx[s];
         if (forcedRestart[s]) {
-          policy[s] = rIdx >= 0 ? rIdx : 0;
+          policy[s] = bestIdx;
           V[s] = restartVal;
           continue;
         }
-        let bestIdx = rIdx >= 0 ? rIdx : 0;
-        let bestQ = rIdx >= 0 ? restartVal : Infinity;
+        let bestQ = list[bestIdx].isRestart ? restartVal : Infinity;
         for (let a = 0; a < list.length; a++) {
-          const act = list[a];
-          if (act.isRestart) continue;
-          let sum = 1;
-          let selfP = 0;
-          for (let i = 0; i < act.targets.length; i++) {
-            const t = act.targets[i];
-            if (t === s) selfP += act.probs[i];
-            else sum += act.probs[i] * V[t];
-          }
-          const q = selfP < 1 - 1e-12 ? sum / (1 - selfP) : Infinity;
+          if (list[a].isRestart) continue;
+          const q = actionQValue(graph, s, a, V, restartVal);
           if (q < bestQ - 1e-9) {
             bestQ = q;
             bestIdx = a;
@@ -556,8 +559,7 @@ function solveMdpViaParametricVI(
         if (graph.isGoal[s]) { V[s] = 0; policy[s] = -1; continue; }
         const list = graph.actionsByState[s];
         if (forcedRestart[s]) {
-          const rIdx = list.findIndex((a) => a.isRestart);
-          policy[s] = rIdx >= 0 ? rIdx : 0;
+          policy[s] = restartIndex(list);
           V[s] = restartVal;
           continue;
         }
@@ -599,15 +601,7 @@ function solveMdpViaParametricVI(
   // Use exact linear policy evaluation on the converged policy so V[0] is never under-converged.
   const exactCheck = evalPolicyExact(graph, policy, restartPenalty);
   if (exactCheck.valid && Number.isFinite(exactCheck.expectedSteps)) {
-    const rv = exactCheck.rStar + restartPenalty;
-    for (let s = 0; s < n; s++) {
-      V[s] = graph.isGoal[s] ? 0 : exactCheck.v0[s] + exactCheck.pR[s] * rv;
-    }
-    const policyNames = new Array<string>(n);
-    for (let s = 0; s < n; s++) {
-      const idx = policy[s];
-      policyNames[s] = idx >= 0 ? graph.actionsByState[s][idx].name : 'GOAL';
-    }
+    fillValues(graph, exactCheck, exactCheck.rStar + restartPenalty, V);
     return {
       restartPenalty,
       objective: exactCheck.rStar,
@@ -619,7 +613,7 @@ function solveMdpViaParametricVI(
       nanCount: 0,
       V,
       policy,
-      policyNames,
+      policyNames: policyNamesOf(graph, policy),
     };
   }
 
@@ -650,16 +644,6 @@ function solveMdpViaParametricVI(
   }
   const expectedRestarts = pWin[0] > 1e-10 ? (1 - pWin[0]) / pWin[0] : 0;
 
-  let nanCount = 0;
-  for (let s = 0; s < n; s++) {
-    if (!Number.isFinite(V[s]) || V[s] < -1e-4) nanCount++;
-  }
-  const policyNames = new Array<string>(n);
-  for (let s = 0; s < n; s++) {
-    const idx = policy[s];
-    policyNames[s] = idx >= 0 ? graph.actionsByState[s][idx].name : 'GOAL';
-  }
-
   return {
     restartPenalty,
     objective: V[0],
@@ -668,10 +652,10 @@ function solveMdpViaParametricVI(
     outerIters,
     totalMatVecs: totalSweeps,
     solveMs: performance.now() - t0,
-    nanCount,
+    nanCount: countInvalid(V),
     V,
     policy,
-    policyNames,
+    policyNames: policyNamesOf(graph, policy),
   };
 }
 
@@ -696,6 +680,7 @@ export function solveMdp(
   let lastValidPolicy: Int32Array | null = null;
   let outerIters = 0;
   let consecutiveInvalid = 0;
+  let converged: ReturnType<typeof evalPolicyExact> | null = null;
 
   for (let iter = 0; iter < maxPolicyIters; iter++) {
     outerIters++;
@@ -717,8 +702,7 @@ export function solveMdp(
           for (let s = n - 1; s >= 0; s--) {
             if (graph.isGoal[s]) { V[s] = 0; policy[s] = -1; continue; }
             if (forcedRestart[s]) {
-              const rIdx = graph.actionsByState[s].findIndex((a) => a.isRestart);
-              policy[s] = rIdx >= 0 ? rIdx : 0;
+              policy[s] = restartIndex(graph.actionsByState[s]);
               V[s] = rv;
               continue;
             }
@@ -741,9 +725,7 @@ export function solveMdp(
     consecutiveInvalid = 0;
 
     const restartVal = ev.rStar + restartPenalty;
-    for (let s = 0; s < n; s++) {
-      V[s] = graph.isGoal[s] ? 0 : ev.v0[s] + ev.pR[s] * restartVal;
-    }
+    fillValues(graph, ev, restartVal, V);
     lastValidV = Float64Array.from(V);
     lastValidPolicy = Int32Array.from(policy);
 
@@ -767,25 +749,19 @@ export function solveMdp(
         changed++;
       }
     }
-    if (changed === 0) break;
+    if (changed === 0) {
+      converged = ev;
+      break;
+    }
   }
 
-  const finalEv = evalPolicyExact(graph, policy, restartPenalty);
-  totalMatVecs += finalEv.iters;
-  const restartVal = finalEv.rStar + restartPenalty;
-  let nanCount = 0;
-  for (let s = 0; s < n; s++) {
-    V[s] = graph.isGoal[s] ? 0 : finalEv.v0[s] + finalEv.pR[s] * restartVal;
-    if (!Number.isFinite(V[s]) || V[s] < -1e-4) nanCount++;
-  }
+  // Only a run that hit the iteration cap still has an unevaluated policy.
+  const finalEv = converged ?? evalPolicyExact(graph, policy, restartPenalty);
+  if (!converged) totalMatVecs += finalEv.iters;
+  fillValues(graph, finalEv, finalEv.rStar + restartPenalty, V);
+  const nanCount = countInvalid(V);
   if (!finalEv.valid || nanCount > 0) {
     return solveMdpViaParametricVI(graph, forcedRestart, restartPenalty, t0);
-  }
-
-  const policyNames = new Array<string>(n);
-  for (let s = 0; s < n; s++) {
-    const idx = policy[s];
-    policyNames[s] = idx >= 0 ? graph.actionsByState[s][idx].name : 'GOAL';
   }
 
   return {
@@ -799,6 +775,6 @@ export function solveMdp(
     nanCount,
     V,
     policy,
-    policyNames,
+    policyNames: policyNamesOf(graph, policy),
   };
 }

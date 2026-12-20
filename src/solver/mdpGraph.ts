@@ -18,7 +18,6 @@ export interface MdpGraph {
   readonly ctx: ResolvedGoalContext;
   readonly startId: number;
   readonly numStates: number;
-  readonly numActions: number;
   readonly numTransitions: number;
   readonly probErrorCount: number;
   readonly states: readonly LevelCState[];
@@ -41,7 +40,6 @@ export function buildMdpGraph(ctx: ResolvedGoalContext, maxStates = 120000): Mdp
   keyToId.set(startKey, 0);
 
   const actionsByState: CompiledAction[][] = [];
-  let numActions = 0;
   let numTransitions = 0;
   let probErrorCount = 0;
 
@@ -82,7 +80,6 @@ export function buildMdpGraph(ctx: ResolvedGoalContext, maxStates = 120000): Mdp
       numTransitions += targets.length;
       compiled.push({ name: act.action, isRestart: act.isRestart, targets, probs });
     }
-    numActions += compiled.length;
     actionsByState.push(compiled);
   }
 
@@ -90,7 +87,6 @@ export function buildMdpGraph(ctx: ResolvedGoalContext, maxStates = 120000): Mdp
     ctx,
     startId: 0,
     numStates: states.length,
-    numActions,
     numTransitions,
     probErrorCount,
     states,

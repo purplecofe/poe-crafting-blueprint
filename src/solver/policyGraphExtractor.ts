@@ -1,6 +1,6 @@
 import type { LevelCState, WeaponProperties, WeaponRequirements } from '../data/types';
 import { parseTieredAction, describeAction, type ActionMeta } from '../rules/mechanicsRegistry';
-import { desJunkOf, getStateCountsC } from '../rules/transitionEngine';
+import { desJunkOf, FRAC_DEAD, fracJunkOf, getStateCountsC } from '../rules/transitionEngine';
 import { actionQValue, type SolverSolution } from './howardSolver';
 import type { MdpGraph } from './mdpGraph';
 
@@ -157,10 +157,11 @@ function buildItemSnapshot(
   let junkPCount = st.lowP + st.highP;
   let junkSCount = st.lowS + st.highS;
 
-  if (st.fracId === 100 || st.fracId === 103) {
+  const lockedJunkSide = fracJunkOf(st.fracId)?.side;
+  if (lockedJunkSide === 'P') {
     prefixes.push({ kind: 'fractured_junk', label: '鎖定雜詞' });
     junkPCount = Math.max(0, junkPCount - 1);
-  } else if (st.fracId === 101 || st.fracId === 104) {
+  } else if (lockedJunkSide === 'S') {
     suffixes.push({ kind: 'fractured_junk', label: '鎖定雜詞' });
     junkSCount = Math.max(0, junkSCount - 1);
   }
@@ -213,9 +214,9 @@ function describeState(
   const rarityLabel = st.rarity === 0 ? '普通白底' : st.rarity === 1 ? '魔法裝備' : '稀有裝備';
   let fracturedLabel: string | null = null;
   if (st.fracId >= 0 && st.fracId < targets.length) fracturedLabel = targetLabels[st.fracId];
-  else if (st.fracId === 100 || st.fracId === 103) fracturedLabel = '雜詞前綴';
-  else if (st.fracId === 101 || st.fracId === 104) fracturedLabel = '雜詞後綴';
-  else if (st.fracId === 102) fracturedLabel = '卡住目標的雜詞';
+  else if (fracJunkOf(st.fracId)?.side === 'P') fracturedLabel = '雜詞前綴';
+  else if (fracJunkOf(st.fracId)?.side === 'S') fracturedLabel = '雜詞後綴';
+  else if (st.fracId === FRAC_DEAD) fracturedLabel = '卡住目標的雜詞';
 
   let desecratedLabel: string | null = null;
   if (st.desSlot === 1) desecratedLabel = '目標深淵前綴';

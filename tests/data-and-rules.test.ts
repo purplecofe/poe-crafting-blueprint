@@ -1,8 +1,6 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { parseWeaponDataset, resolveWeaponPool } from '../src/data/loader';
-import { TEST_GOALS } from './fixtures';
+import { resolveWeaponPool } from '../src/data/loader';
+import { dataset, TEST_GOALS } from './fixtures';
 import { WEAPON_ESSENCES } from '../src/data/essences';
 import { ALL_MECHANISMS_ENABLED, type CraftingTargetSpec, type LevelCState } from '../src/data/types';
 import {
@@ -13,9 +11,6 @@ import {
 } from '../src/data/weightOverlay';
 import { describeAction, findEssenceForMods } from '../src/rules/mechanicsRegistry';
 import { enumerateActionsC, resolveGoalContext, startStateC } from '../src/rules/transitionEngine';
-
-const DATASET_PATH = path.resolve(process.cwd(), 'public/data/poe2-weapons.json');
-const dataset = parseWeaponDataset(JSON.parse(fs.readFileSync(DATASET_PATH, 'utf8')));
 
 describe('Layer A: RePoE weapon dataset & pluggable weight overlay', () => {
   it('loads released non-unique PoE2 weapon bases and includes desecrated mods', () => {

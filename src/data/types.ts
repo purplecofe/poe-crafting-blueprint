@@ -17,14 +17,14 @@ export const ORB_MIN_MOD_LEVEL: Readonly<Record<OrbFamily, Readonly<Record<Curre
   chaos: { normal: 1, greater: 35, perfect: 50 },
 };
 
-export const ALL_MIN_MOD_LEVELS = [1, 35, 44, 50, 70] as const;
+export const ALL_MIN_MOD_LEVELS: readonly number[] = [
+  ...new Set(Object.values(ORB_MIN_MOD_LEVEL).flatMap((levels) => Object.values(levels))),
+].sort((a, b) => a - b);
 
 export const CURRENCY_TIER_ORDER: readonly CurrencyTier[] = ['normal', 'greater', 'perfect'];
 
 export function enabledOrbTiers(maxTier: CurrencyTier = 'perfect'): readonly CurrencyTier[] {
-  if (maxTier === 'normal') return ['normal'];
-  if (maxTier === 'greater') return ['normal', 'greater'];
-  return CURRENCY_TIER_ORDER;
+  return CURRENCY_TIER_ORDER.slice(0, CURRENCY_TIER_ORDER.indexOf(maxTier) + 1);
 }
 
 export type MechanismId =
@@ -33,6 +33,11 @@ export type MechanismId =
   | 'omens'
   | 'fracture'
   | 'desecration';
+
+/** Methods the player can switch off; basic orbs are always allowed. */
+export const OPTIONAL_MECHANISMS = ['essences', 'omens', 'fracture', 'desecration'] as const satisfies readonly MechanismId[];
+
+export const MAX_ITEM_LEVEL = 86;
 
 export type MacroCategory = 'weapon' | 'armour' | 'offhand' | 'accessory' | 'jewel';
 export type DefenceArchetype = 'str' | 'dex' | 'int' | 'str_dex' | 'str_int' | 'dex_int' | 'str_dex_int';
@@ -317,8 +322,6 @@ export interface ResolvedMod {
   readonly requiredLevel: number;
   readonly text: string;
   readonly textZh?: string;
-  readonly matchedTag: string;
-  readonly repoeWeight: 0 | 1;
   readonly weight: number;
   readonly provenance: WeightProvenance;
 }
@@ -326,7 +329,6 @@ export interface ResolvedMod {
 export interface ResolvedWeaponPool {
   readonly base: WeaponBase;
   readonly ilvl: number;
-  readonly overlayId: string;
   readonly overlayLabel: string;
   readonly prefixes: readonly ResolvedMod[];
   readonly suffixes: readonly ResolvedMod[];
@@ -375,7 +377,6 @@ export interface CraftingGoal {
 
 export interface ResolvedTarget {
   readonly idx: number;
-  readonly specId: string;
   readonly label: string;
   readonly side: AffixSide;
   readonly isDesecrated: boolean;
@@ -384,8 +385,6 @@ export interface ResolvedTarget {
   readonly matchingIds: ReadonlySet<string>;
   readonly blockedGroups: ReadonlySet<string>;
   readonly minReq: number;
-  readonly maxReq: number;
-  readonly totalWeight: number;
   readonly baseSideRollProb: number;
 }
 

@@ -3,12 +3,14 @@ import { CURRENCY_ICON_PATHS } from './data/assets';
 import { parseWeaponDataset, resolveWeaponPool } from './data/loader';
 import {
   getItemProfile,
+  MAX_ITEM_LEVEL,
+  OPTIONAL_MECHANISMS,
   type AffixSide,
   type CraftingGoal,
   type CurrencyTier,
   type DefenceArchetype,
   type MacroCategory,
-  type MechanismId,
+  type WeaponBase,
   type WeaponDataset,
 } from './data/types';
 import { DEFAULT_COMMUNITY_OVERLAY } from './data/weightOverlay';
@@ -48,12 +50,13 @@ const DEFENCE_LABELS: Readonly<Record<DefenceArchetype, string>> = {
   str_dex_int: '全能力',
 };
 
-const MECHS: readonly (readonly [MechanismId, string, string])[] = [
-  ['essences', '精髓', CURRENCY_ICON_PATHS.essence_haste],
-  ['omens', '預兆', CURRENCY_ICON_PATHS.omen_sinistral_exalt],
-  ['fracture', '破裂石', CURRENCY_ICON_PATHS.fracture],
-  ['desecration', '深淵揭示', CURRENCY_ICON_PATHS.jawbone_ancient],
-];
+const MECH_UI: Readonly<Record<(typeof OPTIONAL_MECHANISMS)[number], readonly [string, string]>> = {
+  essences: ['精髓', CURRENCY_ICON_PATHS.essence_haste],
+  omens: ['預兆', CURRENCY_ICON_PATHS.omen_sinistral_exalt],
+  fracture: ['破裂石', CURRENCY_ICON_PATHS.fracture],
+  desecration: ['深淵揭示', CURRENCY_ICON_PATHS.jawbone_ancient],
+};
+const MECHS = OPTIONAL_MECHANISMS.map((m) => [m, ...MECH_UI[m]] as const);
 const ORB_TIERS: readonly (readonly [CurrencyTier, string])[] = [['normal', '一般'], ['greater', '高階'], ['perfect', '完美']];
 const FIRST_SHOWN = 3;
 const HOME = { z: 0.8, fx: 0.7, top: 60 };
@@ -101,35 +104,8 @@ function Planner({ data, canUndo, onReset }: { data: WeaponDataset; canUndo: boo
 
   const moveTo = (id: string, lvl: number) => {
     const nextKinds = kindsFor(id, lvl);
-    const targetBase = data.bases.find((b) => b.id === id);
-    const targetProfile = getItemProfile(targetBase?.itemClass ?? 'Bow');
-    const carried = carryPicks(picks, kinds, nextKinds);
-    const dropped = [...carried.dropped];
-    const kept: Pick[] = [];
-    let pCnt = 0;
-    let sCnt = 0;
-    for (const p of carried.kept) {
-      const k = nextKinds.find((x) => x.key === p.key);
-      if (!k) continue;
-      if (k.source === 'essence' && !targetProfile.allowEssences) {
-        dropped.push(k.label);
-        continue;
-      }
-      if (k.side === 'P') {
-        if (pCnt >= targetProfile.maxPrefixes) {
-          dropped.push(k.label);
-          continue;
-        }
-        pCnt++;
-      } else {
-        if (sCnt >= targetProfile.maxSuffixes) {
-          dropped.push(k.label);
-          continue;
-        }
-        sCnt++;
-      }
-      kept.push(p);
-    }
+    const itemClass = data.bases.find((b) => b.id === id)?.itemClass ?? 'Bow';
+    const { kept, dropped } = carryPicks(picks, kinds, nextKinds, getItemProfile(itemClass));
     setBaseId(id);
     setIlvl(lvl);
     setPicks(kept);
@@ -140,10 +116,7 @@ function Planner({ data, canUndo, onReset }: { data: WeaponDataset; canUndo: boo
     const clash = clashWith(k, chosen.map((c) => c.kind), profile);
     if (clash) return clash;
     if (k.source === 'abyss' && !mechs.desecration) return '深淵揭示已關閉';
-    if (k.source === 'essence') {
-      if (!profile.allowEssences) return '珠寶不適用精髓';
-      if (!mechs.essences) return '精髓已關閉';
-    }
+    if (k.source === 'essence' && !mechs.essences) return '精髓已關閉';
     return null;
   };
 
@@ -187,18 +160,18 @@ function Planner({ data, canUndo, onReset }: { data: WeaponDataset; canUndo: boo
         baseId: base.id,
         ilvl,
         targets: chosen.map((c) => toTarget(c.kind, c.pick.minReq)),
-        enabledMechanisms: { ...mechs, essences: profile.allowEssences && mechs.essences },
+        enabledMechanisms: mechs,
         restartPenalty: 0,
         maxOrbTier: orbTier,
       };
-      const request: WorkerRequest = { type: 'SOLVE', requestId: 1, dataset: data, goal, overlay: DEFAULT_COMMUNITY_OVERLAY };
+      const request: WorkerRequest = { type: 'SOLVE', dataset: data, goal, overlay: DEFAULT_COMMUNITY_OVERLAY };
       worker.postMessage(request);
     }, 250);
     return () => {
       clearTimeout(timer);
       worker?.terminate();
     };
-  }, [data, base, ilvl, chosen, mechs, orbTier, profile.allowEssences]);
+  }, [data, base, ilvl, chosen, mechs, orbTier]);
 
   useLayoutEffect(draw);
   useEffect(() => {
@@ -223,40 +196,30 @@ function Planner({ data, canUndo, onReset }: { data: WeaponDataset; canUndo: boo
 
   const toggle = (o: Open) => setOpen((x) => (x === o ? null : o));
   const classBases = data.bases
-    .filter((b) => b.itemClass === itemClass && (classProfile?.macro !== 'weapon' || b.properties?.physMax !== 0))
+    .filter((b) => b.itemClass === itemClass)
     .sort((a, b) => (b.requirements?.level ?? b.dropLevel) - (a.requirements?.level ?? a.dropLevel) || b.dropLevel - a.dropLevel || a.name.localeCompare(b.name));
   const nonRuneBases = classBases.filter((b) => !b.isRuneforged && !/^符[煉鍛]/.test(b.nameZh));
   const presentArchetypes = classProfile?.hasDefenceFilter
     ? DEFENCE_ORDER.filter((a) => nonRuneBases.some((b) => b.defenceArchetype === a))
     : [];
 
-  let shownBases = classBases;
-  let toggleBaseLabel: string | null = null;
-  if (classProfile?.hasDefenceFilter) {
-    if (defFilter === 'all') {
-      const top2PerArch = presentArchetypes.flatMap((arch) =>
-        nonRuneBases.filter((b) => b.defenceArchetype === arch).slice(0, 2)
-      );
-      shownBases = allBases ? classBases : top2PerArch;
-      if (classBases.length > top2PerArch.length) {
-        toggleBaseLabel = allBases ? '只看高等底子' : `看全部 ${classBases.length} ${classProfile.unitZh}`;
-      }
-    } else {
-      const archAll = classBases.filter((b) => b.defenceArchetype === defFilter);
-      const archNonRune = nonRuneBases.filter((b) => b.defenceArchetype === defFilter);
-      shownBases = allBases ? archAll : archNonRune;
-      if (archAll.length > archNonRune.length) {
-        toggleBaseLabel = allBases ? '隱藏符鍛基底' : `含符鍛共 ${archAll.length} ${classProfile.unitZh}`;
-      }
-    }
+  // The full list and the short one shown first; which bases are short-listed depends on the class.
+  let fullBases = classBases;
+  let briefBases: readonly WeaponBase[];
+  if (classProfile?.hasDefenceFilter && defFilter !== 'all') {
+    fullBases = classBases.filter((b) => b.defenceArchetype === defFilter);
+    briefBases = nonRuneBases.filter((b) => b.defenceArchetype === defFilter);
+  } else if (classProfile?.hasDefenceFilter) {
+    briefBases = presentArchetypes.flatMap((arch) => nonRuneBases.filter((b) => b.defenceArchetype === arch).slice(0, 2));
   } else {
     const limit = itemClass === 'Amulet' || itemClass === 'Ring' ? 12 : 9;
-    const mainBases = nonRuneBases.length <= 15 ? nonRuneBases : nonRuneBases.slice(0, limit);
-    shownBases = allBases ? classBases : mainBases;
-    if (classBases.length > mainBases.length && classProfile) {
-      toggleBaseLabel = allBases ? '只看高等底子' : `看全部 ${classBases.length} ${classProfile.unitZh}`;
-    }
+    briefBases = nonRuneBases.length <= 15 ? nonRuneBases : nonRuneBases.slice(0, limit);
   }
+  const shownBases = allBases ? fullBases : briefBases;
+  const fullCount = `${fullBases.length} ${classProfile?.unitZh}`;
+  const [moreLabel, lessLabel] =
+    fullBases === classBases ? [`看全部 ${fullCount}`, '只看高等底子'] : [`含符鍛共 ${fullCount}`, '隱藏符鍛基底'];
+  const toggleBaseLabel = classProfile && fullBases.length > briefBases.length ? (allBases ? lessLabel : moreLabel) : null;
 
   const macroClasses = data.weaponClasses.filter(
     (c) => getItemProfile(c).macro === macro && data.bases.some((b) => b.itemClass === c)
@@ -490,7 +453,7 @@ function Planner({ data, canUndo, onReset }: { data: WeaponDataset; canUndo: boo
                         <input
                           type="range"
                           min={1}
-                          max={86}
+                          max={MAX_ITEM_LEVEL}
                           value={ilvl}
                           onChange={(e) => (baseId ? moveTo(baseId, +e.target.value) : setIlvl(+e.target.value))}
                         />

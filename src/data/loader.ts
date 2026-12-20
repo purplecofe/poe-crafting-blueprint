@@ -50,14 +50,12 @@ export function parseWeaponDataset(raw: unknown): WeaponDataset {
   };
 }
 
-function matchOrderedSpawnWeight(mod: RawWeaponMod, baseTags: ReadonlySet<string>): string | null {
+function canSpawnOn(mod: RawWeaponMod, baseTags: ReadonlySet<string>): boolean {
   for (let i = 0; i < mod.spawnWeights.length; i++) {
     const [tag, binaryW] = mod.spawnWeights[i];
-    if (baseTags.has(tag)) {
-      return binaryW > 0 ? tag : null;
-    }
+    if (baseTags.has(tag)) return binaryW > 0;
   }
-  return null;
+  return false;
 }
 
 function estimateTierDecay(
@@ -78,17 +76,17 @@ function estimateTierDecay(
 }
 
 function resolveSideWeights(
-  candidates: readonly { mod: RawWeaponMod; matchedTag: string }[],
+  candidates: readonly RawWeaponMod[],
   overlay: SpawnWeightOverlay
 ): ResolvedMod[] {
   const byGroup = new Map<string, RawWeaponMod[]>();
-  for (const c of candidates) {
-    const list = byGroup.get(c.mod.primaryGroup);
-    if (list) list.push(c.mod);
-    else byGroup.set(c.mod.primaryGroup, [c.mod]);
+  for (const mod of candidates) {
+    const list = byGroup.get(mod.primaryGroup);
+    if (list) list.push(mod);
+    else byGroup.set(mod.primaryGroup, [mod]);
   }
 
-  return candidates.map(({ mod, matchedTag }) => {
+  return candidates.map((mod) => {
     const exactOverride = overlay.overrides[mod.id];
     const groupOverride = overlay.overrides[`group:${mod.primaryGroup}`];
 
@@ -132,8 +130,6 @@ function resolveSideWeights(
       requiredLevel: mod.requiredLevel,
       text: mod.text,
       textZh: mod.textZh,
-      matchedTag,
-      repoeWeight: 1,
       weight,
       provenance,
     };
@@ -158,8 +154,6 @@ function perfectEssenceMods(itemClass: string, ilvl: number): ResolvedMod[] {
       requiredLevel: PERFECT_ESSENCE_MOD_LEVEL,
       text: grant.textZh,
       textZh: grant.textZh,
-      matchedTag: itemClass,
-      repoeWeight: 0,
       weight: 0,
       provenance: 'repoe_exact' as const,
     }];
@@ -182,27 +176,23 @@ export function resolveWeaponPool(
   }
   const baseTags = new Set(base.tags);
 
-  const itemP: { mod: RawWeaponMod; matchedTag: string }[] = [];
-  const itemS: { mod: RawWeaponMod; matchedTag: string }[] = [];
-  const desP: { mod: RawWeaponMod; matchedTag: string }[] = [];
-  const desS: { mod: RawWeaponMod; matchedTag: string }[] = [];
+  const itemP: RawWeaponMod[] = [];
+  const itemS: RawWeaponMod[] = [];
+  const desP: RawWeaponMod[] = [];
+  const desS: RawWeaponMod[] = [];
 
   for (const mod of dataset.mods) {
-    if (mod.requiredLevel > ilvl) continue;
-    const matchedTag = matchOrderedSpawnWeight(mod, baseTags);
-    if (!matchedTag) continue;
-    const entry = { mod, matchedTag };
+    if (mod.requiredLevel > ilvl || !canSpawnOn(mod, baseTags)) continue;
     if (mod.domain === 'item') {
-      (mod.side === 'P' ? itemP : itemS).push(entry);
+      (mod.side === 'P' ? itemP : itemS).push(mod);
     } else {
-      (mod.side === 'P' ? desP : desS).push(entry);
+      (mod.side === 'P' ? desP : desS).push(mod);
     }
   }
 
   return {
     base,
     ilvl,
-    overlayId: overlay.id,
     overlayLabel: overlay.label,
     prefixes: resolveSideWeights(itemP, overlay),
     suffixes: resolveSideWeights(itemS, overlay),

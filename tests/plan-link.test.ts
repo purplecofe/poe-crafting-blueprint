@@ -1,13 +1,11 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { parseWeaponDataset, resolveWeaponPool } from '../src/data/loader';
+import { resolveWeaponPool } from '../src/data/loader';
 import { ALL_MECHANISMS_ENABLED } from '../src/data/types';
 import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
 import { buildKinds, defaultMinReq } from '../src/ui/affixes';
 import { DEFAULT_PLAN, planFromHash, planToHash, type Plan } from '../src/ui/planLink';
+import { dataset as data } from './fixtures';
 
-const data = parseWeaponDataset(JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'public/data/poe2-weapons.json'), 'utf8')));
 const BOW = 'Weapons/TwoHandWeapons/Bows/FourBow6Endgame';
 const kindsOf = (id: string, ilvl = 82) => buildKinds(resolveWeaponPool(data, id, ilvl, DEFAULT_COMMUNITY_OVERLAY));
 

@@ -1,7 +1,10 @@
 import { resolveWeaponPool } from '../data/loader';
 import {
   ALL_MECHANISMS_ENABLED,
+  CURRENCY_TIER_ORDER,
   getItemProfile,
+  MAX_ITEM_LEVEL,
+  OPTIONAL_MECHANISMS,
   type CurrencyTier,
   type MechanismId,
   type WeaponBase,
@@ -22,8 +25,7 @@ export interface Plan {
 export const DEFAULT_PLAN: Plan = { base: null, ilvl: 82, picks: [], mechs: ALL_MECHANISMS_ENABLED, orbTier: 'perfect' };
 
 const ID_PREFIX = 'Metadata/';
-const OPTIONAL_MECHS: readonly MechanismId[] = ['essences', 'omens', 'fracture', 'desecration'];
-const isOrbTier = (s: string | null): s is CurrencyTier => s === 'normal' || s === 'greater' || s === 'perfect';
+const isOrbTier = (s: string | null): s is CurrencyTier => CURRENCY_TIER_ORDER.some((t) => t === s);
 
 /**
  * URL fragment for a plan, or '' before a base is chosen. Each affix is stored as the id of its lowest
@@ -37,7 +39,7 @@ export function planToHash(plan: Plan, kinds: readonly AffixKind[]): string {
     return kind ? accepted(kind, p.minReq).slice(-1).map((m) => m.id) : [];
   });
   if (mods.length) q.set('mods', mods.join(','));
-  const off = OPTIONAL_MECHS.filter((m) => !plan.mechs[m]);
+  const off = OPTIONAL_MECHANISMS.filter((m) => !plan.mechs[m]);
   if (off.length) q.set('off', off.join(','));
   if (plan.orbTier !== DEFAULT_PLAN.orbTier) q.set('orb', plan.orbTier);
   return `#${q.toString().replace(/%2F/g, '/').replace(/%2C/g, ',').replace(/%3A/g, ':')}`;
@@ -52,7 +54,7 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
   if (!base) return { plan: DEFAULT_PLAN, note: '找不到連結裡的底子，請重新選一個。' };
 
   const level = Number(q.get('ilvl') ?? DEFAULT_PLAN.ilvl);
-  const ilvl = Number.isInteger(level) && level >= 1 && level <= 86 ? level : DEFAULT_PLAN.ilvl;
+  const ilvl = Number.isInteger(level) && level >= 1 && level <= MAX_ITEM_LEVEL ? level : DEFAULT_PLAN.ilvl;
   const kinds = buildKinds(resolveWeaponPool(data, base.id, ilvl, DEFAULT_COMMUNITY_OVERLAY));
   const profile = getItemProfile(base.itemClass);
   const ids = q.get('mods')?.split(',').filter(Boolean) ?? [];
@@ -67,7 +69,7 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
 
   const off = new Set(q.get('off')?.split(','));
   const mechs = { ...ALL_MECHANISMS_ENABLED };
-  for (const m of OPTIONAL_MECHS) mechs[m] = !off.has(m);
+  for (const m of OPTIONAL_MECHANISMS) mechs[m] = !off.has(m);
   const orb = q.get('orb');
   const lost = ids.length - picks.length;
   return {

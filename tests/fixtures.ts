@@ -1,15 +1,31 @@
-import type { CraftingTargetSpec } from '../src/data/types';
+import fs from 'node:fs';
+import { parseWeaponDataset, resolveWeaponPool } from '../src/data/loader';
+import { ALL_MECHANISMS_ENABLED, type CraftingGoal, type CraftingTargetSpec } from '../src/data/types';
+import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
+import { resolveGoalContext } from '../src/rules/transitionEngine';
+import { solveMdp } from '../src/solver/howardSolver';
+import { buildMdpGraph } from '../src/solver/mdpGraph';
 
-export interface TestGoalFixture {
-  readonly id: string;
-  readonly title: string;
-  readonly description: string;
-  readonly baseId: string;
-  readonly ilvl: number;
-  readonly targets: readonly CraftingTargetSpec[];
+export const dataset = parseWeaponDataset(JSON.parse(fs.readFileSync('public/data/poe2-weapons.json', 'utf8')));
+
+export type GoalFixture = Omit<CraftingGoal, 'enabledMechanisms' | 'restartPenalty'>;
+
+/** Solve a goal with every method allowed, as the app does by default. */
+export function solveGoal(goal: GoalFixture) {
+  const pool = resolveWeaponPool(dataset, goal.baseId, goal.ilvl, DEFAULT_COMMUNITY_OVERLAY);
+  const ctx = resolveGoalContext(pool, { ...goal, enabledMechanisms: ALL_MECHANISMS_ENABLED, restartPenalty: 0 });
+  const graph = buildMdpGraph(ctx);
+  return { ctx, graph, sol: solveMdp(graph, { restartPenalty: 0 }) };
 }
 
-export const TEST_GOALS: readonly TestGoalFixture[] = [
+export const TIMELOST_RUBY = 'Metadata/Items/Jewels/JewelRadiusStr';
+export const TIMELOST_RUBY_TARGETS: readonly CraftingTargetSpec[] = [
+  { id: 'aoe', label: '範圍效果', side: 'P', isDesecrated: false, group: 'AreaOfEffect', modId: 'JewelRadiusAreaofEffect', minReq: 1 },
+  { id: 'atk', label: '攻擊傷害', side: 'P', isDesecrated: false, group: 'AttackDamage', modId: 'JewelRadiusAttackDamage', minReq: 1 },
+  { id: 'abyss_s', label: '魔力消耗效用', side: 'S', isDesecrated: true, group: 'AbyssRadiusJewelMod', modId: 'AbyssModRadiusJewelPrefixManaCostEfficiency', minReq: 1 },
+];
+
+export const TEST_GOALS: readonly GoalFixture[] = [
   {
     id: 'phys_bow_4',
     title: '雙子之弓・4 詞物理',

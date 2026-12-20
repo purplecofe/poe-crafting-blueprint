@@ -109,13 +109,23 @@ export function toTarget(kind: AffixKind, minReq: number): CraftingTargetSpec {
 }
 
 /** Carry picks over to another base or item level, dropping what that item cannot have. */
-export function carryPicks(picks: readonly Pick[], from: readonly AffixKind[], to: readonly AffixKind[]) {
+export function carryPicks(
+  picks: readonly Pick[],
+  from: readonly AffixKind[],
+  to: readonly AffixKind[],
+  profile: ItemCategoryProfile
+) {
+  const room = { P: profile.maxPrefixes as number, S: profile.maxSuffixes as number };
   const kept: Pick[] = [];
   const dropped: string[] = [];
   for (const p of picks) {
     const kind = to.find((k) => k.key === p.key);
-    if (kind) kept.push({ key: p.key, minReq: Math.min(p.minReq, kind.tiers[0].requiredLevel) });
-    else dropped.push(from.find((k) => k.key === p.key)?.label ?? '');
+    if (kind && room[kind.side] > 0) {
+      room[kind.side]--;
+      kept.push({ key: p.key, minReq: Math.min(p.minReq, kind.tiers[0].requiredLevel) });
+    } else {
+      dropped.push((kind ?? from.find((k) => k.key === p.key))?.label ?? '');
+    }
   }
   return { kept, dropped: dropped.filter(Boolean) };
 }
