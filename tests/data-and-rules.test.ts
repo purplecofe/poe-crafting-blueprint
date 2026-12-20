@@ -23,6 +23,18 @@ describe('Layer A: RePoE weapon dataset & pluggable weight overlay', () => {
     expect(Object.keys(dataset.weaponClassMeta).length).toBe(dataset.weaponClasses.length);
   });
 
+  it('gives each modifier its own Chinese text, not that of another one in its group', () => {
+    const numbers = (s: string) => s.replace(/[–—]/g, '-').match(/\d+(?:\.\d+)?/g) ?? [];
+    const englishOf = new Map<string, { id: string; text: string }>();
+    for (const m of dataset.mods) {
+      expect(numbers(m.textZh!), `${m.id}: ${m.text} / ${m.textZh}`).toEqual(expect.arrayContaining(numbers(m.text)));
+      const key = `${m.domain}|${m.side}|${m.primaryGroup}|${m.textZh}`;
+      const same = englishOf.get(key);
+      if (same) expect(m.text, `${m.id} reads the same as ${same.id}`).toBe(same.text);
+      else englishOf.set(key, m);
+    }
+  });
+
   it('contains no raw internal English stat strings or bracket codes in Traditional Chinese fields', () => {
     const englishWord = /[a-zA-Z]{3,}/;
     const rawBracket = /\[\d+(?:,\d+)?\]/;

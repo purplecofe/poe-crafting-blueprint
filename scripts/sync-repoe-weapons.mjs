@@ -7,6 +7,7 @@ const PROJECT_ROOT = path.resolve(__dirname, '..');
 const OUT_PATH = path.join(PROJECT_ROOT, 'public', 'data', 'poe2-weapons.json');
 const REPOE_BASE_URL = 'https://repoe-fork.github.io/poe2/';
 const POE2DB_TW_BASE = 'https://poe2db.tw/tw/';
+const POE2DB_US_BASE = 'https://poe2db.tw/us/';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 
 // Reuse the local prototype cache if present to avoid redundant downloads.
@@ -237,17 +238,18 @@ function stripHtml(html) {
     .trim();
 }
 
-// Direct official TW fallbacks for the 9 crossbow/dagger mods absent from PoE2DB's ModsView tab
+// Hand-written TW text, in PoE2DB's wording, for mods absent from PoE2DB's ModsView tab
 const MANUAL_MOD_ZH_FALLBACKS = {
   AbyssModDaggerAmanamuSuffixMaximumImpales: { nameZh: '阿姆那姆之', textZh: '你可在目標上施加 +(20–30) 層最大穿刺' },
-  GrenadeSkillAdditionalProjectile2: { nameZh: '散射之', textZh: '榴彈技能發射 2 個額外投射物' },
-  GrenadeSkillAdditionalProjectile1: { nameZh: '分叉之', textZh: '榴彈技能發射 1 個額外投射物' },
-  GrenadeSkillCooldownRecovery6: { nameZh: '裝填之', textZh: '榴彈技能增加 (33–40)% 冷卻恢復速度' },
-  GrenadeSkillCooldownRecovery5: { nameZh: '裝填之', textZh: '榴彈技能增加 (27–32)% 冷卻恢復速度' },
-  GrenadeSkillCooldownRecovery4: { nameZh: '裝填之', textZh: '榴彈技能增加 (22–26)% 冷卻恢復速度' },
-  GrenadeSkillCooldownRecovery3: { nameZh: '裝填之', textZh: '榴彈技能增加 (15–21)% 冷卻恢復速度' },
-  GrenadeSkillCooldownRecovery2: { nameZh: '裝填之', textZh: '榴彈技能增加 (9–14)% 冷卻恢復速度' },
-  GrenadeSkillCooldownRecovery1: { nameZh: '裝填之', textZh: '榴彈技能增加 (4–8)% 冷卻恢復速度' },
+  GrenadeSkillAdditionalProjectile2: { nameZh: '散射之', textZh: '擲彈技能發射2個額外投射物' },
+  GrenadeSkillAdditionalProjectile1: { nameZh: '分叉之', textZh: '擲彈技能發射1個額外投射物' },
+  GrenadeSkillAdditionalCooldownUse3: { textZh: '擲彈技能有+3次冷卻使用次數' },
+  GrenadeSkillCooldownRecovery6: { nameZh: '裝填之', textZh: '增加(33–40)%擲彈技能的冷卻時間恢復率' },
+  GrenadeSkillCooldownRecovery5: { nameZh: '裝填之', textZh: '增加(27–32)%擲彈技能的冷卻時間恢復率' },
+  GrenadeSkillCooldownRecovery4: { nameZh: '裝填之', textZh: '增加(22–26)%擲彈技能的冷卻時間恢復率' },
+  GrenadeSkillCooldownRecovery3: { nameZh: '裝填之', textZh: '增加(15–21)%擲彈技能的冷卻時間恢復率' },
+  GrenadeSkillCooldownRecovery2: { nameZh: '裝填之', textZh: '增加(9–14)%擲彈技能的冷卻時間恢復率' },
+  GrenadeSkillCooldownRecovery1: { nameZh: '裝填之', textZh: '增加(4–8)%擲彈技能的冷卻時間恢復率' },
 };
 
 function cleanModText(text) {
@@ -386,11 +388,57 @@ function cleanModTextZh(raw) {
   return parts.join(' / ');
 }
 
-function parsePoE2DBWeaponPage(html) {
+/** Modifier text reduced to what identifies it, so RePoE and PoE2DB wording can be compared. */
+function modTextKey(text) {
+  return String(text || '')
+    .toLowerCase()
+    .split(/\s*\/\s*/)
+    .map((line) => line.replace(/[—–]/g, '-').replace(/[^a-z0-9.%-]+/g, ''))
+    // Only PoE2DB spells out where Time-Lost jewel modifiers apply.
+    .map((line) => line.replace(/^(small|notable)passiveskillsinradiusalsogrant/, ''))
+    .filter((line) => line && !line.startsWith('localjeweleffectbaseradius'))
+    .sort()
+    .join('/');
+}
+
+function parseModsView(html) {
+  const match = html?.match(/new ModsView\((\{[\s\S]*?\})\);\s*\}\);/);
+  if (!match) return null;
+  try {
+    return JSON.parse(match[1]);
+  } catch (err) {
+    console.warn(`  [warn] ModsView JSON parse failed: ${err.message}`);
+    return null;
+  }
+}
+
+/** The English page lists the same modifiers in the same order; null if it ever stops doing so. */
+function alignedEnglishList(list, enList) {
+  const aligned =
+    Array.isArray(enList) &&
+    enList.length === list.length &&
+    list.every(
+      (item, i) =>
+        item.Level === enList[i].Level &&
+        item.ModGenerationTypeID === enList[i].ModGenerationTypeID &&
+        String(item.ModFamilyList) === String(enList[i].ModFamilyList)
+    );
+  return aligned ? enList : null;
+}
+
+function addUnique(map, key, entry) {
+  const arr = map.get(key);
+  if (!arr) map.set(key, [entry]);
+  else if (!arr.some((e) => e.level === entry.level && e.textZh === entry.textZh && e.nameZh === entry.nameZh && e.enKey === entry.enKey)) {
+    arr.push(entry);
+  }
+}
+
+function parsePoE2DBWeaponPage(html, enHtml, slug) {
   const baseByNormSlug = new Map();
   const baseByIcon = new Map();
-  const modExact = new Map(); // key: `${domain}|${side}|${group}|${level}` -> [{ nameZh, textZh, spawnTags }]
-  const modByGroup = new Map(); // key: `${domain}|${side}|${group}` -> [{ level, nameZh, textZh, spawnTags }]
+  const modByGroup = new Map(); // key: `${domain}|${side}|${group}` -> [{ level, nameZh, textZh, enKey, spawnTags }]
+  let modCount = 0;
 
   // 1. Parse base item cards in HTML
   const cardRx =
@@ -398,72 +446,57 @@ function parsePoE2DBWeaponPage(html) {
   let m;
   while ((m = cardRx.exec(html)) !== null) {
     const iconPath = m[1].trim();
-    const slug = decodeURIComponent(m[2].trim());
+    const baseSlug = decodeURIComponent(m[2].trim());
     const nameZh = stripHtml(m[3]);
     const body = m[4];
     const impMatch = body.match(/<div class="implicitMod">([\s\S]*?)<\/div>/i);
     const implicitZh = impMatch ? cleanImplicitZh(stripHtml(impMatch[1])) : undefined;
-    const entry = { nameZh, implicitZh, slug, iconPath };
-    baseByNormSlug.set(normKey(slug), entry);
+    const entry = { nameZh, implicitZh, slug: baseSlug, iconPath };
+    baseByNormSlug.set(normKey(baseSlug), entry);
     baseByIcon.set(iconPath.toLowerCase(), entry);
   }
 
   // Fallback anchor pass for any base items whose icon markup differed
   const anchorRx = /<a class="whiteitem[^"]*"[^>]*href="([^"#?]+)"[^>]*>([^<]+)<\/a>/gi;
   while ((m = anchorRx.exec(html)) !== null) {
-    const slug = decodeURIComponent(m[1].trim());
-    const nk = normKey(slug);
+    const baseSlug = decodeURIComponent(m[1].trim());
+    const nk = normKey(baseSlug);
     if (!baseByNormSlug.has(nk)) {
-      baseByNormSlug.set(nk, { nameZh: stripHtml(m[2]), slug });
+      baseByNormSlug.set(nk, { nameZh: stripHtml(m[2]), slug: baseSlug });
     }
   }
 
   // 2. Parse embedded ModsView JSON
-  const mvMatch = html.match(/new ModsView\((\{[\s\S]*?\})\);\s*\}\);/);
-  if (mvMatch) {
-    try {
-      const mv = JSON.parse(mvMatch[1]);
-      const addModList = (list, domain) => {
-        if (!Array.isArray(list)) return;
-        for (const item of list) {
-          const side = item.ModGenerationTypeID === '1' ? 'P' : item.ModGenerationTypeID === '2' ? 'S' : null;
-          if (!side) continue;
-          const level = Number(item.Level || 0);
-          const fams = Array.isArray(item.ModFamilyList) ? item.ModFamilyList : [];
-          const nameZh = stripHtml(item.Name || '');
-          const textZh = cleanModTextZh(stripHtml(item.str || ''));
-          const spawnTags = Array.isArray(item.spawn_no) ? item.spawn_no : [];
-          if (!textZh && !nameZh) continue;
-          for (const fam of fams) {
-            const exactKey = `${domain}|${side}|${fam}|${level}`;
-            const eArr = modExact.get(exactKey);
-            if (eArr) {
-              if (!eArr.some((x) => x.textZh === textZh && x.nameZh === nameZh)) {
-                eArr.push({ nameZh, textZh, spawnTags });
-              }
-            } else {
-              modExact.set(exactKey, [{ nameZh, textZh, spawnTags }]);
-            }
-            const gKey = `${domain}|${side}|${fam}`;
-            const arr = modByGroup.get(gKey);
-            if (arr) {
-              if (!arr.some((e) => e.level === level && e.textZh === textZh && e.nameZh === nameZh)) {
-                arr.push({ level, nameZh, textZh, spawnTags });
-              }
-            } else {
-              modByGroup.set(gKey, [{ level, nameZh, textZh, spawnTags }]);
-            }
-          }
-        }
+  const mv = parseModsView(html);
+  const enMv = parseModsView(enHtml);
+  for (const [list, enList, domain] of [
+    [mv?.normal, enMv?.normal, 'item'],
+    [mv?.desecrated, enMv?.desecrated, 'desecrated'],
+  ]) {
+    if (!Array.isArray(list)) continue;
+    const english = alignedEnglishList(list, enList);
+    if (!english && list.length > 0) console.warn(`  [warn] ${slug}: English ${domain} list does not line up, matching by keywords`);
+    list.forEach((item, i) => {
+      const side = item.ModGenerationTypeID === '1' ? 'P' : item.ModGenerationTypeID === '2' ? 'S' : null;
+      if (!side) return;
+      const nameZh = stripHtml(item.Name || '');
+      const textZh = cleanModTextZh(stripHtml(item.str || ''));
+      if (!textZh && !nameZh) return;
+      modCount++;
+      const entry = {
+        level: Number(item.Level || 0),
+        nameZh,
+        textZh,
+        enKey: english ? modTextKey(stripHtml(english[i].str || '')) : '',
+        spawnTags: Array.isArray(item.spawn_no) ? item.spawn_no : [],
       };
-      addModList(mv.normal, 'item');
-      addModList(mv.desecrated, 'desecrated');
-    } catch (err) {
-      console.warn(`  [warn] ModsView JSON parse failed: ${err.message}`);
-    }
+      for (const fam of Array.isArray(item.ModFamilyList) ? item.ModFamilyList : []) {
+        addUnique(modByGroup, `${domain}|${side}|${fam}`, entry);
+      }
+    });
   }
 
-  return { baseByNormSlug, baseByIcon, modExact, modByGroup };
+  return { baseByNormSlug, baseByIcon, modByGroup, modCount };
 }
 
 const KEYWORD_PAIRS = [
@@ -607,48 +640,24 @@ async function main() {
   console.log(`Fetching PoE2DB TW pages (${WEAPON_CLASS_DEFS.length} classes, ${slugsToFetch.length} pages)...`);
   const twBaseByNormSlug = new Map();
   const twBaseByIcon = new Map();
-  const twModExact = new Map();
   const twModByGroup = new Map();
 
   await mapWithConcurrency(slugsToFetch, 4, async (slug) => {
     const url = `${POE2DB_TW_BASE}${slug}`;
-    const html = await fetchText(url);
+    const [html, enHtml] = await Promise.all([fetchText(url), fetchText(`${POE2DB_US_BASE}${slug}`)]);
     if (!html) {
       console.warn(`  [warn] Missing PoE2DB page for ${slug} (${url})`);
       return;
     }
-    const parsed = parsePoE2DBWeaponPage(html);
+    const parsed = parsePoE2DBWeaponPage(html, enHtml, slug);
     for (const [k, v] of parsed.baseByNormSlug) {
       if (!twBaseByNormSlug.has(k)) twBaseByNormSlug.set(k, v);
     }
     for (const [k, v] of parsed.baseByIcon) {
       if (!twBaseByIcon.has(k)) twBaseByIcon.set(k, v);
     }
-    for (const [k, arr] of parsed.modExact) {
-      const existing = twModExact.get(k);
-      if (existing) {
-        for (const e of arr) {
-          if (!existing.some((x) => x.textZh === e.textZh && x.nameZh === e.nameZh)) {
-            existing.push(e);
-          }
-        }
-      } else {
-        twModExact.set(k, [...arr]);
-      }
-    }
-    for (const [k, arr] of parsed.modByGroup) {
-      const existing = twModByGroup.get(k);
-      if (existing) {
-        for (const e of arr) {
-          if (!existing.some((x) => x.level === e.level && x.textZh === e.textZh && x.nameZh === e.nameZh)) {
-            existing.push(e);
-          }
-        }
-      } else {
-        twModByGroup.set(k, [...arr]);
-      }
-    }
-    console.log(`  [${slug}] bases=${parsed.baseByNormSlug.size} mods=${parsed.modExact.size}`);
+    for (const [k, arr] of parsed.modByGroup) for (const e of arr) addUnique(twModByGroup, k, e);
+    console.log(`  [${slug}] bases=${parsed.baseByNormSlug.size} mods=${parsed.modCount}`);
   });
 
   function readDefenceProp(val) {
@@ -836,6 +845,7 @@ async function main() {
   let desecratedModCount = 0;
   let exactModZh = 0;
   let fallbackModZh = 0;
+  const guessedMods = [];
   const autoGroupLabelsZh = { ...CURATED_GROUP_LABELS_ZH };
 
   for (const [id, m] of Object.entries(rawMods)) {
@@ -863,31 +873,22 @@ async function main() {
     // Resolve Official Traditional Chinese mod name & text with tag/keyword disambiguation
     const rawSpawnTags = m.spawn_weights.map((sw) => sw.tag);
     const cleanedText = cleanModText(m.text);
-    const exactCandidates = [];
-    for (const g of groups) {
-      const arr = twModExact.get(`${domain}|${side}|${g}|${requiredLevel}`);
-      if (arr) exactCandidates.push(...arr);
-    }
-    let hit = pickBestModCandidate(exactCandidates, id, cleanedText, rawSpawnTags);
-    if (hit) {
+    const candidates = groups.flatMap((g) => twModByGroup.get(`${domain}|${side}|${g}`) ?? []);
+    const enKey = modTextKey(cleanedText);
+    const sameText = candidates.filter((c) => c.enKey && c.enKey === enKey);
+    // Many modifiers share a group and level, so go by the English text and guess from keywords only without it.
+    const pool = sameText.length > 0 ? sameText : candidates;
+    const distance = (c) => Math.abs(c.level - requiredLevel);
+    const nearest = Math.min(...pool.map(distance));
+    let hit = pickBestModCandidate(pool.filter((c) => distance(c) === nearest), id, cleanedText, rawSpawnTags);
+    if (sameText.length > 0) {
       exactModZh++;
-    } else {
-      // Closest level fallback inside same (domain, side, group)
-      const candidates = twModByGroup.get(`${domain}|${side}|${primaryGroup}`);
-      if (candidates && candidates.length > 0) {
-        const sorted = [...candidates].sort(
-          (a, b) => Math.abs(a.level - requiredLevel) - Math.abs(b.level - requiredLevel)
-        );
-        const nearestLevel = sorted[0].level;
-        const nearPool = sorted.filter((c) => c.level === nearestLevel);
-        hit = pickBestModCandidate(nearPool, id, cleanedText, rawSpawnTags);
-        fallbackModZh++;
-      }
-    }
-
-    if (!hit && MANUAL_MOD_ZH_FALLBACKS[id]) {
+    } else if (MANUAL_MOD_ZH_FALLBACKS[id]) {
       hit = MANUAL_MOD_ZH_FALLBACKS[id];
       fallbackModZh++;
+    } else if (hit) {
+      fallbackModZh++;
+      guessedMods.push(`${id}: ${cleanedText} => ${hit.textZh}`);
     }
 
     if (hit?.textZh && !autoGroupLabelsZh[primaryGroup]) {
@@ -1014,12 +1015,16 @@ async function main() {
   console.log(`  Source: ${baseItemsRes.source}`);
   console.log(`  Size: ${(stat.size / 1024).toFixed(1)} KB (${(stat.size / (1024 * 1024)).toFixed(2)} MB)`);
   console.log(`  Classes: ${WEAPON_CLASS_DEFS.length} | Bases: ${bases.length} (deduped runeforged: ${runeforgedRemoved}, Unique leaks: ${uniqueCheck}) | nameZh=${baseZhCount}/${bases.length} | icon=${baseIconCount}/${bases.length}`);
-  console.log(`  Mods: ${mods.length} (item=${itemModCount}, desecrated=${desecratedModCount}) | exactZh=${exactModZh}, fallbackZh=${fallbackModZh}, totalZh=${exactModZh + fallbackModZh}/${mods.length}`);
+  console.log(`  Mods: ${mods.length} (item=${itemModCount}, desecrated=${desecratedModCount}) | sameTextZh=${exactModZh}, guessedZh=${fallbackModZh}, totalZh=${exactModZh + fallbackModZh}/${mods.length}`);
   console.log(`  GroupLabelsZh: ${Object.keys(autoGroupLabelsZh).length}`);
   console.log(`  Currencies: total=${allCurrEntries.length} | nameZh=${currZhCount}/${allCurrEntries.length} | icon=${currIconCount}/${allCurrEntries.length}`);
   const stillMissingBases = bases.filter((b) => b.nameZh === b.name).map((b) => `${b.itemClass}: ${b.name}`);
   if (stillMissingBases.length > 0) {
     console.log(`  Still English bases (${stillMissingBases.length}):`, stillMissingBases.slice(0, 20));
+  }
+  if (guessedMods.length > 0) {
+    console.log(`  Chinese guessed from keywords (${guessedMods.length}), check these:`);
+    for (const g of guessedMods) console.log(`    ${g}`);
   }
   const stillMissingMods = mods.filter((m) => !m.textZh).map((m) => `${m.domain}/${m.side}/${m.id} (${m.primaryGroup})`);
   if (stillMissingMods.length > 0) {
