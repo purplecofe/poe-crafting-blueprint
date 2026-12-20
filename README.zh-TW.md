@@ -82,3 +82,9 @@ GitHub Actions（`.github/workflows/ci.yml`）會在每次 push 與 Pull Request
 - **求解引擎**：自製 TypeScript MDP 求解器（ES Web Worker）
 - **測試驗證**：Vitest + 獨立蒙地卡羅模擬回測
 - **資料與圖示**：RePoE PoE2 資料與 poe2db.tw 參考
+
+## 授權條款
+
+本專案程式碼採用 [GNU General Public License v3.0（GPL-3.0）](./LICENSE) 授權條款釋出。
+
+《流亡黯道 2》（Path of Exile 2）的遊戲資料、圖示與相關商標皆歸 Grinding Gear Games 所有。本專案為玩家自製工具，與 Grinding Gear Games 無任何官方合作或從屬關係。

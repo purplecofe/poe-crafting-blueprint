@@ -82,3 +82,9 @@ GitHub Actions (`.github/workflows/ci.yml`) runs `typecheck`, `test`, and `build
 - **Solver**: Custom TypeScript MDP engine running in an ES Web Worker
 - **Testing**: Vitest + independent Monte Carlo verification
 - **Data & Assets**: RePoE PoE2 data & poe2db.tw references
+
+## License
+
+This project's source code is licensed under the [GNU General Public License v3.0](./LICENSE).
+
+*Path of Exile 2*, its game data, icons, and related trademarks are the property of Grinding Gear Games. This project is a fan-made tool and is not affiliated with or endorsed by Grinding Gear Games.
