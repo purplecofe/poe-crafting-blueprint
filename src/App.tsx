@@ -158,7 +158,7 @@ function Planner({ data }: { data: WeaponDataset }) {
   }, [focus, narrow]);
 
   const active = trail[trail.length - 1] ?? null;
-  const goTo = (id: string) => setTrail((t) => [...t, id]);
+  const goTo = (id: string, from?: string) => setTrail((t) => (t.length === 0 && from ? [from, id] : [...t, id]));
   useEffect(() => {
     if (active) focus(document.getElementById(`s-${active}`));
   }, [active, trail.length, focus]);
@@ -399,7 +399,7 @@ function Planner({ data }: { data: WeaponDataset }) {
               <Step
                 key={s.id}
                 step={s}
-                no={i + 1}
+                first={i === 0}
                 steps={route.steps}
                 shown={shown[s.id] ?? FIRST_SHOWN}
                 active={active}
@@ -414,6 +414,7 @@ function Planner({ data }: { data: WeaponDataset }) {
       <nav id="bar" aria-label="移動畫面">
         {active ? (
           <>
+            <span role="status">已做 {trail.length - 1} 手</span>
             <button onClick={() => setTrail(trail.slice(0, -1))}>上一步</button>
             <button onClick={() => setTrail([])}>結束跟做</button>
           </>

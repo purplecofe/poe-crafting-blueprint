@@ -170,29 +170,39 @@ function Board({ s }: { s: RouteSituation }) {
 
 const TONE = { good: 'good', neutral: 'plain', loss: 'alt', brick: 'brick' } as const;
 
-function Outcome({ o, steps, onGo }: { o: RouteOutcome; steps: readonly RouteStep[]; onGo: (id: string) => void }) {
+/** Below this many expected uses, most players finish without ever needing the move. */
+const RARE_USES = 0.5;
+
+function Outcome({ o, from, steps, onGo }: {
+  o: RouteOutcome;
+  from: string;
+  steps: readonly RouteStep[];
+  onGo: (to: string, from: string) => void;
+}) {
+  const next = o.kind === 'next' ? steps.find((s) => s.id === o.nextStepId) : undefined;
   const go = {
     goal: '收工',
     restart: '換下一把白底',
     repeat: '再來一手',
-    next: `接著「${steps.find((s) => s.id === o.nextStepId)?.name}」，平均再 ${times(o.remaining)} 手`,
+    next: `接著「${next?.name}」，平均再 ${times(o.remaining)} 手`,
   }[o.kind];
   const body = (
     <>
       <span className="pct">{pct(o.prob)}</span>
       <span><Rich text={o.label} />{o.note && <small>{o.note}</small>}<small>{go}</small></span>
+      {next && <Img path={next.icons[next.icons.length - 1]} className="to" />}
     </>
   );
   const cls = `n out ${TONE[o.tone]}`;
-  const to = o.kind === 'restart' ? steps[0].situations[0].id : o.kind === 'next' ? o.nextSituationId : null;
-  return to ? <button className={cls} onClick={() => onGo(to)}>{body}</button> : <div className={cls}>{body}</div>;
+  const to = { goal: null, restart: steps[0].situations[0].id, repeat: from, next: o.nextSituationId }[o.kind];
+  return to ? <button className={cls} onClick={() => onGo(to, from)}>{body}</button> : <div className={cls}>{body}</div>;
 }
 
 function Situation({ s, steps, active, onGo }: {
   s: RouteSituation;
   steps: readonly RouteStep[];
   active: boolean;
-  onGo: (id: string) => void;
+  onGo: (to: string, from: string) => void;
 }) {
   const use = s.materials.map((m) => `[${m.name}]`);
   const last = use[use.length - 1];
@@ -208,35 +218,36 @@ function Situation({ s, steps, active, onGo }: {
             </div>
           }
         >
-          {s.outcomes.map((o) => <Branch key={o.id} node={<Outcome o={o} steps={steps} onGo={onGo} />} />)}
+          {s.outcomes.map((o) => <Branch key={o.id} node={<Outcome o={o} from={s.id} steps={steps} onGo={onGo} />} />)}
         </Branch>
       </Branch>
     </div>
   );
 }
 
-export function Step({ step, no, steps, shown, active, onMore, onGo }: {
+export function Step({ step, first, steps, shown, active, onMore, onGo }: {
   step: RouteStep;
-  no: number;
+  first: boolean;
   steps: readonly RouteStep[];
   shown: number;
   active: string | null;
   onMore: () => void;
-  onGo: (id: string) => void;
+  onGo: (to: string, from: string) => void;
 }) {
   const list = step.situations.filter((s, i) => i < shown || s.id === active);
+  const rare = !first && step.uses < RARE_USES;
   const rest = step.situations.filter((s) => !list.includes(s));
   return (
     <Branch
       className="step"
       node={
-        <div className="n tile" id={`step-${step.id}`}>
-          <span>第 {no} 步<br />{step.name}</span>
+        <div className={`n tile ${rare ? 'rare' : ''}`} id={`step-${step.id}`}>
+          <span>{first && <em>從這裡開始</em>}{step.name}</span>
           <span className={`pic ${step.icons.length > 1 ? 'two' : ''}`}>
             {step.icons.slice(-2).map((p) => <Img key={p} path={p} />)}
           </span>
           <small><Rich text={step.why} /></small>
-          <small className="use">平均用 {times(step.uses)} 次</small>
+          <small className="use">{rare ? '少數情況才用' : `平均用 ${times(step.uses)} 次`}</small>
         </div>
       }
     >

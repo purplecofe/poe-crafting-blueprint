@@ -40,6 +40,9 @@ small { display: block; font-weight: 400; font-size: 14px; color: #b8b5ae; }
 .tile { width: 224px; padding: 18px 14px 14px; text-align: center; font-size: 21px; font-weight: 900; line-height: 1.35; }
 .tile small { margin-top: 8px; line-height: 1.5; }
 .tile .use { color: #f5b91e; }
+.tile em { display: block; width: fit-content; margin: 0 auto 8px; padding: 3px 10px; border-radius: 8px; background: #f5b91e; color: #111; font-style: normal; font-size: 15px; }
+.rare, .rare .use { color: #b8b5ae; }
+.rare .pic { opacity: .5; }
 .pic { height: 140px; display: grid; place-items: center; margin-top: 8px; position: relative; }
 .pic img { width: 128px; height: 128px; object-fit: contain; filter: drop-shadow(0 8px 12px #000); }
 .pic.two img { position: absolute; width: 100px; height: 100px; }
@@ -136,6 +139,7 @@ input::placeholder { color: #aaa8a2; opacity: 1; }
 .do small { margin-top: 6px; }
 .out { display: flex; align-items: center; gap: 14px; width: 420px; }
 .out .pct { font-size: 24px; font-weight: 900; min-width: 88px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.out .to { width: 40px; height: 40px; margin-left: auto; object-fit: contain; flex: none; }
 button.out:hover { filter: brightness(1.15); }
 .situation .kids { gap: 10px; }
 .more { border: 2px dashed #77797d; box-shadow: none; }
@@ -144,6 +148,7 @@ button.out:hover { filter: brightness(1.15); }
 
 #bar { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; gap: 2px; background: #050505; border-radius: 16px; padding: 6px; box-shadow: 0 10px 30px #000a; max-width: calc(100vw - 16px); overflow-x: auto; scrollbar-width: none; }
 #bar button { font-size: 15px; padding: 6px 12px; border-radius: 10px; display: flex; align-items: center; gap: 6px; white-space: nowrap; min-height: 44px; flex: none; }
+#bar > span { align-self: center; padding: 0 12px; color: #f5b91e; white-space: nowrap; flex: none; }
 #bar button:hover { background: #2a2a2c; }
 #bar .go { background: #f5b91e; color: #111; }
 #bar .go:hover { background: #ffd050; }
@@ -173,6 +178,7 @@ button.out:hover { filter: brightness(1.15); }
   .hero .weapon { left: 14px; top: 16px; width: 100px; height: calc(100% - 32px); }
   .hero h1 { font-size: 30px; }
   .tile { display: grid; grid-template-columns: 1fr auto; text-align: left; align-items: center; }
+  .tile em { margin: 0 0 6px; }
   .tile .pic { height: 84px; width: 110px; margin: 0; }
   .tile .pic img { width: 76px; height: 76px; }
   .tile .pic.two img { width: 62px; height: 62px; }
@@ -184,7 +190,9 @@ button.out:hover { filter: brightness(1.15); }
   .classes { grid-template-columns: repeat(3, 1fr); }
   .limits > div:first-child { grid-template-columns: repeat(2, 1fr); }
   .tiers button { min-width: 40px; min-height: 40px; }
-  .out .pct { min-width: 72px; font-size: 21px; }
+  .out { gap: 8px; padding-inline: 14px 10px; }
+  .out .pct { min-width: 66px; font-size: 20px; }
+  .out .to { width: 30px; height: 30px; }
   .situation, .step { scroll-margin-top: 12px; }
   #bar { left: 8px; right: 8px; transform: none; }
 }
