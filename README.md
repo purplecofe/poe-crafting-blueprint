@@ -1,0 +1,84 @@
+# PoE Crafting Blueprint (流亡藍圖)
+
+> **Language:** English | [繁體中文](./README.zh-TW.md)
+
+An interactive **Path of Exile 2** crafting route planner powered by an in-browser Markov Decision Process (MDP) solver. Pick an item base, item level, target modifiers, and allowed crafting methods — the app computes the optimal crafting policy and renders it as an interactive branching mind map with step-by-step odds and a material shopping list.
+
+## Features
+
+- **Full Item Coverage**: Supports Weapons, Armour (with defence archetype filters), Offhands, Accessories, and Jewels.
+- **Tiered Currency & Mechanics**:
+  - Core orbs (`Transmute`, `Augment`, `Regal`, `Exalt`, `Chaos`, `Annul`) across **Normal / Greater / Perfect** tiers
+  - **Essences** (Lesser / Normal / Greater / Perfect)
+  - **Omens**
+  - **Fracturing Orbs**
+  - **Abyssal Desecration** (Jawbone, Rib, Collarbone, Cranium)
+- **Interactive Route Mind Map**: Visualizes every crafting state, branching outcome, hit probability, expected steps, and an aggregated currency shopping list. Automatically adapts to a scrolling outline on mobile viewports (`<= 760px`).
+- **Follow-Along Mode**: Click through outcomes as you craft in-game to track your current state along the optimal policy.
+- **Shareable Plan Links**: Encodes your base, item level, target affixes, and method limits in the URL hash for instant sharing or bookmarking.
+- **100% Client-Side**: Runs entirely in the browser via a Web Worker — no backend, accounts, or API keys required.
+
+## How It Works
+
+When you change any parameter, a dedicated Web Worker (`src/solver/solver.worker.ts`) runs the solving pipeline:
+
+1. **Modifier Pool Resolution** (`src/data/loader.ts`): Combines the RePoE dataset (`public/data/poe2-weapons.json`), item base, item level, and weight overlay into rollable modifiers.
+2. **Goal & Roll Context** (`src/rules/transitionEngine.ts`): Computes target masks, group blockers, and per-action transition distributions.
+3. **MDP Graph Construction** (`src/solver/mdpGraph.ts`): Expands reachable abstract item states via BFS (capped at 120,000 states).
+4. **Policy Optimization** (`src/solver/howardSolver.ts`): Solves for the minimum expected action count using Howard policy iteration (with value iteration fallback).
+5. **Route Extraction** (`src/solver/routeMap.ts`): Converts the optimal policy into human-readable steps, situations, outcomes, and material counts.
+
+Solver accuracy is cross-checked by an independent 50,000-trial Monte Carlo simulator (`src/solver/monteCarlo.ts`) operating on concrete item modifiers.
+
+## Notes & Limitations
+
+- **Optimization Objective**: The solver minimizes the **expected number of crafting actions (currency uses)**, not market currency cost. There is no live trade pricing.
+- **Estimated Weights**: RePoE only exposes binary (`0`/`1`) spawn eligibility. Relative modifier weights are **community estimates** (`src/data/weightOverlay.ts`), so all displayed probabilities and expected counts are for reference only.
+- **UI Language**: The web interface uses Traditional Chinese with Taiwan-server Path of Exile 2 terminology.
+
+## Local Development
+
+Requires **Node.js 22+** (see `.node-version`).
+
+```bash
+# Install dependencies
+npm install
+
+# Start Vite dev server
+npm run dev
+
+# Type-check (strict TypeScript)
+npm run typecheck
+
+# Run test suite (includes 50k-trial Monte Carlo backtests, ~45s)
+npm test
+
+# Production build (typecheck + Vite build -> dist/)
+npm run build
+```
+
+### Updating Game Data
+
+`public/data/poe2-weapons.json` is generated from RePoE data and committed to the repository. To regenerate it:
+
+```bash
+npm run sync-data
+```
+
+## Deployment
+
+The app is a static SPA ready for **Cloudflare Pages** (or any static host):
+
+- **Build command**: `npm run build`
+- **Build output directory**: `dist`
+- **Node version**: `22` (configured in `.node-version`)
+- **Headers & caching**: configured in `public/_headers`
+
+GitHub Actions (`.github/workflows/ci.yml`) runs `typecheck`, `test`, and `build` automatically on pushes and pull requests.
+
+## Tech Stack
+
+- **Frontend**: React 19, TypeScript 5.7, Vite 6
+- **Solver**: Custom TypeScript MDP engine running in an ES Web Worker
+- **Testing**: Vitest + independent Monte Carlo verification
+- **Data & Assets**: RePoE PoE2 data & poe2db.tw references

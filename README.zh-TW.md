@@ -1,0 +1,84 @@
+# 流亡藍圖（PoE Crafting Blueprint）
+
+> **語言切換：** [English](./README.md) | 繁體中文
+
+一款專為 **《流亡黯道 2》（Path of Exile 2）** 打造的互動式做裝路線規劃器。選擇底材、物品等級、目標詞綴與允許使用的通貨機制後，瀏覽器內的馬可夫決策過程（MDP）求解器會計算出最佳做裝策略，並以心智圖方式呈現每一步的機率、分支情境與材料清單。
+
+## 主要功能
+
+- **完整裝備類別支援**：涵蓋武器、防具（支援護甲／閃避／護盾篩選）、副手、飾品與珠寶。
+- **分階通貨與做裝機制**：
+  - 基礎通貨（蛻變、增幅、富豪、崇高、混沌、無效），支援 **一般／高階／完美** 階級
+  - **精髓**（低階／一般／高階／完美）
+  - **預兆**
+  - **破裂石**
+  - **深淵揭示**（古老的顎骨、肋骨、鎖骨、保存良好的顱骨）
+- **互動式路線心智圖**：清楚呈現每個做裝狀態、分支結果、命中機率、期望次數與材料總覽；在手機或窄螢幕（`<= 760px`）上會自動切換成易讀的條列檢視。
+- **跟著做模式（Follow-Along）**：實際在遊戲中點裝時，可直接點擊對應結果追蹤目前所處的步驟與最佳下一步。
+- **可分享的計畫連結**：底材、物等、目標詞綴與機制限制都會即時同步到網址 `#` 片段中，複製連結即可分享或收藏。
+- **純前端運算**：所有計算都在瀏覽器的 Web Worker 內完成，不需要後端伺服器、帳號或 API 金鑰。
+
+## 運作原理
+
+每次調整條件時，背景的 Web Worker（`src/solver/solver.worker.ts`）會依序執行以下管線：
+
+1. **詞綴池解析**（`src/data/loader.ts`）：結合 RePoE 資料集（`public/data/poe2-weapons.json`）、底材、物等與權重覆寫表，算出可出現的詞綴池。
+2. **目標與轉移機率建構**（`src/rules/transitionEngine.ts`）：建立目標詞綴遮罩、詞綴群組阻擋關係與各動作的機率分佈。
+3. **MDP 狀態圖展開**（`src/solver/mdpGraph.ts`）：透過 BFS 展開所有可達的抽象物品狀態（上限 120,000 個狀態）。
+4. **最佳策略求解**（`src/solver/howardSolver.ts`）：以 Howard 策略迭代（必要時退回價值迭代）求解最小期望動作次數。
+5. **路線圖抽取**（`src/solver/routeMap.ts`）：將最佳策略整理成前端顯示的步驟、情境分支、機率與購物清單。
+
+求解器的數學正確性由獨立實作於具體詞綴上的 **50,000 次蒙地卡羅模擬器**（`src/solver/monteCarlo.ts`）進行交叉驗證。
+
+## 注意事項與限制
+
+- **最佳化目標**：本工具最小化的是**期望動作次數（通貨使用次數）**，並非即時市集價格（不含物價資料）。
+- **權重為社群估計值**：RePoE 資料僅提供詞綴是否可出現（`0`/`1`），實際出現權重來自**社群估計**（`src/data/weightOverlay.ts`），因此顯示的機率與期望次數僅供參考。
+- **介面用語**：網站介面採用繁體中文與台服《流亡黯道 2》遊戲用語。
+
+## 本機開發
+
+需要 **Node.js 22+**（詳見 `.node-version`）。
+
+```bash
+# 安裝相依套件
+npm install
+
+# 啟動 Vite 開發伺服器
+npm run dev
+
+# 執行嚴格 TypeScript 型別檢查
+npm run typecheck
+
+# 執行完整測試（含 5 萬次蒙地卡羅回測，約 45 秒）
+npm test
+
+# 建置正式版（型別檢查 + Vite 打包至 dist/）
+npm run build
+```
+
+### 更新遊戲資料
+
+`public/data/poe2-weapons.json` 是由腳本從 RePoE 產出並納入版控的靜態資料。如需重新同步：
+
+```bash
+npm run sync-data
+```
+
+## 部署方式
+
+本專案為純靜態單頁應用（SPA），可直接部署至 **Cloudflare Pages** 或任意靜態網站託管平台：
+
+- **Build command**：`npm run build`
+- **Build output directory**：`dist`
+- **Node 版本**：`22`（已設定於 `.node-version`）
+- **快取與安全標頭**：已設定於 `public/_headers`
+
+GitHub Actions（`.github/workflows/ci.yml`）會在每次 push 與 Pull Request 時自動執行 `typecheck`、`test` 與 `build`。
+
+## 技術棧
+
+- **前端框架**：React 19、TypeScript 5.7、Vite 6
+- **求解引擎**：自製 TypeScript MDP 求解器（ES Web Worker）
+- **測試驗證**：Vitest + 獨立蒙地卡羅模擬回測
+- **資料與圖示**：RePoE PoE2 資料與 poe2db.tw 參考
