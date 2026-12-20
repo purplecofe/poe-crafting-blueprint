@@ -29,19 +29,19 @@ const EndInner = () => {
       <Interactive.Div
         name="Product name"
         style={{
-          position: 'absolute', left: 690, top: 330, fontSize: 158, lineHeight: 1.2, fontWeight: 900, color: '#f3f1ec',
+          position: 'absolute', left: 690, top: 350, fontSize: 220, lineHeight: 1.2, fontWeight: 900, color: '#f3f1ec',
           opacity: interpolate(frame, [16, 28], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' }),
           translate: interpolate(frame, [16, 38], ['60px 0px', '0px 0px'], {
             extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: Easing.bezier(0.16, 1, 0.3, 1),
           }),
         }}
       >
-        流亡 2<br />做裝藍圖
+        流亡藍圖
       </Interactive.Div>
       <Interactive.Div
         name="Tagline"
         style={{
-          position: 'absolute', left: 696, top: 740, fontSize: 70, lineHeight: 1.3, fontWeight: 700, color: '#f5b91e',
+          position: 'absolute', left: 698, top: 634, fontSize: 70, lineHeight: 1.3, fontWeight: 700, color: '#f5b91e',
           opacity: interpolate(frame, [30, 44], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' }),
         }}
       >
