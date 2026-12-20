@@ -42,7 +42,9 @@ const NON_WEAPON_GOALS: readonly GoalFixture[] = [
 
 describe('Layer C: Exact Howard MDP + 50,000-trial concrete MC backtests', () => {
   for (const preset of [...TEST_GOALS, ...NON_WEAPON_GOALS]) {
-    it(`backtests ${preset.id} against 50,000 concrete-item MC trials`, () => {
+    it(`backtests ${preset.id} against 50,000 concrete-item MC trials`, async () => {
+      // Yield once so Vitest's onTaskUpdate RPC settles before the synchronous MC loop runs.
+      await new Promise((resolve) => setImmediate(resolve));
       const { ctx, graph, sol } = solveGoal(preset);
       expect(graph.probErrorCount).toBe(0);
       expect(sol.nanCount).toBe(0);
