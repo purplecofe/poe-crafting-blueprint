@@ -3,9 +3,12 @@ import { CURRENCY_ICON_PATHS } from './data/assets';
 import { parseWeaponDataset, resolveWeaponPool } from './data/loader';
 import {
   ALL_MECHANISMS_ENABLED,
+  getItemProfile,
   type AffixSide,
   type CraftingGoal,
   type CurrencyTier,
+  type DefenceArchetype,
+  type MacroCategory,
   type MechanismId,
   type WeaponDataset,
 } from './data/types';
@@ -15,6 +18,34 @@ import type { WorkerRequest, WorkerResponse } from './solver/solver.worker';
 import { buildKinds, carryPicks, defaultMinReq, overlaps, toTarget, type AffixKind, type Pick } from './ui/affixes';
 import { useCanvas, useNarrow } from './ui/canvas';
 import { AffixPicker, BaseCard, Branch, Img, Picked, SIDE, Step, times } from './ui/nodes';
+
+const MACRO_TABS: readonly (readonly [MacroCategory, string])[] = [
+  ['weapon', '武器'],
+  ['armour', '防具'],
+  ['offhand', '副手'],
+  ['accessory', '飾品'],
+  ['jewel', '珠寶'],
+];
+const MACRO_LABEL: Readonly<Record<MacroCategory, string>> = Object.fromEntries(MACRO_TABS) as Record<MacroCategory, string>;
+
+const DEFENCE_ORDER: readonly DefenceArchetype[] = [
+  'str',
+  'dex',
+  'int',
+  'str_dex',
+  'str_int',
+  'dex_int',
+  'str_dex_int',
+];
+const DEFENCE_LABELS: Readonly<Record<DefenceArchetype, string>> = {
+  str: '純護甲',
+  dex: '純閃避',
+  int: '純護盾',
+  str_dex: '護甲/閃避',
+  str_int: '護甲/護盾',
+  dex_int: '閃避/護盾',
+  str_dex_int: '全能力',
+};
 
 const MECHS: readonly (readonly [MechanismId, string, string])[] = [
   ['essences', '精髓', CURRENCY_ICON_PATHS.essence_haste],
@@ -30,6 +61,8 @@ type Open = 'class' | 'base' | 'P' | 'S' | 'limits' | null;
 type Solve = { status: 'idle' | 'busy' | 'done' } | { status: 'error'; message: string };
 
 function Planner({ data }: { data: WeaponDataset }) {
+  const [macro, setMacro] = useState<MacroCategory>('weapon');
+  const [defFilter, setDefFilter] = useState<DefenceArchetype | 'all'>('all');
   const [itemClass, setItemClass] = useState<string | null>(null);
   const [baseId, setBaseId] = useState<string | null>(null);
   const [allBases, setAllBases] = useState(false);
@@ -48,6 +81,8 @@ function Planner({ data }: { data: WeaponDataset }) {
   const { view, world, wire, draw, focus, reveal, zoom } = useCanvas(narrow);
 
   const base = data.bases.find((b) => b.id === baseId) ?? null;
+  const classProfile = itemClass ? getItemProfile(itemClass) : null;
+  const profile = getItemProfile(base?.itemClass ?? itemClass ?? 'Bow');
   const kindsFor = useCallback(
     (id: string | null, lvl: number) => (id ? buildKinds(resolveWeaponPool(data, id, lvl, DEFAULT_COMMUNITY_OVERLAY)) : []),
     [data]
@@ -63,22 +98,55 @@ function Planner({ data }: { data: WeaponDataset }) {
   );
 
   const moveTo = (id: string, lvl: number) => {
-    const { kept, dropped } = carryPicks(picks, kinds, kindsFor(id, lvl));
+    const nextKinds = kindsFor(id, lvl);
+    const targetBase = data.bases.find((b) => b.id === id);
+    const targetProfile = getItemProfile(targetBase?.itemClass ?? 'Bow');
+    const carried = carryPicks(picks, kinds, nextKinds);
+    const dropped = [...carried.dropped];
+    const kept: Pick[] = [];
+    let pCnt = 0;
+    let sCnt = 0;
+    for (const p of carried.kept) {
+      const k = nextKinds.find((x) => x.key === p.key);
+      if (!k) continue;
+      if (k.source === 'essence' && !targetProfile.allowEssences) {
+        dropped.push(k.label);
+        continue;
+      }
+      if (k.side === 'P') {
+        if (pCnt >= targetProfile.maxPrefixes) {
+          dropped.push(k.label);
+          continue;
+        }
+        pCnt++;
+      } else {
+        if (sCnt >= targetProfile.maxSuffixes) {
+          dropped.push(k.label);
+          continue;
+        }
+        sCnt++;
+      }
+      kept.push(p);
+    }
     setBaseId(id);
     setIlvl(lvl);
     setPicks(kept);
-    setNote(dropped.length ? `這個底子出不了「${dropped.join('、')}」，已經拿掉` : null);
+    setNote(dropped.length ? `這個底子出不了或放不下「${dropped.join('、')}」，已經拿掉` : null);
   };
 
   const blocked = (k: AffixKind): string | null => {
-    if (chosen.filter((c) => c.kind.side === k.side).length >= 3) return `${SIDE[k.side]}已滿`;
+    const maxSide = k.side === 'P' ? profile.maxPrefixes : profile.maxSuffixes;
+    if (chosen.filter((c) => c.kind.side === k.side).length >= maxSide) return `${SIDE[k.side]}已滿`;
     const clash = chosen.find((c) => overlaps(c.kind, k));
     if (clash) return `和「${clash.kind.label}」不能並存`;
     if (k.source === 'abyss') {
       if (!mechs.desecration) return '深淵揭示已關閉';
       if (chosen.some((c) => c.kind.source === 'abyss')) return '一件只能有一條深淵詞';
     }
-    if (k.source === 'essence' && !mechs.essences) return '精髓已關閉';
+    if (k.source === 'essence') {
+      if (!profile.allowEssences) return '珠寶不適用精髓';
+      if (!mechs.essences) return '精髓已關閉';
+    }
     return null;
   };
 
@@ -114,7 +182,7 @@ function Planner({ data }: { data: WeaponDataset }) {
         baseId: base.id,
         ilvl,
         targets: chosen.map((c) => toTarget(c.kind, c.pick.minReq)),
-        enabledMechanisms: mechs,
+        enabledMechanisms: { ...mechs, essences: profile.allowEssences && mechs.essences },
         restartPenalty: 0,
         maxOrbTier: orbTier,
       };
@@ -125,7 +193,7 @@ function Planner({ data }: { data: WeaponDataset }) {
       clearTimeout(timer);
       worker?.terminate();
     };
-  }, [data, base, ilvl, chosen, mechs, orbTier]);
+  }, [data, base, ilvl, chosen, mechs, orbTier, profile.allowEssences]);
 
   useLayoutEffect(draw);
   useEffect(() => {
@@ -149,21 +217,57 @@ function Planner({ data }: { data: WeaponDataset }) {
   }, [open, baseId, reveal]);
 
   const toggle = (o: Open) => setOpen((x) => (x === o ? null : o));
-  const bases = data.bases
-    .filter((b) => b.itemClass === itemClass && b.properties?.physMax !== 0)
-    .sort((a, b) => b.dropLevel - a.dropLevel);
-  const mainBases = bases.filter((b) => !/^符[煉鍛]/.test(b.nameZh)).slice(0, 9);
-  const off = MECHS.filter(([m]) => !mechs[m]).map(([, name]) => name);
+  const classBases = data.bases
+    .filter((b) => b.itemClass === itemClass && (classProfile?.macro !== 'weapon' || b.properties?.physMax !== 0))
+    .sort((a, b) => (b.requirements?.level ?? b.dropLevel) - (a.requirements?.level ?? a.dropLevel) || b.dropLevel - a.dropLevel || a.name.localeCompare(b.name));
+  const nonRuneBases = classBases.filter((b) => !b.isRuneforged && !/^符[煉鍛]/.test(b.nameZh));
+  const presentArchetypes = classProfile?.hasDefenceFilter
+    ? DEFENCE_ORDER.filter((a) => nonRuneBases.some((b) => b.defenceArchetype === a))
+    : [];
+
+  let shownBases = classBases;
+  let toggleBaseLabel: string | null = null;
+  if (classProfile?.hasDefenceFilter) {
+    if (defFilter === 'all') {
+      const top2PerArch = presentArchetypes.flatMap((arch) =>
+        nonRuneBases.filter((b) => b.defenceArchetype === arch).slice(0, 2)
+      );
+      shownBases = allBases ? classBases : top2PerArch;
+      if (classBases.length > top2PerArch.length) {
+        toggleBaseLabel = allBases ? '只看高等底子' : `看全部 ${classBases.length} ${classProfile.unitZh}`;
+      }
+    } else {
+      const archAll = classBases.filter((b) => b.defenceArchetype === defFilter);
+      const archNonRune = nonRuneBases.filter((b) => b.defenceArchetype === defFilter);
+      shownBases = allBases ? archAll : archNonRune;
+      if (archAll.length > archNonRune.length) {
+        toggleBaseLabel = allBases ? '隱藏符鍛基底' : `含符鍛共 ${archAll.length} ${classProfile.unitZh}`;
+      }
+    }
+  } else {
+    const limit = itemClass === 'Amulet' || itemClass === 'Ring' ? 12 : 9;
+    const mainBases = nonRuneBases.length <= 15 ? nonRuneBases : nonRuneBases.slice(0, limit);
+    shownBases = allBases ? classBases : mainBases;
+    if (classBases.length > mainBases.length && classProfile) {
+      toggleBaseLabel = allBases ? '只看高等底子' : `看全部 ${classBases.length} ${classProfile.unitZh}`;
+    }
+  }
+
+  const macroClasses = data.weaponClasses.filter(
+    (c) => getItemProfile(c).macro === macro && data.bases.some((b) => b.itemClass === c)
+  );
+  const off = MECHS.filter(([m]) => (m === 'essences' ? profile.allowEssences && !mechs[m] : !mechs[m])).map(([, name]) => name);
 
   const sideBranch = (side: AffixSide) => {
+    const maxSide = side === 'P' ? profile.maxPrefixes : profile.maxSuffixes;
     const mine = chosen.filter((c) => c.kind.side === side);
-    const picking = open === side && base && mine.length < 3;
+    const picking = open === side && base && mine.length < maxSide;
     return (
       <Branch
         node={
           <button className="n tile small" aria-expanded={open === side} disabled={!base} onClick={() => toggle(side)}>
             <span className={side === 'P' ? 'pre' : 'suf'}>{SIDE[side]}</span>
-            <small>{base ? `${mine.length} / 3` : '先選底子'}</small>
+            <small>{base ? `${mine.length} / ${maxSide}` : '先選底子'}</small>
           </button>
         }
       >
@@ -216,7 +320,7 @@ function Planner({ data }: { data: WeaponDataset }) {
             <Branch
               node={
                 <button className="n tile small" aria-expanded={open === 'class'} onClick={() => toggle('class')}>
-                  武器
+                  {MACRO_LABEL[macro]}
                   {itemClass && <Img path={data.weaponClassMeta[itemClass].iconPath} />}
                   <small>{itemClass ? data.weaponClassMeta[itemClass].nameZh : '選一種'}</small>
                 </button>
@@ -226,12 +330,27 @@ function Planner({ data }: { data: WeaponDataset }) {
                 <Branch
                   node={
                     <div className="n panel classes">
-                      {data.weaponClasses.filter((c) => data.bases.some((b) => b.itemClass === c)).map((c) => (
+                      <div className="tools" role="tablist" aria-label="裝備大類">
+                        {MACRO_TABS.map(([m, label]) => (
+                          <button
+                            key={m}
+                            role="tab"
+                            className="chip"
+                            aria-selected={macro === m}
+                            aria-pressed={macro === m}
+                            onClick={() => setMacro(m)}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                      {macroClasses.map((c) => (
                         <button
                           key={c}
                           aria-pressed={c === itemClass}
                           onClick={() => {
                             setItemClass(c);
+                            setDefFilter('all');
                             setAllBases(false);
                             setOpen('base');
                           }}
@@ -248,7 +367,7 @@ function Planner({ data }: { data: WeaponDataset }) {
             <Branch
               node={
                 <button className="n tile small" aria-expanded={open === 'base'} disabled={!itemClass} onClick={() => toggle('base')}>
-                  底子<small>{base && base.itemClass === itemClass ? base.nameZh : itemClass ? '選一把' : '先選武器'}</small>
+                  底子<small>{base && base.itemClass === itemClass ? base.nameZh : classProfile ? `選一${classProfile.unitZh}` : `先選${MACRO_LABEL[macro]}`}</small>
                 </button>
               }
             >
@@ -256,7 +375,38 @@ function Planner({ data }: { data: WeaponDataset }) {
                 <Branch
                   node={
                     <div className="n panel bases">
-                      {(allBases ? bases : mainBases).map((b) => (
+                      {classProfile?.hasDefenceFilter && presentArchetypes.length > 0 && (
+                        <div className="tools" role="tablist" aria-label="防禦類型">
+                          <button
+                            role="tab"
+                            className="chip"
+                            aria-selected={defFilter === 'all'}
+                            aria-pressed={defFilter === 'all'}
+                            onClick={() => {
+                              setDefFilter('all');
+                              setAllBases(false);
+                            }}
+                          >
+                            全部
+                          </button>
+                          {presentArchetypes.map((arch) => (
+                            <button
+                              key={arch}
+                              role="tab"
+                              className="chip"
+                              aria-selected={defFilter === arch}
+                              aria-pressed={defFilter === arch}
+                              onClick={() => {
+                                setDefFilter(arch);
+                                setAllBases(false);
+                              }}
+                            >
+                              {DEFENCE_LABELS[arch]}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {shownBases.map((b) => (
                         <BaseCard
                           key={b.id}
                           b={b}
@@ -267,9 +417,9 @@ function Planner({ data }: { data: WeaponDataset }) {
                           }}
                         />
                       ))}
-                      {bases.length > mainBases.length && (
+                      {toggleBaseLabel && (
                         <button className="chip all" onClick={() => setAllBases(!allBases)}>
-                          {allBases ? '只看高等底子' : `看全部 ${bases.length} 把`}
+                          {toggleBaseLabel}
                         </button>
                       )}
                     </div>
@@ -291,11 +441,23 @@ function Planner({ data }: { data: WeaponDataset }) {
                   node={
                     <div className="n panel limits">
                       <div>
-                        {MECHS.map(([m, name, icon]) => (
-                          <button key={m} aria-pressed={mechs[m]} onClick={() => setMechs({ ...mechs, [m]: !mechs[m] })}>
-                            <Img path={icon} />{name}
-                          </button>
-                        ))}
+                        {MECHS.map(([m, name, icon]) => {
+                          const disabled = m === 'essences' && !profile.allowEssences;
+                          const shownIcon = m === 'desecration' ? profile.abyssBone.iconPath : icon;
+                          return (
+                            <button
+                              key={m}
+                              disabled={disabled}
+                              title={disabled ? '珠寶不適用精髓' : undefined}
+                              aria-pressed={disabled ? false : mechs[m]}
+                              onClick={() => setMechs({ ...mechs, [m]: !mechs[m] })}
+                            >
+                              <Img path={shownIcon} />
+                              {name}
+                              {disabled && <small>珠寶不適用精髓</small>}
+                            </button>
+                          );
+                        })}
                       </div>
                       <div className="tools">
                         通貨最高用到
@@ -330,8 +492,8 @@ function Planner({ data }: { data: WeaponDataset }) {
             </div>
             <div className="n hero" id="hero">
               {base ? <Img path={base.iconPath} className="weapon" alt={base.nameZh} /> : <div className="weapon none" />}
-              <h1>{base ? base.nameZh : '想做哪把武器？'}</h1>
-              {!base && <p>先選武器和想要的詞綴，這裡就會長出做法。</p>}
+              <h1>{base ? base.nameZh : '想做哪件裝備？'}</h1>
+              {!base && <p>先選裝備種類和想要的詞綴，這裡就會長出做法。</p>}
               {base && chosen.length === 0 && <p>接著選想要的前綴和後綴。</p>}
               {chosen.length > 0 && (
                 <ul>
@@ -344,7 +506,7 @@ function Planner({ data }: { data: WeaponDataset }) {
                 {solve.status === 'busy' && '正在算做法'}
                 {solve.status === 'error' && solve.message}
                 {solve.status === 'done' && route && (
-                  <>平均 <b className="num">{times(route.expectedSteps)}</b> 手做成，用掉 <b className="num">{times(route.bases)}</b> 把白底</>
+                  <>平均 <b className="num">{times(route.expectedSteps)}</b> 手做成，用掉 <b className="num">{times(route.bases)}</b> {profile.unitZh}白底</>
                 )}
               </p>
               {note && <p className="bad">{note}</p>}
@@ -433,6 +595,6 @@ export function App() {
     return () => abort.abort();
   }, []);
 
-  if (error) return <p className="fatal" role="alert">武器資料載入失敗（{error}）。請重新整理。</p>;
+  if (error) return <p className="fatal" role="alert">裝備資料載入失敗（{error}）。請重新整理。</p>;
   return data && <Planner data={data} />;
 }

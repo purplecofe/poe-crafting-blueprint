@@ -1,7 +1,10 @@
 import { CURRENCY_ICON_PATHS, getEssenceIconPath } from '../data/assets';
 import { WEAPON_ESSENCES } from '../data/essences';
 import {
+  ABYSS_BONES,
+  getItemProfile,
   ORB_MIN_MOD_LEVEL,
+  type AbyssBoneSpec,
   type CurrencyTier,
   type EssenceOption,
   type MechanismId,
@@ -101,11 +104,13 @@ export function findEssenceForMods(
   itemClass: string,
   acceptedModIds: ReadonlySet<string>
 ): EssenceOption | null {
+  if (!getItemProfile(itemClass).allowEssences) return null;
   for (const e of WEAPON_ESSENCES) {
     const grant = e.grants.find((g) => g.classes.includes(itemClass));
     if (!grant) continue;
-    const modId = grant.modId ?? `essence:${e.name}`;
-    if (acceptedModIds.has(modId)) return { name: e.name, tier: e.tier, modId };
+    const ids = grant.modIds ?? (grant.modId ? [grant.modId] : [`essence:${e.name}`]);
+    const matched = ids.find((id) => acceptedModIds.has(id));
+    if (matched) return { name: e.name, tier: e.tier, modId: matched };
   }
   return null;
 }
@@ -315,7 +320,8 @@ function withTierMeta(
 export function describeAction(
   actionName: string,
   targetLabels: readonly string[],
-  targetEssenceNames?: readonly (string | null)[]
+  targetEssenceNames?: readonly (string | null)[],
+  abyssBone: AbyssBoneSpec = ABYSS_BONES.jawbone
 ): ActionMeta {
   const parsed = parseTieredAction(actionName);
   const staticHit = STATIC_ACTIONS[parsed.baseKey];
@@ -380,45 +386,45 @@ export function describeAction(
   if (prefix === 'DESECRATE_SINISTRAL') {
     return {
       key: actionName,
-      labelZh: '古老的顎骨（深淵前綴）',
+      labelZh: `${abyssBone.nameZh}（深淵前綴）`,
       labelEn: `Sinistral Desecration (${tLabel})`,
       category: 'desecrate',
       mechanism: 'desecration',
-      ruleSummary: `使用 [古老的顎骨] 注入深淵前綴，三選一揭示尋找 {${tLabel}}。`,
-      iconPaths: [CURRENCY_ICON_PATHS.jawbone_ancient],
+      ruleSummary: `使用 [${abyssBone.nameZh}] 注入深淵前綴，三選一揭示尋找 {${tLabel}}。`,
+      iconPaths: [abyssBone.iconPath],
     };
   }
   if (prefix === 'DESECRATE_SINISTRAL_ECHOES') {
     return {
       key: actionName,
-      labelZh: '深淵迴響之兆 + 古老的顎骨',
+      labelZh: `深淵迴響之兆 + ${abyssBone.nameZh}`,
       labelEn: `Desecrate + Abyssal Echoes (${tLabel})`,
       category: 'desecrate',
       mechanism: 'desecration',
-      ruleSummary: `搭配 [深淵迴響之兆] 與 [古老的顎骨] 進行 2 次三選一揭示前綴，鎖定 {${tLabel}}。`,
-      iconPaths: [CURRENCY_ICON_PATHS.omen_abyssal_echoes, CURRENCY_ICON_PATHS.jawbone_ancient],
+      ruleSummary: `搭配 [深淵迴響之兆] 與 [${abyssBone.nameZh}] 進行 2 次三選一揭示前綴，鎖定 {${tLabel}}。`,
+      iconPaths: [CURRENCY_ICON_PATHS.omen_abyssal_echoes, abyssBone.iconPath],
     };
   }
   if (prefix === 'DESECRATE_DEXTRAL') {
     return {
       key: actionName,
-      labelZh: '古老的顎骨（深淵後綴）',
+      labelZh: `${abyssBone.nameZh}（深淵後綴）`,
       labelEn: `Dextral Desecration (${tLabel})`,
       category: 'desecrate',
       mechanism: 'desecration',
-      ruleSummary: `使用 [古老的顎骨] 注入深淵後綴，三選一揭示尋找 {${tLabel}}。`,
-      iconPaths: [CURRENCY_ICON_PATHS.jawbone_ancient],
+      ruleSummary: `使用 [${abyssBone.nameZh}] 注入深淵後綴，三選一揭示尋找 {${tLabel}}。`,
+      iconPaths: [abyssBone.iconPath],
     };
   }
   if (prefix === 'DESECRATE_DEXTRAL_ECHOES') {
     return {
       key: actionName,
-      labelZh: '深淵迴響之兆 + 古老的顎骨',
+      labelZh: `深淵迴響之兆 + ${abyssBone.nameZh}`,
       labelEn: `Desecrate + Abyssal Echoes (${tLabel})`,
       category: 'desecrate',
       mechanism: 'desecration',
-      ruleSummary: `搭配 [深淵迴響之兆] 與 [古老的顎骨] 進行 2 次三選一揭示後綴，鎖定 {${tLabel}}。`,
-      iconPaths: [CURRENCY_ICON_PATHS.omen_abyssal_echoes, CURRENCY_ICON_PATHS.jawbone_ancient],
+      ruleSummary: `搭配 [深淵迴響之兆] 與 [${abyssBone.nameZh}] 進行 2 次三選一揭示後綴，鎖定 {${tLabel}}。`,
+      iconPaths: [CURRENCY_ICON_PATHS.omen_abyssal_echoes, abyssBone.iconPath],
     };
   }
 

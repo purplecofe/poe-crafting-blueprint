@@ -1,11 +1,13 @@
 import {
   ALL_MIN_MOD_LEVELS,
   enabledOrbTiers,
+  getItemProfile,
   ORB_MIN_MOD_LEVEL,
   type ActionTransitionList,
   type AffixSide,
   type CraftingGoal,
   type CurrencyTier,
+  type ItemCategoryProfile,
   type LevelCState,
   type ResolvedMod,
   type ResolvedTarget,
@@ -22,6 +24,9 @@ export interface RollOutcome {
 export interface ResolvedGoalContext {
   readonly goal: CraftingGoal;
   readonly pool: ResolvedWeaponPool;
+  readonly profile: ItemCategoryProfile;
+  readonly maxP: number;
+  readonly maxS: number;
   readonly targets: readonly ResolvedTarget[];
   readonly fullMask: number;
   readonly whittleRefReq: number;
@@ -88,16 +93,20 @@ function meanInverseRemaining(junk: readonly number[], remaining: number, open: 
 }
 
 export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal): ResolvedGoalContext {
+  const profile = getItemProfile(pool.base.itemClass);
+  const maxP = profile.maxPrefixes;
+  const maxS = profile.maxSuffixes;
+  const maxTotal = maxP + maxS;
   if (goal.targets.length === 0) {
     throw new Error('請至少選擇 1 條目標詞綴。');
   }
-  if (goal.targets.length > 6) {
-    throw new Error('目標詞綴數量最多為 6 條（3 前綴 + 3 後綴）。');
+  if (goal.targets.length > maxTotal) {
+    throw new Error(`目標詞綴數量最多為 ${maxTotal} 條（${maxP} 前綴 + ${maxS} 後綴）。`);
   }
   const pCount = goal.targets.filter((t) => t.side === 'P').length;
   const sCount = goal.targets.filter((t) => t.side === 'S').length;
-  if (pCount > 3 || sCount > 3) {
-    throw new Error(`詞綴槽位超限：前綴 ${pCount}/3，後綴 ${sCount}/3。`);
+  if (pCount > maxP || sCount > maxS) {
+    throw new Error(`詞綴槽位超限：前綴 ${pCount}/${maxP}，後綴 ${sCount}/${maxS}。`);
   }
 
   const targets: ResolvedTarget[] = goal.targets.map((spec, idx) => {
@@ -262,7 +271,7 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
     const sideBits = onSide.reduce((a, t) => a | (1 << t.idx), 0);
     const taken = (mask | blk) & sideBits;
     const blockers = onSide.filter((t) => blockerSide[t.idx] === side && blk & (1 << t.idx)).length;
-    const plainJunk = Math.max(0, Math.min(3, isP ? otherP : otherS) - blockers);
+    const plainJunk = Math.max(0, Math.min(isP ? maxP : maxS, isP ? otherP : otherS) - blockers);
     const cacheKey = `${tp.minModLevel}:${side}:${mask & sideBits}:${blk & sideBits}:${plainJunk}`;
     const hit = rollDistCache.get(cacheKey);
     if (hit) return hit;
@@ -394,6 +403,9 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
   return {
     goal,
     pool,
+    profile,
+    maxP,
+    maxS,
     targets,
     fullMask: (1 << targets.length) - 1,
     whittleRefReq,
@@ -475,7 +487,8 @@ export function enumerateActionsC(
   ctx: ResolvedGoalContext
 ): ActionTransitionList[] {
   if (isGoalStateC(st, ctx.fullMask)) return [];
-  const { targets, goal } = ctx;
+  const { targets, goal, maxP, maxS, profile } = ctx;
+  const maxTotal = maxP + maxS;
   const mech = goal.enabledMechanisms;
   const actions: ActionTransitionList[] = [];
 
@@ -595,8 +608,8 @@ export function enumerateActionsC(
 
   const addAnyModOutcomes = (base: LevelCState, targetRarity: 1 | 2, minModLevel = 1) => {
     const c = getStateCountsC(base, targets);
-    const canP = c.p < 3 && ctx.canRollWithMinLevel('P', minModLevel);
-    const canS = c.s < 3 && ctx.canRollWithMinLevel('S', minModLevel);
+    const canP = c.p < maxP && ctx.canRollWithMinLevel('P', minModLevel);
+    const canS = c.s < maxS && ctx.canRollWithMinLevel('S', minModLevel);
     if (canP && canS) {
       if (targetRarity === 1 && (c.p >= 1 || c.s >= 1)) {
         return addModOutcomes(base, c.p >= 1 ? 'S' : 'P', targetRarity, false, 3, -1, minModLevel);
@@ -754,14 +767,14 @@ export function enumerateActionsC(
       const res = addAnyModOutcomes(st, 2, minLvl);
       return res.length > 0 ? res : null;
     });
-    if (mech.essences) {
+    if (mech.essences && profile.allowEssences) {
       for (const t of targets) {
         // Perfect essences only work on Rare items.
         if (!t.essence || t.essence.tier === 'perfect') continue;
         if ((st.mask & (1 << t.idx)) !== 0) continue;
         if (shutOut(st) & (1 << t.idx)) continue;
         if (ctx.isGroupBlockedByHeld(t.idx, st.mask)) continue;
-        if ((t.side === 'P' && c.p >= 3) || (t.side === 'S' && c.s >= 3)) continue;
+        if ((t.side === 'P' && c.p >= maxP) || (t.side === 'S' && c.s >= maxS)) continue;
         const ns: LevelCState = { ...st, rarity: 2, mask: st.mask | (1 << t.idx) };
         actions.push({
           action: `ESSENCE_REGAL:${t.idx}`,
@@ -779,7 +792,7 @@ export function enumerateActionsC(
     return actions;
   }
 
-  if (c.total < 6) {
+  if (c.total < maxTotal) {
     if (mech.core_orbs) {
       pushTieredAction('EXALT', 'exalt', (minLvl) => {
         const res = addAnyModOutcomes(st, 2, minLvl);
@@ -787,13 +800,13 @@ export function enumerateActionsC(
       });
     }
     if (mech.omens) {
-      if (c.p < 3) {
+      if (c.p < maxP) {
         pushTieredAction('OMEN_SINISTRAL_EXALT', 'exalt', (minLvl) => {
           if (!ctx.canRollWithMinLevel('P', minLvl)) return null;
           return addModOutcomes(st, 'P', 2, false, 3, -1, minLvl);
         });
       }
-      if (c.s < 3) {
+      if (c.s < maxS) {
         pushTieredAction('OMEN_DEXTRAL_EXALT', 'exalt', (minLvl) => {
           if (!ctx.canRollWithMinLevel('S', minLvl)) return null;
           return addModOutcomes(st, 'S', 2, false, 3, -1, minLvl);
@@ -842,13 +855,13 @@ export function enumerateActionsC(
     }
   }
 
-  if (mech.essences) {
+  if (mech.essences && profile.allowEssences) {
     for (const t of targets) {
       if (t.essence?.tier !== 'perfect') continue;
       if ((st.mask & (1 << t.idx)) !== 0) continue;
       if (ctx.isGroupBlockedByHeld(t.idx, st.mask)) continue;
       // A full side forces the removal onto that side to make room for the new modifier.
-      const sideFull = (t.side === 'P' ? c.p : c.s) >= 3;
+      const sideFull = (t.side === 'P' ? c.p : c.s) >= (t.side === 'P' ? maxP : maxS);
       const plainRems = sideFull ? (t.side === 'P' ? remP : remS) : remAll;
       if (plainRems.length > 0) {
         actions.push({
@@ -870,7 +883,7 @@ export function enumerateActionsC(
         let valid = true;
         for (const r of rems) {
           const rc = getStateCountsC(r.state, targets);
-          if ((t.side === 'P' && rc.p >= 3) || (t.side === 'S' && rc.s >= 3)) {
+          if ((t.side === 'P' && rc.p >= maxP) || (t.side === 'S' && rc.s >= maxS)) {
             valid = false;
             break;
           }
@@ -916,7 +929,7 @@ export function enumerateActionsC(
       if (!t.isDesecrated) continue;
       if (((st.mask | st.blk) & (1 << t.idx)) !== 0) continue;
       if (ctx.isGroupBlockedByHeld(t.idx, st.mask)) continue;
-      if (t.side === 'P' && c.p < 3) {
+      if (t.side === 'P' && c.p < maxP) {
         actions.push({
           action: `DESECRATE_SINISTRAL:${t.idx}`,
           isRestart: false,
@@ -928,7 +941,7 @@ export function enumerateActionsC(
           transitions: normalizeTransitions(addModOutcomes(st, 'P', 2, true, 6, t.idx)),
         });
       }
-      if (t.side === 'S' && c.s < 3) {
+      if (t.side === 'S' && c.s < maxS) {
         actions.push({
           action: `DESECRATE_DEXTRAL:${t.idx}`,
           isRestart: false,

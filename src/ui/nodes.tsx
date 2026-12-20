@@ -54,6 +54,7 @@ export function Branch({ node, children, className = '' }: { node: ReactNode; ch
 
 export function BaseCard({ b, on, onPick }: { b: WeaponBase; on: boolean; onPick: () => void }) {
   const p = b.properties ?? {};
+  const isJewelNoReq = b.itemClass === 'Jewel' && !b.requirements?.level;
   return (
     <button className="basecard" aria-pressed={on} onClick={onPick}>
       <Img path={b.iconPath} />
@@ -61,7 +62,11 @@ export function BaseCard({ b, on, onPick }: { b: WeaponBase; on: boolean; onPick
         <b>{b.nameZh}</b>
         {!!p.physMax && p.physMax > 1 && <span>物理 {p.physMin}–{p.physMax}</span>}
         {!!p.aps && <span>每秒攻擊 {p.aps.toFixed(2)}</span>}
-        <span>需求等級 {b.requirements?.level ?? b.dropLevel}</span>
+        {!!p.armour && <span>護甲 {p.armour}</span>}
+        {!!p.evasion && <span>閃避 {p.evasion}</span>}
+        {!!p.energyShield && <span>能量護盾 {p.energyShield}</span>}
+        {!!p.block && <span>格擋 {p.block}%</span>}
+        <span>{isJewelNoReq ? '珠寶基底' : `需求等級 ${b.requirements?.level ?? b.dropLevel}`}</span>
         {b.implicitZh && <span className="im">{b.implicitZh}</span>}
       </span>
     </button>
@@ -182,7 +187,7 @@ function Outcome({ o, from, steps, onGo }: {
   const next = o.kind === 'next' ? steps.find((s) => s.id === o.nextStepId) : undefined;
   const go = {
     goal: '收工',
-    restart: '換下一把白底',
+    restart: '換下一件白底',
     repeat: '再來一手',
     next: `接著「${next?.name}」，平均再 ${times(o.remaining)} 手`,
   }[o.kind];

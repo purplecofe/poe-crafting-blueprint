@@ -128,7 +128,7 @@ function buildItemSnapshot(
   graph: MdpGraph,
   targetLabels: readonly string[]
 ): ItemSnapshot {
-  const { targets } = graph.ctx;
+  const { targets, maxP, maxS } = graph.ctx;
   const prefixes: ItemSlotView[] = [];
   const suffixes: ItemSlotView[] = [];
 
@@ -167,34 +167,35 @@ function buildItemSnapshot(
 
   let lowP = Math.min(st.lowP, junkPCount);
   let highP = Math.max(0, junkPCount - lowP);
-  for (let i = 0; i < highP && prefixes.length < 3; i++) {
+  for (let i = 0; i < highP && prefixes.length < maxP; i++) {
     prefixes.push({ kind: 'junk', label: '隨機前綴' });
   }
-  for (let i = 0; i < lowP && prefixes.length < 3; i++) {
+  for (let i = 0; i < lowP && prefixes.length < maxP; i++) {
     prefixes.push({ kind: 'junk', label: '低階前綴' });
   }
 
   let lowS = Math.min(st.lowS, junkSCount);
   let highS = Math.max(0, junkSCount - lowS);
-  for (let i = 0; i < highS && suffixes.length < 3; i++) {
+  for (let i = 0; i < highS && suffixes.length < maxS; i++) {
     suffixes.push({ kind: 'junk', label: '隨機後綴' });
   }
-  for (let i = 0; i < lowS && suffixes.length < 3; i++) {
+  for (let i = 0; i < lowS && suffixes.length < maxS; i++) {
     suffixes.push({ kind: 'junk', label: '低階後綴' });
   }
 
-  const maxPerSide = st.rarity === 0 ? 0 : st.rarity === 1 ? 1 : 3;
-  while (prefixes.length < 3) {
-    prefixes.push({ kind: 'empty', label: prefixes.length < maxPerSide ? '空前綴' : '—' });
+  const maxPerSideP = st.rarity === 0 ? 0 : st.rarity === 1 ? 1 : maxP;
+  const maxPerSideS = st.rarity === 0 ? 0 : st.rarity === 1 ? 1 : maxS;
+  while (prefixes.length < maxP) {
+    prefixes.push({ kind: 'empty', label: prefixes.length < maxPerSideP ? '空前綴' : '—' });
   }
-  while (suffixes.length < 3) {
-    suffixes.push({ kind: 'empty', label: suffixes.length < maxPerSide ? '空後綴' : '—' });
+  while (suffixes.length < maxS) {
+    suffixes.push({ kind: 'empty', label: suffixes.length < maxPerSideS ? '空後綴' : '—' });
   }
 
   return {
     rarity: st.rarity,
-    prefixes: prefixes.slice(0, 3),
-    suffixes: suffixes.slice(0, 3),
+    prefixes: prefixes.slice(0, maxP),
+    suffixes: suffixes.slice(0, maxS),
   };
 }
 
@@ -322,22 +323,14 @@ export function extractPolicyGraph(
   let restartNodeAdded = false;
   const emptySnap: ItemSnapshot = {
     rarity: 0,
-    prefixes: [
-      { kind: 'empty', label: '—' },
-      { kind: 'empty', label: '—' },
-      { kind: 'empty', label: '—' },
-    ],
-    suffixes: [
-      { kind: 'empty', label: '—' },
-      { kind: 'empty', label: '—' },
-      { kind: 'empty', label: '—' },
-    ],
+    prefixes: Array.from({ length: ctx.maxP }, () => ({ kind: 'empty' as const, label: '—' })),
+    suffixes: Array.from({ length: ctx.maxS }, () => ({ kind: 'empty' as const, label: '—' })),
   };
 
   const ensureRestartNode = () => {
     if (restartNodeAdded) return;
     restartNodeAdded = true;
-    const act = describeAction('RESTART', targetLabels, targetEssenceNames);
+    const act = describeAction('RESTART', targetLabels, targetEssenceNames, ctx.profile.abyssBone);
     nodes.push({
       id: 'node_restart',
       stateId: graph.startId,
@@ -372,7 +365,7 @@ export function extractPolicyGraph(
     const desc = describeState(st, graph, targetLabels);
     const actIdx = sol.policy[curId];
     const actName = actIdx >= 0 ? graph.actionsByState[curId][actIdx].name : 'GOAL';
-    const actMeta = describeAction(actName, targetLabels, targetEssenceNames);
+    const actMeta = describeAction(actName, targetLabels, targetEssenceNames, ctx.profile.abyssBone);
 
     if (isGoal) {
       nodes.push({
@@ -408,7 +401,7 @@ export function extractPolicyGraph(
       const q = actionQValue(graph, curId, a, sol.V, restartVal);
       if (!Number.isFinite(q)) continue;
       altList.push({
-        meta: describeAction(rawAlts[a].name, targetLabels, targetEssenceNames),
+        meta: describeAction(rawAlts[a].name, targetLabels, targetEssenceNames, ctx.profile.abyssBone),
         qValue: q,
         deltaQ: q - bestQ,
       });
@@ -428,7 +421,7 @@ export function extractPolicyGraph(
       const tCount = popCount(tst.mask);
       const tCounts = getStateCountsC(tst, ctx.targets);
       const tActName = sol.policyNames[tid];
-      const tMeta = describeAction(tActName, targetLabels, targetEssenceNames);
+      const tMeta = describeAction(tActName, targetLabels, targetEssenceNames, ctx.profile.abyssBone);
 
       const gainedTarget = tCount > curTargets;
       const lockedTarget =

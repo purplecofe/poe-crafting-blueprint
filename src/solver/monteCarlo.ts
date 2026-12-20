@@ -116,6 +116,8 @@ export function runConcreteMonteCarlo(
 
   const t0 = performance.now();
   const rng = makeRng(seed);
+  const maxP = ctx.maxP;
+  const maxS = ctx.maxS;
 
   const groupToId = new Map<string, number>();
   const internGroup = (g: string) => {
@@ -441,8 +443,8 @@ export function runConcreteMonteCarlo(
     const spS = subPoolS[minLvl] ?? subPoolS[1]!;
     let side = forceSide;
     if (side === -1) {
-      const canP = pCnt < 3 && spP.n > 0;
-      const canS = sCnt < 3 && spS.n > 0;
+      const canP = pCnt < maxP && spP.n > 0;
+      const canS = sCnt < maxS && spS.n > 0;
       if (canP && canS) side = rng() < 0.5 ? 0 : 1;
       else if (canP) side = 0;
       else if (canS) side = 1;
@@ -634,7 +636,7 @@ export function runConcreteMonteCarlo(
           const ep = essPools[arg];
           if (ep) {
             const side = ep.pool.sideNum;
-            const full = (side === 0 ? pCnt : sCnt) >= 3;
+            const full = (side === 0 ? pCnt : sCnt) >= (side === 0 ? maxP : maxS);
             const c = collectRemovable(full ? side : -1);
             if (c > 0) removeSlot(candBuf[Math.floor(rng() * c)]);
             addMod(ep.pool, ep.modIdx, 0);
@@ -661,7 +663,7 @@ export function runConcreteMonteCarlo(
           throw new Error(`Unhandled MC code ${code}`);
       }
 
-      if (pCnt > 3 || sCnt > 3) {
+      if (pCnt > maxP || sCnt > maxS) {
         invalidStateCount++;
         throw new Error(`非法詞綴槽位數: P=${pCnt}, S=${sCnt}`);
       }

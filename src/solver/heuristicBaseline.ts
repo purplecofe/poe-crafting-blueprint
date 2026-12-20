@@ -15,7 +15,7 @@ export interface HeuristicResult {
  */
 export function evaluateLowWeightFirstHeuristic(graph: MdpGraph): HeuristicResult {
   const n = graph.numStates;
-  const { targets } = graph.ctx;
+  const { targets, maxP, maxS } = graph.ctx;
   const naturalTargets = targets
     .filter((t) => !t.essence && !t.isDesecrated)
     .sort((a, b) => a.baseSideRollProb - b.baseSideRollProb);
@@ -101,7 +101,7 @@ export function evaluateLowWeightFirstHeuristic(graph: MdpGraph): HeuristicResul
     if (missingNatural.length > 0) {
       const nextT = missingNatural[0];
       const needP = nextT.side === 'P';
-      if ((needP && c.p < 3) || (!needP && c.s < 3)) {
+      if ((needP && c.p < maxP) || (!needP && c.s < maxS)) {
         const idx = pickByName(list, needP ? 'OMEN_SINISTRAL_EXALT' : 'OMEN_DEXTRAL_EXALT');
         const exFallback = pickByName(list, 'EXALT');
         if (idx >= 0) { choose(idx); continue; }
@@ -113,7 +113,7 @@ export function evaluateLowWeightFirstHeuristic(graph: MdpGraph): HeuristicResul
       }
       const annulIdx = pickByName(list, needP ? 'OMEN_SINISTRAL_ANNUL' : 'OMEN_DEXTRAL_ANNUL');
       const erIdx = pickByName(list, needP ? 'OMEN_SINISTRAL_ERASURE_CHAOS' : 'OMEN_DEXTRAL_ERASURE_CHAOS');
-      if (annulIdx >= 0 && ((needP && c.p === 3) || (!needP && c.s === 3))) { choose(annulIdx); continue; }
+      if (annulIdx >= 0 && ((needP && c.p === maxP) || (!needP && c.s === maxS))) { choose(annulIdx); continue; }
       if (erIdx >= 0) { choose(erIdx); continue; }
       choose(pickByName(list, 'CHAOS'));
       continue;

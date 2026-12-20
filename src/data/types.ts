@@ -34,6 +34,168 @@ export type MechanismId =
   | 'fracture'
   | 'desecration';
 
+export type MacroCategory = 'weapon' | 'armour' | 'offhand' | 'accessory' | 'jewel';
+export type DefenceArchetype = 'str' | 'dex' | 'int' | 'str_dex' | 'str_int' | 'dex_int' | 'str_dex_int';
+export type AbyssBoneId = 'jawbone' | 'rib' | 'collarbone' | 'cranium';
+
+export interface AbyssBoneSpec {
+  readonly id: AbyssBoneId;
+  readonly nameZh: string;
+  readonly iconPath: string;
+}
+
+export interface ItemCategoryProfile {
+  readonly macro: MacroCategory;
+  readonly maxPrefixes: 2 | 3;
+  readonly maxSuffixes: 2 | 3;
+  readonly allowEssences: boolean;
+  readonly abyssBone: AbyssBoneSpec;
+  readonly hasDefenceFilter: boolean;
+  readonly unitZh: string;
+}
+
+export const ABYSS_BONES: Readonly<Record<AbyssBoneId, AbyssBoneSpec>> = {
+  jawbone: {
+    id: 'jawbone',
+    nameZh: '古老的顎骨',
+    iconPath: 'Art/2DItems/Currency/Abyss/AncientJawbone.webp',
+  },
+  rib: {
+    id: 'rib',
+    nameZh: '古老的肋骨',
+    iconPath: 'Art/2DItems/Currency/Abyss/AncientRibs.webp',
+  },
+  collarbone: {
+    id: 'collarbone',
+    nameZh: '古老的鎖骨',
+    iconPath: 'Art/2DItems/Currency/Abyss/AncientClavicle.webp',
+  },
+  cranium: {
+    id: 'cranium',
+    nameZh: '保存良好的顱骨',
+    iconPath: 'Art/2DItems/Currency/Abyss/PreservedCranium.webp',
+  },
+};
+
+const WEAPON_PROFILE: ItemCategoryProfile = {
+  macro: 'weapon',
+  maxPrefixes: 3,
+  maxSuffixes: 3,
+  allowEssences: true,
+  abyssBone: ABYSS_BONES.jawbone,
+  hasDefenceFilter: false,
+  unitZh: '把',
+};
+
+const ARMOUR_PROFILE: ItemCategoryProfile = {
+  macro: 'armour',
+  maxPrefixes: 3,
+  maxSuffixes: 3,
+  allowEssences: true,
+  abyssBone: ABYSS_BONES.rib,
+  hasDefenceFilter: true,
+  unitZh: '件',
+};
+
+const QUIVER_PROFILE: ItemCategoryProfile = {
+  macro: 'offhand',
+  maxPrefixes: 3,
+  maxSuffixes: 3,
+  allowEssences: true,
+  abyssBone: ABYSS_BONES.jawbone,
+  hasDefenceFilter: false,
+  unitZh: '個',
+};
+
+const SHIELD_PROFILE: ItemCategoryProfile = {
+  macro: 'offhand',
+  maxPrefixes: 3,
+  maxSuffixes: 3,
+  allowEssences: true,
+  abyssBone: ABYSS_BONES.rib,
+  hasDefenceFilter: false,
+  unitZh: '面',
+};
+
+const FOCUS_PROFILE: ItemCategoryProfile = {
+  macro: 'offhand',
+  maxPrefixes: 3,
+  maxSuffixes: 3,
+  allowEssences: true,
+  abyssBone: ABYSS_BONES.rib,
+  hasDefenceFilter: false,
+  unitZh: '個',
+};
+
+const ACCESSORY_STRAP_PROFILE: ItemCategoryProfile = {
+  macro: 'accessory',
+  maxPrefixes: 3,
+  maxSuffixes: 3,
+  allowEssences: true,
+  abyssBone: ABYSS_BONES.collarbone,
+  hasDefenceFilter: false,
+  unitZh: '條',
+};
+
+const RING_PROFILE: ItemCategoryProfile = {
+  macro: 'accessory',
+  maxPrefixes: 3,
+  maxSuffixes: 3,
+  allowEssences: true,
+  abyssBone: ABYSS_BONES.collarbone,
+  hasDefenceFilter: false,
+  unitZh: '枚',
+};
+
+const JEWEL_PROFILE: ItemCategoryProfile = {
+  macro: 'jewel',
+  maxPrefixes: 2,
+  maxSuffixes: 2,
+  allowEssences: false,
+  abyssBone: ABYSS_BONES.cranium,
+  hasDefenceFilter: false,
+  unitZh: '顆',
+};
+
+export const ITEM_CLASS_PROFILE: Readonly<Record<string, ItemCategoryProfile>> = {
+  Bow: WEAPON_PROFILE,
+  Crossbow: WEAPON_PROFILE,
+  Wand: WEAPON_PROFILE,
+  Staff: WEAPON_PROFILE,
+  Warstaff: WEAPON_PROFILE,
+  'One Hand Mace': WEAPON_PROFILE,
+  'Two Hand Mace': WEAPON_PROFILE,
+  'One Hand Sword': WEAPON_PROFILE,
+  'Two Hand Sword': WEAPON_PROFILE,
+  'One Hand Axe': WEAPON_PROFILE,
+  'Two Hand Axe': WEAPON_PROFILE,
+  Spear: WEAPON_PROFILE,
+  Dagger: WEAPON_PROFILE,
+  Claw: WEAPON_PROFILE,
+  Flail: WEAPON_PROFILE,
+  Sceptre: WEAPON_PROFILE,
+  Talisman: WEAPON_PROFILE,
+  TrapTool: WEAPON_PROFILE,
+  'Body Armour': ARMOUR_PROFILE,
+  Helmet: ARMOUR_PROFILE,
+  Gloves: ARMOUR_PROFILE,
+  Boots: ARMOUR_PROFILE,
+  Quiver: QUIVER_PROFILE,
+  TowerShield: SHIELD_PROFILE,
+  Targe: SHIELD_PROFILE,
+  Buckler: SHIELD_PROFILE,
+  CrestShield: SHIELD_PROFILE,
+  Focus: FOCUS_PROFILE,
+  Amulet: ACCESSORY_STRAP_PROFILE,
+  Belt: ACCESSORY_STRAP_PROFILE,
+  Ring: RING_PROFILE,
+  Jewel: JEWEL_PROFILE,
+};
+
+export function getItemProfile(itemClass: string): ItemCategoryProfile {
+  return ITEM_CLASS_PROFILE[itemClass] ?? WEAPON_PROFILE;
+}
+
 export interface WeaponProperties {
   readonly physMin?: number;
   readonly physMax?: number;
@@ -41,6 +203,10 @@ export interface WeaponProperties {
   readonly attackTimeMs?: number;
   readonly aps?: number;
   readonly range?: number;
+  readonly armour?: number;
+  readonly evasion?: number;
+  readonly energyShield?: number;
+  readonly block?: number;
 }
 
 export interface WeaponRequirements {
@@ -54,6 +220,7 @@ export interface WeaponClassMeta {
   readonly nameZh: string;
   readonly iconPath: string;
   readonly slug: string;
+  readonly macro?: MacroCategory;
 }
 
 export interface WeaponBase {
@@ -69,6 +236,8 @@ export interface WeaponBase {
   readonly properties?: WeaponProperties;
   readonly requirements?: WeaponRequirements;
   readonly implicitZh?: string;
+  readonly defenceArchetype?: DefenceArchetype;
+  readonly isRuneforged?: boolean;
 }
 
 export interface RawWeaponMod {

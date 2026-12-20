@@ -13,24 +13,65 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 const PROTO_CACHE_DIR =
   'C:\\Users\\user\\.gemini\\antigravity\\brain\\a55fcd91-9f78-4c57-8632-cd9665ff0e59\\scratch\\proto-poe2-craft\\cache';
 
+const ARMOUR_ATTR_SUFFIXES = ['str', 'dex', 'int', 'str_dex', 'str_int', 'dex_int', 'str_dex_int'];
+const armourModSlugs = (prefix) => ARMOUR_ATTR_SUFFIXES.map((s) => `${prefix}_${s}`);
+
 const WEAPON_CLASS_DEFS = [
-  { id: 'Bow', nameZh: '弓', slug: 'Bows' },
-  { id: 'Crossbow', nameZh: '十字弓', slug: 'Crossbows' },
-  { id: 'Wand', nameZh: '法杖', slug: 'Wands' },
-  { id: 'Staff', nameZh: '長杖', slug: 'Staves' },
-  { id: 'Warstaff', nameZh: '細杖', slug: 'Quarterstaves' },
-  { id: 'One Hand Mace', nameZh: '單手錘', slug: 'One_Hand_Maces' },
-  { id: 'Two Hand Mace', nameZh: '雙手錘', slug: 'Two_Hand_Maces' },
-  { id: 'One Hand Sword', nameZh: '單手劍', slug: 'One_Hand_Swords' },
-  { id: 'Two Hand Sword', nameZh: '雙手劍', slug: 'Two_Hand_Swords' },
-  { id: 'One Hand Axe', nameZh: '單手斧', slug: 'One_Hand_Axes' },
-  { id: 'Two Hand Axe', nameZh: '雙手斧', slug: 'Two_Hand_Axes' },
-  { id: 'Spear', nameZh: '長矛', slug: 'Spears' },
-  { id: 'Dagger', nameZh: '匕首', slug: 'Daggers' },
-  { id: 'Claw', nameZh: '爪', slug: 'Claws' },
-  { id: 'Flail', nameZh: '鏈錘', slug: 'Flails' },
-  { id: 'Sceptre', nameZh: '權杖', slug: 'Sceptres' },
+  { id: 'Bow', nameZh: '弓', slug: 'Bows', macro: 'weapon' },
+  { id: 'Crossbow', nameZh: '十字弓', slug: 'Crossbows', macro: 'weapon' },
+  { id: 'Wand', nameZh: '法杖', slug: 'Wands', macro: 'weapon' },
+  { id: 'Staff', nameZh: '長杖', slug: 'Staves', macro: 'weapon' },
+  { id: 'Warstaff', nameZh: '細杖', slug: 'Quarterstaves', macro: 'weapon' },
+  { id: 'One Hand Mace', nameZh: '單手錘', slug: 'One_Hand_Maces', macro: 'weapon' },
+  { id: 'Two Hand Mace', nameZh: '雙手錘', slug: 'Two_Hand_Maces', macro: 'weapon' },
+  { id: 'One Hand Sword', nameZh: '單手劍', slug: 'One_Hand_Swords', macro: 'weapon' },
+  { id: 'Two Hand Sword', nameZh: '雙手劍', slug: 'Two_Hand_Swords', macro: 'weapon' },
+  { id: 'One Hand Axe', nameZh: '單手斧', slug: 'One_Hand_Axes', macro: 'weapon' },
+  { id: 'Two Hand Axe', nameZh: '雙手斧', slug: 'Two_Hand_Axes', macro: 'weapon' },
+  { id: 'Spear', nameZh: '長矛', slug: 'Spears', macro: 'weapon' },
+  { id: 'Dagger', nameZh: '匕首', slug: 'Daggers', macro: 'weapon' },
+  { id: 'Claw', nameZh: '爪', slug: 'Claws', macro: 'weapon' },
+  { id: 'Flail', nameZh: '鏈錘', slug: 'Flails', macro: 'weapon' },
+  { id: 'Sceptre', nameZh: '權杖', slug: 'Sceptres', macro: 'weapon' },
+  { id: 'Talisman', nameZh: '魔符', slug: 'Talismans', macro: 'weapon' },
+  { id: 'TrapTool', nameZh: '陷阱', slug: 'Traps', macro: 'weapon' },
+  { id: 'Body Armour', nameZh: '胸甲', slug: 'Body_Armours', macro: 'armour', modSlugs: armourModSlugs('Body_Armours') },
+  { id: 'Helmet', nameZh: '頭部', slug: 'Helmets', macro: 'armour', modSlugs: armourModSlugs('Helmets') },
+  { id: 'Gloves', nameZh: '手套', slug: 'Gloves', macro: 'armour', modSlugs: armourModSlugs('Gloves') },
+  { id: 'Boots', nameZh: '鞋子', slug: 'Boots', macro: 'armour', modSlugs: armourModSlugs('Boots') },
+  { id: 'Quiver', nameZh: '箭袋', slug: 'Quivers', macro: 'offhand' },
+  { id: 'TowerShield', nameZh: '塔盾', slug: 'Tower_Shields', macro: 'offhand' },
+  { id: 'Buckler', nameZh: '輕盾', slug: 'Bucklers', macro: 'offhand' },
+  { id: 'Targe', nameZh: '圓盾', slug: 'Targes', macro: 'offhand' },
+  { id: 'CrestShield', nameZh: '紋章盾', slug: 'Crest_Shields', macro: 'offhand' },
+  { id: 'Focus', nameZh: '法器', slug: 'Foci', macro: 'offhand' },
+  { id: 'Amulet', nameZh: '項鍊', slug: 'Amulets', macro: 'accessory' },
+  { id: 'Ring', nameZh: '戒指', slug: 'Rings', macro: 'accessory' },
+  { id: 'Belt', nameZh: '腰帶', slug: 'Belts', macro: 'accessory' },
+  {
+    id: 'Jewel',
+    nameZh: '珠寶',
+    slug: 'Jewels',
+    macro: 'jewel',
+    modSlugs: [
+      'Ruby',
+      'Emerald',
+      'Sapphire',
+      'Time-Lost_Ruby',
+      'Time-Lost_Emerald',
+      'Time-Lost_Sapphire',
+      'Time-Lost_Diamond',
+    ],
+  },
 ];
+
+const EXCLUDED_BASE_IDS = new Set([
+  'Metadata/Items/Jewels/JewelDiamond',
+  'Metadata/Items/Rings/FourRingBase',
+  'Metadata/Items/Armours/BodyArmours/FourBodyStrDexIntBase',
+  'Metadata/Items/Armours/BodyArmours/FourBodyStrDexIntBaseVerisium',
+  'Metadata/Items/Armours/BodyArmours/FourBodyDemigod',
+]);
 
 const WEAPON_CLASSES = WEAPON_CLASS_DEFS.map((c) => c.id);
 const WEAPON_CLASS_SET = new Set(WEAPON_CLASSES);
@@ -104,6 +145,60 @@ const CURATED_GROUP_LABELS_ZH = {
   AlliesCastSpeed: '友軍施放速度',
   AlliesCriticalStrikeChance: '友軍暴擊率',
   PresenceAreaOfEffect: '存在範圍效果',
+  BaseLocalDefences: '基礎防禦',
+  BaseLocalDefencesAndLife: '防禦 / 最大生命',
+  LocalIncreasedPhysicalDamageReductionRating: '護甲 %',
+  LocalIncreasedEvasionRating: '閃避 %',
+  LocalIncreasedEnergyShield: '能量護盾 %',
+  LocalIncreasedPhysicalDamageReductionRatingAndEvasionRating: '護甲 / 閃避 %',
+  LocalIncreasedPhysicalDamageReductionRatingAndEnergyShield: '護甲 / 護盾 %',
+  LocalIncreasedEvasionRatingAndEnergyShield: '閃避 / 護盾 %',
+  LocalIncreasedBlockChance: '格擋機率',
+  IncreasedLife: '最大生命',
+  LifeRegeneration: '生命回復',
+  AllAttributes: '全部能力',
+  FireResistance: '火焰抗性',
+  ColdResistance: '冰冷抗性',
+  LightningResistance: '閃電抗性',
+  ChaosResistance: '混沌抗性',
+  AllResistances: '全部元素抗性',
+  MovementVelocity: '移動速度',
+  DefencesPercent: '全域防禦 %',
+  EnergyShieldPercent: '能量護盾 %',
+  EnergyShieldRechargeRate: '護盾充能速度',
+  EnergyShieldDelay: '護盾開始充能速度',
+  ArmourPercent: '護甲 %',
+  EvasionPercent: '閃避 %',
+  ArmourRating: '護甲值',
+  EvasionRating: '閃避值',
+  EnergyShield: '能量護盾',
+  IncreasedFlaskChargesGained: '藥劑充能獲取',
+  IncreasedFlaskChargesUsed: '藥劑充能消耗',
+  IncreasedFlaskDuration: '藥劑持續時間',
+  IncreasedCharmChargesGained: '護符充能獲取',
+  CharmSlots: '護符欄位',
+  RecoupFireDamageAsLife: '承受火傷補償生命',
+  RecoupColdDamageAsLife: '承受冰傷補償生命',
+  RecoupLightningDamageAsLife: '承受電傷補償生命',
+  DamageTakenGainedAsLife: '承受傷害補償生命',
+  DamageTakenGainedAsMana: '承受傷害補償魔力',
+  BlockChance: '格擋機率',
+  AilmentThreshold: '元素異常狀態門檻',
+  StunThreshold: '暈眩門檻',
+  SkillGemLevel: '技能等級',
+  SpellSkillGemLevel: '法術技能等級',
+  ProjectileSkillGemLevel: '投射物技能等級',
+  MeleeSkillGemLevel: '近戰技能等級',
+  MinionSkillGemLevel: '召喚物技能等級',
+  GlobalSpellDamage: '法術傷害 %',
+  ThornsDamage: '荊棘傷害',
+  LifeFlaskRecovery: '生命藥劑回復',
+  ManaFlaskRecovery: '魔力藥劑回復',
+  FlaskRecoveryRate: '藥劑回復速度',
+  JewelRadius: '珠寶範圍效果',
+  JewelRadiusLargerRadius: '珠寶範圍升級',
+  JewelRadiusSmallNodeEffect: '範圍內小天賦效果',
+  JewelRadiusNotableEffect: '範圍內核心天賦效果',
 };
 
 function ddsToWebp(ddsPath) {
@@ -195,15 +290,18 @@ async function mapWithConcurrency(items, limit, fn) {
   return results;
 }
 
+const USE_LOCAL_CACHE = process.argv.includes('--use-cache');
+
 async function loadRePoEJson(filename) {
-  const localPath = path.join(PROTO_CACHE_DIR, filename);
-  try {
-    const raw = await fs.readFile(localPath, 'utf8');
-    if (raw.length > 0) {
-      return { data: JSON.parse(raw), source: 'local_cache' };
+  if (USE_LOCAL_CACHE) {
+    const localPath = path.join(PROTO_CACHE_DIR, filename);
+    try {
+      const raw = await fs.readFile(localPath, 'utf8');
+      if (raw.length > 0) {
+        return { data: JSON.parse(raw), source: 'local_cache' };
+      }
+    } catch {
     }
-  } catch {
-    // Fall through to live fetch
   }
   const url = `${REPOE_BASE_URL}${filename}`;
   const res = await fetch(url, { headers: { 'User-Agent': UA } });
@@ -251,6 +349,13 @@ function cleanImplicitZh(raw) {
     if (/^local weapon implicit hidden/i.test(part)) {
       continue;
     }
+    if (/^local jewel effect base radius\s*\[1000\]$/i.test(part)) {
+      out.push('範圍：小');
+      continue;
+    }
+    if (/^local level requirement override\s*\[\d+\]$/i.test(part)) {
+      continue;
+    }
     out.push(part);
   }
 
@@ -266,6 +371,19 @@ function cleanImplicitZh(raw) {
   }
 
   return out.length > 0 ? out.join(' / ') : undefined;
+}
+
+function cleanModTextZh(raw) {
+  if (!raw) return '';
+  let text = String(raw)
+    .replace(/\s*\/\s*local jewel effect base radius\s*\[\d+\]/gi, '')
+    .replace(/\blocal jewel effect base radius\s*\[\d+\]/gi, '')
+    .replace(/minion area of effect \+%\s*\[(\d+)\s*,\s*(\d+)\]/gi, ' / 召喚物增加($1–$2)%範圍效果');
+  const parts = text
+    .split(/\s*\/\s*/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  return parts.join(' / ');
 }
 
 function parsePoE2DBWeaponPage(html) {
@@ -313,7 +431,7 @@ function parsePoE2DBWeaponPage(html) {
           const level = Number(item.Level || 0);
           const fams = Array.isArray(item.ModFamilyList) ? item.ModFamilyList : [];
           const nameZh = stripHtml(item.Name || '');
-          const textZh = stripHtml(item.str || '');
+          const textZh = cleanModTextZh(stripHtml(item.str || ''));
           const spawnTags = Array.isArray(item.spawn_no) ? item.spawn_no : [];
           if (!textZh && !nameZh) continue;
           for (const fam of fams) {
@@ -382,6 +500,26 @@ const KEYWORD_PAIRS = [
   [/grenade/i, /榴彈/],
   [/reload/i, /裝填/],
   [/bolt/i, /弩箭/],
+  [/trap/i, /陷阱/],
+  [/endurance/i, /耐力球/],
+  [/frenzy/i, /狂怒球/],
+  [/power/i, /暴擊球/],
+  [/warcry|warcries/i, /戰吼/],
+  [/shapeshift/i, /變形/],
+  [/\barmour\b/i, /護甲/],
+  [/\bevasion\b/i, /閃避/],
+  [/energy.?shield/i, /能量護盾/],
+  [/\bstrength\b/i, /力量/],
+  [/\bdexterity\b/i, /敏捷/],
+  [/\bintelligence\b/i, /智慧/],
+  [/\btotem\b/i, /圖騰/],
+  [/wasting/i, /凋零/],
+  [/\brecoup\b/i, /補償/],
+  [/\bcharm\b/i, /護符/],
+  [/\bflask\b/i, /藥劑/],
+  [/large/i, /至大/],
+  [/medium/i, /至中/],
+  [/reduced.*effect/i, /減少.*效果/],
 ];
 
 function pickBestModCandidate(candidates, modId, modText, spawnTags) {
@@ -455,18 +593,28 @@ async function main() {
   const baseItems = baseItemsRes.data;
   const rawMods = modsRes.data;
 
-  // 1. Fetch all 16 PoE2DB TW weapon class pages
-  console.log('Fetching PoE2DB TW weapon pages (16 classes)...');
+  const slugsToFetch = [];
+  const seenSlugs = new Set();
+  for (const cls of WEAPON_CLASS_DEFS) {
+    for (const s of [cls.slug, ...(cls.modSlugs || [])]) {
+      if (!seenSlugs.has(s)) {
+        seenSlugs.add(s);
+        slugsToFetch.push(s);
+      }
+    }
+  }
+
+  console.log(`Fetching PoE2DB TW pages (${WEAPON_CLASS_DEFS.length} classes, ${slugsToFetch.length} pages)...`);
   const twBaseByNormSlug = new Map();
   const twBaseByIcon = new Map();
   const twModExact = new Map();
   const twModByGroup = new Map();
 
-  await mapWithConcurrency(WEAPON_CLASS_DEFS, 4, async (cls) => {
-    const url = `${POE2DB_TW_BASE}${cls.slug}`;
+  await mapWithConcurrency(slugsToFetch, 4, async (slug) => {
+    const url = `${POE2DB_TW_BASE}${slug}`;
     const html = await fetchText(url);
     if (!html) {
-      console.warn(`  [warn] Missing PoE2DB page for ${cls.id} (${url})`);
+      console.warn(`  [warn] Missing PoE2DB page for ${slug} (${url})`);
       return;
     }
     const parsed = parsePoE2DBWeaponPage(html);
@@ -500,19 +648,38 @@ async function main() {
         twModByGroup.set(k, [...arr]);
       }
     }
-    console.log(`  [${cls.slug}] bases=${parsed.baseByNormSlug.size} mods=${parsed.modExact.size}`);
+    console.log(`  [${slug}] bases=${parsed.baseByNormSlug.size} mods=${parsed.modExact.size}`);
   });
 
-  // 2. Collect all released, non-unique, non-DNT PoE2 weapon bases with full visual/stat metadata
-  const bases = [];
+  function readDefenceProp(val) {
+    if (val === undefined || val === null) return undefined;
+    const n = typeof val === 'object' ? Number(val.max ?? val.min) : Number(val);
+    return Number.isFinite(n) && n > 0 ? n : undefined;
+  }
+
+  function deriveDefenceArchetype(tags) {
+    if (tags.includes('str_dex_int_armour')) return 'str_dex_int';
+    if (tags.includes('str_dex_armour')) return 'str_dex';
+    if (tags.includes('str_int_armour')) return 'str_int';
+    if (tags.includes('dex_int_armour')) return 'dex_int';
+    if (tags.includes('str_armour')) return 'str';
+    if (tags.includes('dex_armour')) return 'dex';
+    if (tags.includes('int_armour')) return 'int';
+    return undefined;
+  }
+
+  let bases = [];
   const allWeaponTags = new Set();
   const missingBases = [];
+  const MACRO_BY_CLASS = new Map(WEAPON_CLASS_DEFS.map((c) => [c.id, c.macro]));
 
   for (const [id, b] of Object.entries(baseItems)) {
     if (!WEAPON_CLASS_SET.has(b.item_class)) continue;
     if (b.release_state !== 'released') continue;
+    if (EXCLUDED_BASE_IDS.has(id)) continue;
     if (/Unique/i.test(id)) continue;
     if (!b.name || /\[DNT\]/i.test(b.name)) continue;
+    if (MACRO_BY_CLASS.get(b.item_class) === 'weapon' && b.properties?.physical_damage_max === 0) continue;
 
     const tags = Array.isArray(b.tags) ? b.tags : [];
     for (const t of tags) {
@@ -529,18 +696,27 @@ async function main() {
     const p = b.properties || {};
     const attackTimeMs = p.attack_time ? Number(p.attack_time) : undefined;
     const aps = attackTimeMs ? Math.round((1000 / attackTimeMs) * 100) / 100 : undefined;
+    const armour = readDefenceProp(p.armour);
+    const evasion = readDefenceProp(p.evasion);
+    const energyShield = readDefenceProp(p.energy_shield);
+    const block = p.block !== undefined ? Number(p.block) : undefined;
+    const hasWeaponProp = p.physical_damage_min !== undefined || p.critical_strike_chance !== undefined || aps !== undefined;
+    const hasDefenceProp = armour !== undefined || evasion !== undefined || energyShield !== undefined || block !== undefined;
     const properties =
-      p.physical_damage_min !== undefined || p.critical_strike_chance !== undefined || aps !== undefined
+      hasWeaponProp || hasDefenceProp
         ? {
-            physMin: p.physical_damage_min !== undefined ? Number(p.physical_damage_min) : undefined,
-            physMax: p.physical_damage_max !== undefined ? Number(p.physical_damage_max) : undefined,
-            critChance:
-              p.critical_strike_chance !== undefined
-                ? Math.round((Number(p.critical_strike_chance) / 100) * 100) / 100
-                : undefined,
-            attackTimeMs,
-            aps,
-            range: p.range !== undefined ? Number(p.range) : undefined,
+            ...(p.physical_damage_min !== undefined ? { physMin: Number(p.physical_damage_min) } : {}),
+            ...(p.physical_damage_max !== undefined ? { physMax: Number(p.physical_damage_max) } : {}),
+            ...(p.critical_strike_chance !== undefined
+              ? { critChance: Math.round((Number(p.critical_strike_chance) / 100) * 100) / 100 }
+              : {}),
+            ...(attackTimeMs !== undefined ? { attackTimeMs } : {}),
+            ...(aps !== undefined ? { aps } : {}),
+            ...(p.range !== undefined ? { range: Number(p.range) } : {}),
+            ...(armour !== undefined ? { armour } : {}),
+            ...(evasion !== undefined ? { evasion } : {}),
+            ...(energyShield !== undefined ? { energyShield } : {}),
+            ...(block !== undefined && Number.isFinite(block) ? { block } : {}),
           }
         : undefined;
 
@@ -555,6 +731,19 @@ async function main() {
           }
         : undefined;
 
+    const defenceArchetype = deriveDefenceArchetype(tags);
+    const isRuneforged = tags.includes('runeforged');
+
+    const TWO_STONE_IMPLICITS = {
+      'Metadata/Items/Rings/FourRing13a': '+(12–16)%火焰與冰冷抗性',
+      'Metadata/Items/Rings/FourRing13b': '+(12–16)%火焰與閃電抗性',
+      'Metadata/Items/Rings/FourRing13c': '+(12–16)%冰冷與閃電抗性',
+    };
+    const implicitZh =
+      TWO_STONE_IMPLICITS[id] ??
+      hit?.implicitZh ??
+      (b.item_class === 'Jewel' && tags.includes('radius_jewel') ? '範圍：小' : undefined);
+
     bases.push({
       id,
       name: b.name,
@@ -565,9 +754,11 @@ async function main() {
       iconPath,
       inventoryWidth: Number(b.inventory_width || 1),
       inventoryHeight: Number(b.inventory_height || 2),
-      properties,
-      requirements,
-      ...(hit?.implicitZh ? { implicitZh: hit.implicitZh } : {}),
+      ...(properties ? { properties } : {}),
+      ...(requirements ? { requirements } : {}),
+      ...(implicitZh ? { implicitZh } : {}),
+      ...(defenceArchetype ? { defenceArchetype } : {}),
+      ...(isRuneforged ? { isRuneforged: true } : {}),
     });
   }
 
@@ -577,12 +768,11 @@ async function main() {
     return a.name.localeCompare(b.name);
   });
 
-  // 2b. For any missing weapon base names, query PoE2DB TW directly by slug (capped to avoid excessive calls)
   const uniqueMissing = [...new Set(missingBases)];
   if (uniqueMissing.length > 0) {
     console.log(`Looking up ${uniqueMissing.length} missing base names directly...`);
     const directHits = new Map();
-    await mapWithConcurrency(uniqueMissing.slice(0, 60), 4, async (name) => {
+    await mapWithConcurrency(uniqueMissing.slice(0, 120), 4, async (name) => {
       const slug = toSlug(name);
       const html = await fetchText(`${POE2DB_TW_BASE}${encodeURIComponent(slug)}`);
       if (!html) return;
@@ -605,18 +795,42 @@ async function main() {
     }
   }
 
-  // Build weaponClassMeta using highest dropLevel base icon for each class
+  function deduplicateRuneforgedBases(items) {
+    const seenKeys = new Set();
+    const out = [];
+    for (const b of items) {
+      if (b.isRuneforged) {
+        const key = `${b.itemClass}|${b.nameZh}|${b.implicitZh ?? ''}|${b.dropLevel}`;
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+      }
+      out.push(b);
+    }
+    return out;
+  }
+
+  function pickRepresentativeBase(items, classId) {
+    const candidates = items.filter((b) => b.itemClass === classId && b.iconPath);
+    const preferred = candidates.filter((b) => !b.isRuneforged);
+    const pool = preferred.length > 0 ? preferred : candidates;
+    return pool.reduce((best, cur) => (!best || cur.dropLevel > best.dropLevel ? cur : best), null);
+  }
+
+  const dedupedBases = deduplicateRuneforgedBases(bases);
+  const runeforgedRemoved = bases.length - dedupedBases.length;
+  bases = dedupedBases;
+
   const weaponClassMeta = {};
   for (const def of WEAPON_CLASS_DEFS) {
-    const repBase = bases.find((b) => b.itemClass === def.id && b.iconPath);
+    const repBase = pickRepresentativeBase(bases, def.id);
     weaponClassMeta[def.id] = {
       nameZh: def.nameZh,
       slug: def.slug,
+      macro: def.macro,
       iconPath: repBase?.iconPath || '',
     };
   }
 
-  // 3. Collect all item & desecrated prefix/suffix mods applicable to any weapon tag
   const mods = [];
   let itemModCount = 0;
   let desecratedModCount = 0;
@@ -625,7 +839,7 @@ async function main() {
   const autoGroupLabelsZh = { ...CURATED_GROUP_LABELS_ZH };
 
   for (const [id, m] of Object.entries(rawMods)) {
-    if (m.domain !== 'item' && m.domain !== 'desecrated') continue;
+    if (m.domain !== 'item' && m.domain !== 'misc' && m.domain !== 'desecrated') continue;
     if (m.generation_type !== 'prefix' && m.generation_type !== 'suffix') continue;
     if (!Array.isArray(m.spawn_weights) || m.spawn_weights.length === 0) continue;
 
@@ -635,7 +849,7 @@ async function main() {
     if (!canSpawnOnWeapon) continue;
 
     const side = m.generation_type === 'prefix' ? 'P' : 'S';
-    const domain = m.domain;
+    const domain = m.domain === 'desecrated' ? 'desecrated' : 'item';
     const groups = Array.isArray(m.groups) && m.groups.length > 0 ? m.groups : [m.type || id];
     const primaryGroup = groups[0];
     const requiredLevel = Number(m.required_level || 0);
@@ -742,7 +956,7 @@ async function main() {
       currencies.essences.push(entry);
     } else if (/^Fracturing Orb$/i.test(nm)) {
       currencies.fracture.push(entry);
-    } else if (/Jawbone|Collarbone|\bRib\b/i.test(nm)) {
+    } else if (/Jawbone|Collarbone|\bRib\b|Cranium/i.test(nm)) {
       currencies.desecrate.push(entry);
     } else if (
       /^(Greater |Perfect )?(Orb of Transmutation|Orb of Augmentation|Regal Orb|Exalted Orb|Chaos Orb|Orb of Annulment)$/i.test(
@@ -799,15 +1013,17 @@ async function main() {
   console.log(`\nSynced RePoE PoE2 + PoE2DB TW dataset -> ${OUT_PATH}`);
   console.log(`  Source: ${baseItemsRes.source}`);
   console.log(`  Size: ${(stat.size / 1024).toFixed(1)} KB (${(stat.size / (1024 * 1024)).toFixed(2)} MB)`);
-  console.log(`  Bases: ${bases.length} (Unique leaks: ${uniqueCheck}) | nameZh=${baseZhCount}/${bases.length} | icon=${baseIconCount}/${bases.length}`);
+  console.log(`  Classes: ${WEAPON_CLASS_DEFS.length} | Bases: ${bases.length} (deduped runeforged: ${runeforgedRemoved}, Unique leaks: ${uniqueCheck}) | nameZh=${baseZhCount}/${bases.length} | icon=${baseIconCount}/${bases.length}`);
   console.log(`  Mods: ${mods.length} (item=${itemModCount}, desecrated=${desecratedModCount}) | exactZh=${exactModZh}, fallbackZh=${fallbackModZh}, totalZh=${exactModZh + fallbackModZh}/${mods.length}`);
   console.log(`  GroupLabelsZh: ${Object.keys(autoGroupLabelsZh).length}`);
   console.log(`  Currencies: total=${allCurrEntries.length} | nameZh=${currZhCount}/${allCurrEntries.length} | icon=${currIconCount}/${allCurrEntries.length}`);
-  if (missingBases.length > 0) {
-    const stillMissing = bases.filter((b) => b.nameZh === b.name).map((b) => b.name);
-    if (stillMissing.length > 0) {
-      console.log(`  Still English bases (${stillMissing.length}):`, stillMissing.slice(0, 15));
-    }
+  const stillMissingBases = bases.filter((b) => b.nameZh === b.name).map((b) => `${b.itemClass}: ${b.name}`);
+  if (stillMissingBases.length > 0) {
+    console.log(`  Still English bases (${stillMissingBases.length}):`, stillMissingBases.slice(0, 20));
+  }
+  const stillMissingMods = mods.filter((m) => !m.textZh).map((m) => `${m.domain}/${m.side}/${m.id} (${m.primaryGroup})`);
+  if (stillMissingMods.length > 0) {
+    console.log(`  Missing mod textZh (${stillMissingMods.length}):`, stillMissingMods.slice(0, 30));
   }
 }
 

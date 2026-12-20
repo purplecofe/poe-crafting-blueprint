@@ -1,4 +1,5 @@
 import { PERFECT_ESSENCE_MOD_LEVEL, WEAPON_ESSENCES } from './essences';
+import { getItemProfile } from './types';
 import type {
   RawWeaponMod,
   ResolvedMod,
@@ -140,6 +141,7 @@ function resolveSideWeights(
 }
 
 function perfectEssenceMods(itemClass: string, ilvl: number): ResolvedMod[] {
+  if (!getItemProfile(itemClass).allowEssences) return [];
   if (ilvl < PERFECT_ESSENCE_MOD_LEVEL) return [];
   return WEAPON_ESSENCES.filter((e) => e.tier === 'perfect').flatMap((e) => {
     const grant = e.grants.find((g) => g.classes.includes(itemClass));
@@ -176,7 +178,7 @@ export function resolveWeaponPool(
 ): ResolvedWeaponPool {
   const base = dataset.bases.find((b) => b.id === baseId);
   if (!base) {
-    throw new Error(`找不到指定的武器基底: ${baseId}`);
+    throw new Error(`找不到指定的裝備基底: ${baseId}`);
   }
   const baseTags = new Set(base.tags);
 

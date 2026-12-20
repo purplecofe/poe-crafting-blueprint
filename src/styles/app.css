@@ -86,6 +86,7 @@ input::placeholder { color: #aaa8a2; opacity: 1; }
 .panel { max-width: none; }
 .panel button { border-radius: 10px; }
 .panel button[aria-pressed=true]:not(.chip) { background: #143f5c; }
+.panel.classes .tools, .panel.bases .tools { grid-column: 1 / -1; margin-bottom: 6px; }
 .classes { width: 600px; display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
 .classes button { text-align: center; padding: 8px 4px; }
 .classes img { display: block; height: 92px; width: 100%; object-fit: contain; filter: brightness(1.3); margin-bottom: 4px; }

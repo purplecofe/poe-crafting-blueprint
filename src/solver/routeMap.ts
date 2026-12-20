@@ -155,9 +155,9 @@ export function actionMaterials(
     const c = getStateCountsC(st, ctx.targets);
     const out: RouteMaterial[] = [];
     // With both sides open the bone picks a side at random unless an omen fixes it.
-    if (c.p < 3 && c.s < 3) out.push(NECROMANCY[ctx.targets[targetIdx].side]);
+    if (c.p < ctx.maxP && c.s < ctx.maxS) out.push(NECROMANCY[ctx.targets[targetIdx].side]);
     if (base.endsWith('ECHOES')) out.push(omen('深淵迴響', ICON.omen_abyssal_echoes));
-    out.push({ name: '古老的顎骨', iconPath: ICON.jawbone_ancient });
+    out.push({ name: ctx.profile.abyssBone.nameZh, iconPath: ctx.profile.abyssBone.iconPath });
     return out;
   }
   return [];
@@ -193,7 +193,7 @@ function boardOf(st: LevelCState, ctx: ResolvedGoalContext): RouteBoard {
       junk--;
     }
     for (; junk > 0; junk--) out.push({ kind: 'junk', label: `雜詞${word}` });
-    const room = st.rarity === 2 ? 3 : 1;
+    const room = st.rarity === 2 ? (s === 'P' ? ctx.maxP : ctx.maxS) : 1;
     while (out.length < room) out.push({ kind: 'empty', label: `空${word}` });
     return out;
   };
