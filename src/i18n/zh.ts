@@ -1,0 +1,261 @@
+import type { AffixSide, CurrencyTier, DefenceArchetype, MacroCategory, OPTIONAL_MECHANISMS } from '../data/types';
+import type { ErrorDetail } from '../errors';
+import type { LowJunk, OutcomeText, RouteSlot, StepId } from '../solver/routeMap';
+import type { AffixSource } from '../ui/affixes';
+
+/** Looks up what the player calls a target, by its index in the solved goal. */
+export type TargetName = (target: number) => string;
+export type Method = (typeof OPTIONAL_MECHANISMS)[number];
+
+/*
+ * Every sentence the UI shows. Numbers that need rounding arrive already formatted. Route text uses
+ * [currency] {modifier} !warning! *number* markup, parsed in `ui/nodes.tsx`.
+ */
+
+const SIDE: Readonly<Record<AffixSide, string>> = { P: '前綴', S: '後綴' };
+const list = (items: readonly string[]) => items.join('、');
+const range = ({ min, max }: LowJunk) => (min === max ? `${min}` : `${min}–${max}`);
+
+const steps: Readonly<Record<StepId, readonly [name: string, why: string]>> = {
+  NEW_BASE_TRANSMUTE: ['點蛻變', '白底隨機出一條詞，出什麼決定下一手。'],
+  AUGMENT: ['補增幅', '藍裝只有一條詞時，一定補在空著的那一側。'],
+  REGAL: ['點富豪', '藍裝變黃裝，原本的詞留著，再隨機多一條。'],
+  EXALT: ['丟崇高', '隨機補一條詞，前後綴都可能。'],
+  OMEN_SINISTRAL_EXALT: ['補前綴', '預兆保證這手只補前綴。'],
+  OMEN_DEXTRAL_EXALT: ['補後綴', '預兆保證這手只補後綴。'],
+  CHAOS: ['洗詞', '隨機拿掉一條，再隨機補一條。'],
+  OMEN_SINISTRAL_ERASURE_CHAOS: ['洗前綴', '只會拿掉前綴。後綴滿了的話，補回來的也一定是前綴。'],
+  OMEN_DEXTRAL_ERASURE_CHAOS: ['洗後綴', '只會拿掉後綴。前綴滿了的話，補回來的也一定是後綴。'],
+  OMEN_WHITTLING_CHAOS: ['削掉低階詞', '一定拿掉需求等級最低的那條，再隨機補一條。'],
+  ANNUL: ['丟無效', '隨機拿掉一條，騰出空位。'],
+  OMEN_SINISTRAL_ANNUL: ['拔前綴', '只拿掉一條前綴，後綴不動。'],
+  OMEN_DEXTRAL_ANNUL: ['拔後綴', '只拿掉一條後綴，前綴不動。'],
+  OMEN_LIGHT_ANNUL: ['清掉深淵詞', '只拿掉深淵詞，其他詞都不動。'],
+  FRACTURE: ['上破裂', '隨機鎖死一條詞。鎖對了，後面怎麼洗都不會丟。'],
+  ESSENCE_REGAL: ['上精髓', '藍裝變黃裝，而且必定拿到指定的詞。!黃裝點不下去。!'],
+  ESSENCE_PERFECT: ['上完美精髓', '隨機拿掉一條詞，換成指定的詞。只能點黃裝。'],
+  ESSENCE_SINISTRAL_CRYST: ['精髓換前綴', '預兆讓完美精髓只拿掉前綴。'],
+  ESSENCE_DEXTRAL_CRYST: ['精髓換後綴', '預兆讓完美精髓只拿掉後綴。'],
+  DESECRATE_SINISTRAL: ['揭深淵前綴', '三選一，看有沒有要的詞。'],
+  DESECRATE_DEXTRAL: ['揭深淵後綴', '三選一，看有沒有要的詞。'],
+  DESECRATE_SINISTRAL_ECHOES: ['揭深淵前綴', '三選一沒中，可以再重抽一次。'],
+  DESECRATE_DEXTRAL_ECHOES: ['揭深淵後綴', '三選一沒中，可以再重抽一次。'],
+};
+
+function outcome(o: OutcomeText, name: TargetName): string {
+  const names = (targets: readonly number[]) => list(targets.map((t) => `{${name(t)}}`));
+  switch (o.type) {
+    case 'lockedBlocker': return '鎖到擋住目標的詞';
+    case 'lockedTarget': return `鎖到 ${names([o.target])}`;
+    case 'lockedJunk': return `鎖到沒用的${SIDE[o.side]}`;
+    case 'gainedAndLost': return `出 ${names(o.gained)}，但洗掉 ${names(o.lost)}`;
+    case 'gained': {
+      const verb = { roll: '出', essence: '必定拿到', abyss: '揭到' }[o.via];
+      return `${verb} ${names(o.gained)}${o.replaced ? `，換掉一條${SIDE[o.replaced]}雜詞` : ''}`;
+    }
+    case 'lostToBlocker': return `洗掉 ${names(o.lost)}，補回一條同類但不合格的詞`;
+    case 'blocked': return `出 ${names(o.targets)} 的同類詞，但不合格，位子被卡住`;
+    case 'unblocked': return `拿掉卡住 ${names(o.targets)} 的同類詞`;
+    case 'lost': return `洗掉 ${names(o.lost)}${o.added ? `，補回沒用的${SIDE[o.added]}` : ''}`;
+    case 'abyssMissed':
+      return o.blocks === null ? '沒揭到，只能先拿一條深淵雜詞' : `沒揭到，拿到會卡住 ${names([o.blocks])} 的深淵雜詞`;
+    case 'removedJunk': return `拿掉一條${o.side ? SIDE[o.side] : ''}雜詞`;
+    case 'swappedJunk': return `${SIDE[o.removed]}雜詞換成${SIDE[o.added]}雜詞`;
+    case 'addedJunk': return `出沒用的${SIDE[o.side]}`;
+    case 'stillJunk': return '還是雜詞';
+  }
+}
+
+function slot(s: RouteSlot, name: TargetName): string {
+  switch (s.kind) {
+    case 'hit':
+    case 'locked': return name(s.target);
+    case 'blocker': return `卡住${name(s.target)}的同類詞`;
+    case 'junk':
+    case 'lockedJunk': return `雜詞${SIDE[s.side]}`;
+    case 'empty': return `空${SIDE[s.side]}`;
+    case 'abyssJunk': return s.blocks === null ? '深淵雜詞' : `深淵雜詞，卡住${name(s.blocks)}`;
+  }
+}
+
+function error(e: ErrorDetail, name: TargetName): string {
+  switch (e.code) {
+    case 'badDataset': return `無效的資料結構: ${e.field}`;
+    case 'datasetIncomplete': return '資料檔缺少 bases、mods 或 weaponClasses 陣列。';
+    case 'unknownBase': return `找不到指定的裝備基底: ${e.baseId}`;
+    case 'noTargets': return '請至少選擇 1 條目標詞綴。';
+    case 'tooManyTargets': return `目標詞綴數量最多為 ${e.max} 條（${e.maxP} 前綴 + ${e.maxS} 後綴）。`;
+    case 'sidesOverfull': return `詞綴槽位超限：前綴 ${e.used.P}/${e.maxP}，後綴 ${e.used.S}/${e.maxS}。`;
+    case 'targetNotInPool':
+      return `目標「${name(e.target)}」在 ${e.baseName} (ilvl ${e.ilvl}) 詞綴池中無符合條件的詞綴（可能被基底標籤排除或等級不足）。`;
+    case 'tooManyStates': return `狀態數超過上限 (${e.max})，請減少目標數量或檢查詞綴條件。`;
+    case 'unreachable': return '這組詞綴在目前允許的做法下做不出來，請放寬做法或換一條詞綴。';
+    case 'badProbabilities': return `轉移機率總和異常: ${e.sum}`;
+    case 'notSolvedYet': return '請先推導最佳路線，再執行 Monte Carlo 驗證。';
+    case 'workerCrashed': return '計算程式沒有回應，請重新整理頁面再試。';
+    case 'unexpected': return e.message;
+  }
+}
+
+const macros: Readonly<Record<MacroCategory, string>> = {
+  weapon: '武器',
+  armour: '防具',
+  offhand: '副手',
+  accessory: '飾品',
+  jewel: '珠寶',
+};
+const defences: Readonly<Record<DefenceArchetype, string>> = {
+  str: '純護甲',
+  dex: '純閃避',
+  int: '純護盾',
+  str_dex: '護甲/閃避',
+  str_int: '護甲/護盾',
+  dex_int: '閃避/護盾',
+  str_dex_int: '全能力',
+};
+const methods: Readonly<Record<Method, string>> = {
+  essences: '精髓',
+  omens: '預兆',
+  fracture: '破裂石',
+  desecration: '深淵揭示',
+};
+const orbTiers: Readonly<Record<CurrencyTier, string>> = { normal: '一般', greater: '高階', perfect: '完美' };
+const sources: Readonly<Record<AffixSource, string>> = { roll: '一般', essence: '完美精髓', abyss: '深淵' };
+
+export const zh = {
+  /** Same as <title> in index.html. */
+  title: '流亡藍圖｜PoE2 做裝路線規劃器',
+  site: '流亡藍圖',
+  side: SIDE,
+  macros,
+  defences,
+  methods,
+  orbTiers,
+  sources,
+  numberFormat: new Intl.NumberFormat('zh-Hant'),
+  underTenth: '不到 0.1',
+
+  steps,
+  outcome,
+  slot,
+  error,
+  lowJunk: (j: LowJunk) => `沒鎖的雜詞裡，需求等級低於 ${j.below} 的有 ${range(j)} 條`,
+  loadFailed: (reason: string) => `裝備資料載入失敗（${reason}）。請重新整理。`,
+
+  solving: '正在算做法',
+  unsolvable: '算不出做法',
+  averageUses: (n: string) => `平均 ${n} 手`,
+  solved: (uses: string, bases: string, unit: string) => `平均 *${uses}* 手做成，用掉 *${bases}* ${unit}白底`,
+
+  pickClass: '選一種',
+  classGroups: '裝備大類',
+  base: '底子',
+  pickBase: (unit: string) => `選一${unit}`,
+  pickClassFirst: (macro: string) => `先選${macro}`,
+  pickBaseFirst: '先選底子',
+  defenceTypes: '防禦類型',
+  all: '全部',
+  showAllBases: (count: number, unit: string) => `看全部 ${count} ${unit}`,
+  showTopBases: '只看高等底子',
+  showRuneforged: (count: number, unit: string) => `含符鍛共 ${count} ${unit}`,
+  hideRuneforged: '隱藏符鍛基底',
+  physicalDamage: (min: number, max: number) => `物理 ${min}–${max}`,
+  attacksPerSecond: (n: string) => `每秒攻擊 ${n}`,
+  armour: (n: number) => `護甲 ${n}`,
+  evasion: (n: number) => `閃避 ${n}`,
+  energyShield: (n: number) => `能量護盾 ${n}`,
+  block: (n: number) => `格擋 ${n}%`,
+  jewelBase: '珠寶基底',
+  requiresLevel: (n: number) => `需求等級 ${n}`,
+
+  findAffix: (side: AffixSide) => `找${SIDE[side]}`,
+  noAffixFound: (side: AffixSide) => `沒有符合的${SIDE[side]}。`,
+  rollChanceNote: (side: AffixSide) => `百分比是隨機補一條${SIDE[side]}時，出到最高兩階的機率。`,
+  canUseEssence: (essence: string) => `可用${essence}`,
+  essenceGuarantees: (essence: string) => `${essence}必出`,
+  remove: (affix: string) => `移除${affix}`,
+  lowestTier: '最低接受階級',
+  atLeast: (affix: string) => `最低 ${affix}`,
+  sideFull: (side: AffixSide) => `${SIDE[side]}已滿`,
+  sameGroup: (other: string) => `和「${other}」不能並存`,
+  oneAbyss: '一件只能有一條深淵詞',
+  methodOff: (method: Method) => `${methods[method]}已關閉`,
+  baseGone: '找不到連結裡的底子，請重新選一個。',
+  affixesLost: (count: number) => `連結裡有 ${count} 條詞綴不能用在這個底子上，已經拿掉`,
+  affixesDropped: (affixes: readonly string[]) => `這個底子出不了或放不下「${list(affixes)}」，已經拿掉`,
+
+  limits: '做法',
+  everythingAllowed: '全部可用',
+  without: (off: readonly Method[]) => `不用${list(off.map((m) => methods[m]))}`,
+  noEssenceOnJewels: '珠寶不適用精髓',
+  highestOrb: '通貨最高用到',
+  itemLevel: '物品等級',
+
+  legend: { act: '黑色 操作', good: '綠色 好結果', plain: '白色 沒進展', alt: '橙色 變差', brick: '紅色 換底' },
+  askItem: '想做哪件裝備？',
+  intro: '先選裝備種類和想要的詞綴，這裡就會長出做法。',
+  askAffixes: '接著選想要的前綴和後綴。',
+  shopping: '平均備料',
+  whiteBase: '白底',
+  disclaimer: '機率用社群估算的權重計算，不是官方數字。做法只求手數最少，沒有算通貨價格。',
+
+  startHere: '從這裡開始',
+  rarelyUsed: '少數情況才用',
+  usedTimes: (n: string) => `平均用 ${n} 次`,
+  moreSituations: (n: number) => `再看 ${n} 種情況`,
+  hiddenSituations: (n: number, visits: string) => `還有 ${n} 種，合計平均遇到 ${visits} 次`,
+  rarity: { 1: '藍裝', 2: '黃裝' },
+  locked: '已鎖',
+  use: (materials: readonly string[]) => {
+    const used = materials.map((m) => `[${m}]`);
+    const last = used.pop();
+    return used.length ? `開 ${list(used)}，再用 ${last}` : `用一顆 ${last}`;
+  },
+  essenceCaveat: '藍裝上的雜詞若是同一種詞的低階版，精髓點不下去，直接換底',
+  done: '收工',
+  nextBase: '換下一件白底',
+  again: '再來一手',
+  then: (step: string, uses: string) => `接著「${step}」，平均再 ${uses} 手`,
+
+  moveView: '移動畫面',
+  usesDone: (n: number) => `已做 ${n} 手`,
+  stepBack: '上一步',
+  stopFollowing: '結束跟做',
+  toChoices: '選裝備',
+  fitAll: '看全圖',
+  zoomOut: '縮小',
+  zoomIn: '放大',
+  follow: '跟著做',
+
+  toItem: '回到裝備',
+  copied: '已複製',
+  copyLink: '複製連結',
+  linkCopied: '已複製連結',
+  copyBlocked: '瀏覽器不允許複製，請直接複製網址列的網址。',
+  menu: '選單',
+  undo: '復原',
+  startOver: '重新開始',
+  help: '說明',
+  close: '關閉',
+
+  helpHow: '怎麼用',
+  helpHowText: '選裝備種類、底子和想要的詞綴，就會算出平均手數最少的做法。按「跟著做」可以照著遊戲裡的結果一步一步走。',
+  helpCanvas: '拖曳可以移動畫面，滾輪可以縮放。',
+  helpColours: '顏色',
+  helpColourList: {
+    act: ['黑色', '要做的操作'],
+    good: ['綠色', '好結果'],
+    plain: ['白色', '沒進展'],
+    alt: ['橙色', '變差'],
+    brick: ['紅色', '換一個新底子重來'],
+  },
+  helpOdds: '數字準不準',
+  helpDisclaimer: '這裡的流程僅供參考、提供做裝思路，不代表一定是百分之百正確或唯一正確的做裝流程。',
+  helpSharing: '保存和分享',
+  helpSharingText: '你的選擇都存在網址裡。把連結加到書籤或傳給別人，打開就是同一份做法。',
+  helpReport: '回報問題',
+  /** Text around the link to GitHub Issues. */
+  helpReportText: ['詞綴翻譯、權重或做裝規則有錯，請到 ', ' 回報，並附上「複製連結」的網址，方便重現同一份做法。'],
+  /** Text around the link to the repository. */
+  helpSource: ['原始碼在 ', '。'],
+};

@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
 
 import { resolveWeaponPool } from '../data/loader';
+import { AppError, errorDetail, type ErrorDetail } from '../errors';
 import type { CraftingGoal, SpawnWeightOverlay, WeaponDataset } from '../data/types';
 import { resolveGoalContext, type ResolvedGoalContext } from '../rules/transitionEngine';
 import { solveMdp, type SolverSolution } from './howardSolver';
@@ -26,7 +27,7 @@ export type WorkerResponse =
   | { type: 'SOLVED'; model: PolicyGraphModel; route: RouteMap }
   | { type: 'MC_PROGRESS'; done: number; total: number }
   | { type: 'MC_RESULT'; report: MonteCarloReport }
-  | { type: 'ERROR'; message: string };
+  | { type: 'ERROR'; error: ErrorDetail };
 
 let lastCtx: ResolvedGoalContext | null = null;
 let lastGraph: MdpGraph | null = null;
@@ -40,7 +41,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
       const ctx = resolveGoalContext(pool, msg.goal);
       const graph = buildMdpGraph(ctx);
       if (!graph.isGoal.includes(1)) {
-        throw new Error('這組詞綴在目前允許的做法下做不出來，請放寬做法或換一條詞綴。');
+        throw new AppError({ code: 'unreachable' });
       }
       const sol = solveMdp(graph, { restartPenalty: msg.goal.restartPenalty });
       // The low-weight-first baseline costs another linear solve and the UI never shows it.
@@ -57,7 +58,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
 
     if (msg.type === 'RUN_MC') {
       if (!lastCtx || !lastGraph || !lastSol) {
-        throw new Error('請先推導最佳路線，再執行 Monte Carlo 驗證。');
+        throw new AppError({ code: 'notSolvedYet' });
       }
       const report = runConcreteMonteCarlo(
         lastCtx,
@@ -77,10 +78,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
       self.postMessage(response);
     }
   } catch (err) {
-    const response: WorkerResponse = {
-      type: 'ERROR',
-      message: err instanceof Error ? err.message : String(err),
-    };
+    const response: WorkerResponse = { type: 'ERROR', error: errorDetail(err) };
     self.postMessage(response);
   }
 };

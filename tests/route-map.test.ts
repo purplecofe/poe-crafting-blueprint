@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CraftingTargetSpec } from '../src/data/types';
+import { WORDS } from '../src/i18n';
 import { runConcreteMonteCarlo } from '../src/solver/monteCarlo';
 import { actionMaterials, extractRouteMap } from '../src/solver/routeMap';
 import { solveGoal, TEST_GOALS, TIMELOST_RUBY, TIMELOST_RUBY_TARGETS, type GoalFixture } from './fixtures';
@@ -72,16 +73,16 @@ describe('Route map built from the solved policy', () => {
         expect((after + 1) / s.remaining).toBeCloseTo(1, 2);
       }
       if (c.id === 'boots_rib') {
-        expect(map.shopping.some((m) => m.name === '古老的肋骨')).toBe(true);
+        expect(map.shopping.some((m) => m.name === 'Ancient Rib')).toBe(true);
       }
       if (c.id === 'amulet_collarbone') {
-        expect(map.shopping.some((m) => m.name === '古老的鎖骨')).toBe(true);
+        expect(map.shopping.some((m) => m.name === 'Ancient Collarbone')).toBe(true);
       }
       if (c.id === 'quiver_jawbone') {
-        expect(map.shopping.some((m) => m.name === '古老的顎骨')).toBe(true);
+        expect(map.shopping.some((m) => m.name === 'Ancient Jawbone')).toBe(true);
       }
       if (c.id === 'timelost_ruby_route') {
-        expect(map.shopping.some((m) => m.name === '保存良好的顱骨')).toBe(true);
+        expect(map.shopping.some((m) => m.name === 'Preserved Cranium')).toBe(true);
         const twoPrefixOneSuffixJewel = {
           rarity: 2 as const,
           mask: 0b11,
@@ -94,17 +95,19 @@ describe('Route map built from the solved policy', () => {
           desSlot: 0,
         };
         const mats = actionMaterials('DESECRATE_DEXTRAL:2', twoPrefixOneSuffixJewel, ctx);
-        expect(mats.some((m) => m.name.includes('死靈術'))).toBe(false);
-        expect(mats.some((m) => m.name === '保存良好的顱骨')).toBe(true);
+        expect(mats.some((m) => m.name.includes('Necromancy'))).toBe(false);
+        expect(mats.some((m) => m.name === 'Preserved Cranium')).toBe(true);
       }
       if (process.env.ROUTE_DUMP) {
+        const { m, nameOf } = WORDS[process.env.ROUTE_DUMP === 'en' ? 'en' : 'zh'];
+        const name = (i: number) => ctx.targets[i].label;
         console.log(`== ${c.id} E=${map.expectedSteps.toFixed(1)} bases=${map.bases.toFixed(1)} situations=${situations.length}`);
-        console.log(map.shopping.map((m) => `${m.name}×${m.count.toFixed(1)}`).join(' '));
+        console.log(map.shopping.map((x) => `${nameOf(x)}×${x.count.toFixed(1)}`).join(' '));
         for (const s of map.steps) {
-          console.log(`# ${s.name} uses=${s.uses.toFixed(2)} sits=${s.situations.length}`);
+          console.log(`# ${m.steps[s.id][0]} uses=${s.uses.toFixed(2)} sits=${s.situations.length}`);
           for (const x of s.situations.slice(0, 3)) {
-            console.log('  ', x.visits.toFixed(2), x.materials.map((m) => m.name).join('+'), [...x.board.prefixes, ...x.board.suffixes].map((b) => b.label).join('/'), x.hint ?? '');
-            for (const o of x.outcomes) console.log('      ', (o.prob * 100).toFixed(1), o.tone, o.label, '→', o.nextStepId ?? o.kind);
+            console.log('  ', x.visits.toFixed(2), x.materials.map(nameOf).join('+'), [...x.board.prefixes, ...x.board.suffixes].map((b) => m.slot(b, name)).join('/'), x.hint ? m.lowJunk(x.hint) : '');
+            for (const o of x.outcomes) console.log('      ', (o.prob * 100).toFixed(1), o.tone, m.outcome(o.text, name), '→', o.nextStepId ?? o.kind);
           }
         }
       }

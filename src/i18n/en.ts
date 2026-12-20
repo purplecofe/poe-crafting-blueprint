@@ -1,0 +1,261 @@
+import type { AffixSide, CurrencyTier, DefenceArchetype, MacroCategory } from '../data/types';
+import type { ErrorDetail } from '../errors';
+import type { LowJunk, OutcomeText, RouteSlot, StepId } from '../solver/routeMap';
+import type { AffixSource } from '../ui/affixes';
+import type { Messages } from './index';
+import type { Method, TargetName } from './zh';
+
+const SIDE: Readonly<Record<AffixSide, string>> = { P: 'prefix', S: 'suffix' };
+const and = new Intl.ListFormat('en', { type: 'conjunction' });
+const or = new Intl.ListFormat('en', { type: 'disjunction' });
+const range = ({ min, max }: LowJunk) => (min === max ? `${min}` : `${min}–${max}`);
+/** Only a bare "1" is singular: English says "1.0 uses". */
+const noun = (n: string | number, one: string) => (String(n) === '1' ? one : `${one}s`);
+const count = (n: string | number, one: string) => `${n} ${noun(n, one)}`;
+
+const steps: Readonly<Record<StepId, readonly [name: string, why: string]>> = {
+  NEW_BASE_TRANSMUTE: ['Transmute a base', 'Gives a white base one random modifier. What you get decides the next move.'],
+  AUGMENT: ['Augment', 'With one modifier on a Magic item, this always fills the open side.'],
+  REGAL: ['Regal', 'Turns the Magic item Rare. It keeps its modifiers and gains a random one.'],
+  EXALT: ['Exalt', 'Adds one random modifier, prefix or suffix.'],
+  OMEN_SINISTRAL_EXALT: ['Exalt a prefix', 'The omen makes sure this adds a prefix.'],
+  OMEN_DEXTRAL_EXALT: ['Exalt a suffix', 'The omen makes sure this adds a suffix.'],
+  CHAOS: ['Chaos', 'Removes a random modifier, then adds a random one.'],
+  OMEN_SINISTRAL_ERASURE_CHAOS: ['Chaos a prefix', 'Only removes a prefix. If suffixes are full, the new modifier is a prefix too.'],
+  OMEN_DEXTRAL_ERASURE_CHAOS: ['Chaos a suffix', 'Only removes a suffix. If prefixes are full, the new modifier is a suffix too.'],
+  OMEN_WHITTLING_CHAOS: ['Whittle the lowest', 'Always removes the lowest level modifier, then adds a random one.'],
+  ANNUL: ['Annul', 'Removes a random modifier to open a slot.'],
+  OMEN_SINISTRAL_ANNUL: ['Annul a prefix', 'Only removes a prefix. Suffixes are safe.'],
+  OMEN_DEXTRAL_ANNUL: ['Annul a suffix', 'Only removes a suffix. Prefixes are safe.'],
+  OMEN_LIGHT_ANNUL: ['Annul the desecrated modifier', 'Only removes the desecrated modifier. The rest are safe.'],
+  FRACTURE: ['Fracture', 'Locks one random modifier for good. If it picks the right one, you can never lose it.'],
+  ESSENCE_REGAL: ['Use an essence', 'Turns the Magic item Rare with a guaranteed modifier. !It does not work on Rare items.!'],
+  ESSENCE_PERFECT: ['Use a Perfect Essence', 'Swaps a random modifier for a guaranteed one. Rare items only.'],
+  ESSENCE_SINISTRAL_CRYST: ['Essence over a prefix', 'The omen makes the Perfect Essence remove only a prefix.'],
+  ESSENCE_DEXTRAL_CRYST: ['Essence over a suffix', 'The omen makes the Perfect Essence remove only a suffix.'],
+  DESECRATE_SINISTRAL: ['Desecrate a prefix', 'Reveals three modifiers to choose from. Yours may be one of them.'],
+  DESECRATE_DEXTRAL: ['Desecrate a suffix', 'Reveals three modifiers to choose from. Yours may be one of them.'],
+  DESECRATE_SINISTRAL_ECHOES: ['Desecrate a prefix', 'Reveals three modifiers. If yours is missing, reroll them once.'],
+  DESECRATE_DEXTRAL_ECHOES: ['Desecrate a suffix', 'Reveals three modifiers. If yours is missing, reroll them once.'],
+};
+
+function outcome(o: OutcomeText, name: TargetName): string {
+  const names = (targets: readonly number[]) => and.format(targets.map((t) => `{${name(t)}}`));
+  switch (o.type) {
+    case 'lockedBlocker': return 'Locked a modifier that keeps a target out';
+    case 'lockedTarget': return `Locked ${names([o.target])}`;
+    case 'lockedJunk': return `Locked a junk ${SIDE[o.side]}`;
+    case 'gainedAndLost': return `Hit ${names(o.gained)}, but lost ${names(o.lost)}`;
+    case 'gained': {
+      const verb = { roll: 'Hit', essence: 'Guaranteed', abyss: 'Revealed' }[o.via];
+      return `${verb} ${names(o.gained)}${o.replaced ? `, replacing a junk ${SIDE[o.replaced]}` : ''}`;
+    }
+    case 'lostToBlocker': return `Lost ${names(o.lost)} and rolled a related modifier that does not count`;
+    case 'blocked': return `Rolled a related modifier that does not count and blocks ${names(o.targets)}`;
+    case 'unblocked': return `Removed the modifier blocking ${names(o.targets)}`;
+    case 'lost': return `Lost ${names(o.lost)}${o.added ? ` and rolled a junk ${SIDE[o.added]}` : ''}`;
+    case 'abyssMissed':
+      return o.blocks === null
+        ? 'Missed, so you have to take a junk desecrated modifier'
+        : `Missed, and the junk you have to take blocks ${names([o.blocks])}`;
+    case 'removedJunk': return `Removed a junk ${o.side ? SIDE[o.side] : 'modifier'}`;
+    case 'swappedJunk': return `Swapped a junk ${SIDE[o.removed]} for a junk ${SIDE[o.added]}`;
+    case 'addedJunk': return `Rolled a junk ${SIDE[o.side]}`;
+    case 'stillJunk': return 'Still junk';
+  }
+}
+
+function slot(s: RouteSlot, name: TargetName): string {
+  switch (s.kind) {
+    case 'hit':
+    case 'locked': return name(s.target);
+    case 'blocker': return `Blocks ${name(s.target)}`;
+    case 'junk':
+    case 'lockedJunk': return `Junk ${SIDE[s.side]}`;
+    case 'empty': return `Open ${SIDE[s.side]}`;
+    case 'abyssJunk': return s.blocks === null ? 'Desecrated junk' : `Desecrated junk, blocks ${name(s.blocks)}`;
+  }
+}
+
+function error(e: ErrorDetail, name: TargetName): string {
+  switch (e.code) {
+    case 'badDataset': return `Invalid data: ${e.field}`;
+    case 'datasetIncomplete': return 'The data file is missing its bases, mods or weaponClasses list.';
+    case 'unknownBase': return `Unknown base: ${e.baseId}`;
+    case 'noTargets': return 'Pick at least one modifier.';
+    case 'tooManyTargets': return `Pick at most ${e.max} modifiers (${e.maxP} prefixes and ${e.maxS} suffixes).`;
+    case 'sidesOverfull': return `Too many modifiers: prefixes ${e.used.P}/${e.maxP}, suffixes ${e.used.S}/${e.maxS}.`;
+    case 'targetNotInPool':
+      return `"${name(e.target)}" cannot appear on ${e.baseName} at item level ${e.ilvl}. The base may exclude it, or the item level is too low.`;
+    case 'tooManyStates': return `This goal is too complex to solve (over ${e.max} states). Pick fewer modifiers.`;
+    case 'unreachable': return 'The allowed methods cannot make this combination. Allow more methods or change a modifier.';
+    case 'badProbabilities': return `Transition odds add up to ${e.sum} instead of 1.`;
+    case 'notSolvedYet': return 'Solve a route before running the Monte Carlo check.';
+    case 'workerCrashed': return 'The solver stopped responding. Reload the page and try again.';
+    case 'unexpected': return e.message;
+  }
+}
+
+const macros: Readonly<Record<MacroCategory, string>> = {
+  weapon: 'Weapon',
+  armour: 'Armour',
+  offhand: 'Off-hand',
+  accessory: 'Jewellery',
+  jewel: 'Jewel',
+};
+const defences: Readonly<Record<DefenceArchetype, string>> = {
+  str: 'Armour',
+  dex: 'Evasion',
+  int: 'Energy Shield',
+  str_dex: 'Armour / Evasion',
+  str_int: 'Armour / Energy Shield',
+  dex_int: 'Evasion / Energy Shield',
+  str_dex_int: 'All three',
+};
+const methods: Readonly<Record<Method, string>> = {
+  essences: 'Essences',
+  omens: 'Omens',
+  fracture: 'Fracturing Orb',
+  desecration: 'Desecration',
+};
+const orbTiers: Readonly<Record<CurrencyTier, string>> = { normal: 'Normal', greater: 'Greater', perfect: 'Perfect' };
+const sources: Readonly<Record<AffixSource, string>> = { roll: 'Rolled', essence: 'Perfect Essence', abyss: 'Desecrated' };
+
+export const en: Messages = {
+  title: 'PoE Blueprint | PoE2 Crafting Route Planner',
+  site: 'PoE Blueprint',
+  side: { P: 'Prefix', S: 'Suffix' },
+  macros,
+  defences,
+  methods,
+  orbTiers,
+  sources,
+  numberFormat: new Intl.NumberFormat('en'),
+  underTenth: 'under 0.1',
+
+  steps,
+  outcome,
+  slot,
+  error,
+  lowJunk: (j) => `Unlocked junk modifiers below level ${j.below}: ${range(j)}`,
+  loadFailed: (reason) => `Could not load the item data (${reason}). Reload the page.`,
+
+  solving: 'Finding the best route',
+  unsolvable: 'No route found',
+  averageUses: (n) => `${count(n, 'use')} on average`,
+  solved: (uses, bases) => `Takes *${uses}* currency ${noun(uses, 'use')} and *${bases}* white ${noun(bases, 'base')} on average`,
+
+  pickClass: 'Pick a type',
+  classGroups: 'Item categories',
+  base: 'Base',
+  pickBase: () => 'Pick a base',
+  pickClassFirst: () => 'Pick a type first',
+  pickBaseFirst: 'Pick a base first',
+  defenceTypes: 'Defence types',
+  all: 'All',
+  showAllBases: (n) => `Show all ${n}`,
+  showTopBases: 'Show top bases only',
+  showRuneforged: (n) => `Show all ${n}, runeforged included`,
+  hideRuneforged: 'Hide runeforged bases',
+  physicalDamage: (min, max) => `Physical Damage ${min}–${max}`,
+  attacksPerSecond: (n) => `Attacks per Second ${n}`,
+  armour: (n) => `Armour ${n}`,
+  evasion: (n) => `Evasion ${n}`,
+  energyShield: (n) => `Energy Shield ${n}`,
+  block: (n) => `Block ${n}%`,
+  jewelBase: 'Jewel base',
+  requiresLevel: (n) => `Requires Level ${n}`,
+
+  findAffix: (side) => `Find a ${SIDE[side]}`,
+  noAffixFound: (side) => `No matching ${SIDE[side]}.`,
+  rollChanceNote: (side) => `Percentages show the chance to hit one of the top two tiers when adding a random ${SIDE[side]}.`,
+  canUseEssence: (essence) => `${essence} works`,
+  essenceGuarantees: (essence) => `Guaranteed by ${essence}`,
+  remove: (affix) => `Remove ${affix}`,
+  lowestTier: 'Lowest tier to accept',
+  atLeast: (affix) => `At least ${affix}`,
+  sideFull: (side) => `No open ${SIDE[side]}`,
+  sameGroup: (other) => `Cannot be combined with ${other}`,
+  oneAbyss: 'Only one desecrated modifier per item',
+  methodOff: (method) => `${methods[method]} turned off`,
+  baseGone: 'The base in this link was not found. Pick another one.',
+  affixesLost: (n) => `Removed ${count(n, 'modifier')} from the link that this base cannot have`,
+  affixesDropped: (affixes) => `Removed because this base cannot have or fit it: ${and.format(affixes)}`,
+
+  limits: 'Methods',
+  everythingAllowed: 'All allowed',
+  without: (off) => `No ${or.format(off.map((m) => methods[m]))}`,
+  noEssenceOnJewels: 'Essences do not work on jewels',
+  highestOrb: 'Best orbs to use',
+  itemLevel: 'Item Level',
+
+  legend: { act: 'Black: do', good: 'Green: good', plain: 'White: no gain', alt: 'Orange: worse', brick: 'Red: new base' },
+  askItem: 'What do you want to craft?',
+  intro: 'Pick an item type and the modifiers you want. The route will appear here.',
+  askAffixes: 'Now pick the prefixes and suffixes you want.',
+  shopping: 'Average materials',
+  whiteBase: 'White base',
+  disclaimer: 'Odds use community weight estimates, not official numbers. The route aims for the fewest currency uses and ignores prices.',
+
+  startHere: 'Start here',
+  rarelyUsed: 'Rarely needed',
+  usedTimes: (n) => `${count(n, 'use')} on average`,
+  moreSituations: (n) => `Show ${n} more ${noun(n, 'situation')}`,
+  hiddenSituations: (n, visits) => `${n} hidden, reached ${count(visits, 'time')} on average in total`,
+  rarity: { 1: 'Magic', 2: 'Rare' },
+  locked: 'Locked',
+  use: (materials) => {
+    const used = materials.map((m) => `[${m}]`);
+    const last = used.pop();
+    return used.length ? `Activate ${and.format(used)}, then use ${last}` : `Use ${last}`;
+  },
+  essenceCaveat: 'If the junk on the Magic item is a lower tier of the same modifier, the essence cannot be used. Switch to a new base.',
+  done: 'Done',
+  nextBase: 'Start a new white base',
+  again: 'Do it again',
+  then: (step, uses) => `Next: ${step}. About ${uses} more ${noun(uses, 'use')}`,
+
+  moveView: 'Move the view',
+  usesDone: (n) => `${count(n, 'use')} done`,
+  stepBack: 'Back',
+  stopFollowing: 'Stop following',
+  toChoices: 'Choices',
+  fitAll: 'Fit all',
+  zoomOut: 'Zoom out',
+  zoomIn: 'Zoom in',
+  follow: 'Follow along',
+
+  toItem: 'Back to the item',
+  copied: 'Copied',
+  copyLink: 'Copy link',
+  linkCopied: 'Link copied',
+  copyBlocked: 'Your browser blocked copying. Copy the URL from the address bar instead.',
+  menu: 'Menu',
+  undo: 'Undo',
+  startOver: 'Start over',
+  help: 'Help',
+  close: 'Close',
+
+  helpHow: 'How it works',
+  helpHowText:
+    'Pick an item type, a base and the modifiers you want to get the route with the fewest average currency uses. Press "Follow along" to walk through it with the results you get in game.',
+  helpCanvas: 'Drag to move around and scroll to zoom.',
+  helpColours: 'Colours',
+  helpColourList: {
+    act: ['Black', 'What to do'],
+    good: ['Green', 'A good result'],
+    plain: ['White', 'No progress'],
+    alt: ['Orange', 'A step back'],
+    brick: ['Red', 'Start over with a new base'],
+  },
+  helpOdds: 'How accurate is it?',
+  helpDisclaimer: 'Treat the route as a guide. It may contain mistakes, and it is not the only way to craft an item.',
+  helpSharing: 'Save and share',
+  helpSharingText: 'Your choices are stored in the URL. Bookmark the link or send it to someone to open the same route.',
+  helpReport: 'Report a problem',
+  helpReportText: [
+    'If a translation, weight or crafting rule is wrong, report it on ',
+    '. Include the URL from "Copy link" so others can open the same route.',
+  ],
+  helpSource: ['The source code is on ', '.'],
+};

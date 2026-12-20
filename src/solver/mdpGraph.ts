@@ -1,3 +1,4 @@
+import { AppError } from '../errors';
 import type { LevelCState } from '../data/types';
 import {
   enumerateActionsC,
@@ -46,7 +47,7 @@ export function buildMdpGraph(ctx: ResolvedGoalContext, maxStates = 120000): Mdp
   let head = 0;
   while (head < states.length) {
     if (states.length > maxStates) {
-      throw new Error(`狀態數超過上限 (${maxStates})，請減少目標數量或檢查詞綴條件。`);
+      throw new AppError({ code: 'tooManyStates', max: maxStates });
     }
     const id = head++;
     const st = states[id];

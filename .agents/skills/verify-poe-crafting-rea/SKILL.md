@@ -1,11 +1,13 @@
 ---
 name: verify-poe-crafting-rea
-description: "Drive and verify the PoE2 Crafting Route Planner web UI (React 19 + Vite, Traditional Chinese UI) end to end: build/serve on an isolated port, verify readiness, exercise weapon/base/affix/limit selection and follow-along mode in a real browser, capture durable screenshot evidence, and tear down cleanly. Use when verifying UI changes, route-map rendering, worker solving UX, or before shipping frontend changes in poe-crafting-rea."
+description: "Drive and verify the PoE2 Crafting Route Planner web UI (React 19 + Vite, Traditional Chinese and English UI) end to end: build/serve on an isolated port, verify readiness, exercise weapon/base/affix/limit selection and follow-along mode in a real browser, capture durable screenshot evidence, and tear down cleanly. Use when verifying UI changes, route-map rendering, worker solving UX, or before shipping frontend changes in poe-crafting-rea."
 ---
 
 # Verify PoE2 Crafting Route Planner
 
-Use this skill to drive the real built app in a browser the way a player uses it. All UI copy is Traditional Chinese (Taiwan-server game terms).
+Use this skill to drive the real built app in a browser the way a player uses it.
+
+The UI has two languages. The recipes quote the Traditional Chinese copy, so set the language first: an English browser opens `/` in English. Click `中文` in the top bar, or run `localStorage.setItem('locale', 'zh')` and reload. English wording for every message is in `src/i18n/en.ts`.
 
 ## Launch
 
@@ -54,6 +56,7 @@ Drive the UI with a real browser (Antigravity `browser` subagent or Chrome DevTo
 - **Base tile:** `button` with text starting `底子` (`disabled` until a class is chosen). Opens `.panel.bases` with base cards and optional `看全部 <N> 把` toggle button.
 - **Prefix / Suffix tiles:** `button` with text starting `前綴` or `後綴` (`disabled` until a base is chosen). Opens the affix picker panel.
 - **Limits tile:** `button` with text starting `做法` (`aria-expanded`). Opens `.panel.limits` with mechanism toggle buttons (`精髓`, `預兆`, `破裂石`, `深淵揭示`, `aria-pressed`), orb tier chips (`一般`, `高階`, `完美`, `aria-pressed`), and `input[type="range"]` labeled `物品等級`.
+- **Language switch:** `button.lang` in the top bar, labelled in the other language (`English` or `中文`). See [`features/switch-language.md`](features/switch-language.md).
 - **Hero & status:** `#hero` displays the weapon name (`h1`), selected affixes, and `role="status"` (`正在算做法` → `平均 <X> 手做成，用掉 <Y> 把白底`, or an error message).
 - **Shopping list:** `.shop` displays `平均備料` with base count and currency counts.
 - **Route steps:** `.kids.route` renders each step (`#step-<id>`).

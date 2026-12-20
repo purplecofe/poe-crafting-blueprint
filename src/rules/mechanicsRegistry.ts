@@ -171,6 +171,20 @@ export const TIER_PREFIX_ZH: Readonly<Record<CurrencyTier, string>> = {
   perfect: '完美',
 };
 
+export const TIER_PREFIX_EN: Readonly<Record<CurrencyTier, string>> = {
+  normal: '',
+  greater: 'Greater ',
+  perfect: 'Perfect ',
+};
+
+export const ORB_BASE_EN: Readonly<Record<OrbFamily, string>> = {
+  transmute: 'Orb of Transmutation',
+  augment: 'Orb of Augmentation',
+  regal: 'Regal Orb',
+  exalt: 'Exalted Orb',
+  chaos: 'Chaos Orb',
+};
+
 export const ORB_BASE_ZH: Readonly<Record<OrbFamily, string>> = {
   transmute: '蛻變石',
   augment: '增幅石',

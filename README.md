@@ -1,9 +1,9 @@
 # PoE Crafting Blueprint (流亡藍圖)
 
-![PoE Crafting Blueprint](./public/og-image.png)
+![PoE Blueprint](./public/og-image-en.png)
 
 > **Language:** English | [繁體中文](./README.zh-TW.md)
-> **Live Demo:** https://poeblueprint.com
+> **Live Demo:** https://poeblueprint.com/en/
 
 An interactive **Path of Exile 2** crafting route planner powered by an in-browser Markov Decision Process (MDP) solver. Pick an item base, item level, target modifiers, and allowed crafting methods — the app computes the optimal crafting policy and renders it as an interactive branching mind map with step-by-step odds and a material shopping list.
 
@@ -29,7 +29,7 @@ When you change any parameter, a dedicated Web Worker (`src/solver/solver.worker
 2. **Goal & Roll Context** (`src/rules/transitionEngine.ts`): Computes target masks, group blockers, and per-action transition distributions.
 3. **MDP Graph Construction** (`src/solver/mdpGraph.ts`): Expands reachable abstract item states via BFS (capped at 120,000 states).
 4. **Policy Optimization** (`src/solver/howardSolver.ts`): Solves for the minimum expected action count using Howard policy iteration (with value iteration fallback).
-5. **Route Extraction** (`src/solver/routeMap.ts`): Converts the optimal policy into human-readable steps, situations, outcomes, and material counts.
+5. **Route Extraction** (`src/solver/routeMap.ts`): Converts the optimal policy into steps, situations, outcomes, and material counts, which the UI words in the chosen language (`src/i18n/`).
 
 Solver accuracy is cross-checked by an independent 50,000-trial Monte Carlo simulator (`src/solver/monteCarlo.ts`) operating on concrete item modifiers.
 
@@ -37,7 +37,7 @@ Solver accuracy is cross-checked by an independent 50,000-trial Monte Carlo simu
 
 - **Optimization Objective**: The solver minimizes the **expected number of crafting actions (currency uses)**, not market currency cost. There is no live trade pricing.
 - **Estimated Weights**: RePoE only exposes binary (`0`/`1`) spawn eligibility. Relative modifier weights are **community estimates** (`src/data/weightOverlay.ts`), so all displayed probabilities and expected counts are for reference only.
-- **UI Language**: The web interface uses Traditional Chinese with Taiwan-server Path of Exile 2 terminology.
+- **UI Languages**: English and Traditional Chinese (Taiwan-server terminology). The first visit follows your browser language; the button in the top bar switches without losing your plan or follow-along progress.
 
 ## Local Development
 

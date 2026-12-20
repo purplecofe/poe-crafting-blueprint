@@ -1,3 +1,4 @@
+import type { Locale } from '../i18n/locale';
 import type { AffixSide, CraftingTargetSpec, ItemCategoryProfile, ResolvedMod, ResolvedWeaponPool } from '../data/types';
 import { findEssenceForMods } from '../rules/mechanicsRegistry';
 
@@ -5,8 +6,9 @@ export type AffixSource = 'roll' | 'abyss' | 'essence';
 
 /** One thing a player would call "an affix", with its tiers from best to worst. */
 export interface AffixKind {
+  /** Independent of language, base and item level, so picks survive a change of any of them. */
   readonly key: string;
-  readonly label: string;
+  readonly label: Readonly<Record<Locale, string>>;
   readonly side: AffixSide;
   readonly source: AffixSource;
   readonly groups: ReadonlySet<string>;
@@ -22,7 +24,7 @@ export interface Pick {
 
 const NUM = String.raw`\(?[\d.]+(?:–[\d.]+)?\)?`;
 
-function plainName(textZh: string): string {
+function nameZh(textZh: string): string {
   return textZh
     .split(' / ')
     .map((part) => {
@@ -38,17 +40,19 @@ function plainName(textZh: string): string {
     .join(' + ');
 }
 
+/** The format the trade site uses: "#% increased Attack Speed". */
+const nameEn = (text: string) => text.replace(/\(?\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?\)?/g, '#').replaceAll(' / ', ', ');
+
 export function buildKinds(pool: ResolvedWeaponPool): AffixKind[] {
   const kinds = new Map<string, AffixKind & { tiers: ResolvedMod[]; groups: Set<string> }>();
   const add = (mods: readonly ResolvedMod[], source: AffixSource) => {
     const weight = { P: 0, S: 0 };
     for (const m of mods) weight[m.side] += m.weight;
     for (const m of mods) {
-      const label = plainName(m.textZh || m.text);
-      const key = `${source}|${m.side}|${m.primaryGroup}|${label}`;
+      const key = `${source}|${m.side}|${m.primaryGroup}|${m.stats.join('+')}`;
       let kind = kinds.get(key);
       if (!kind) {
-        kind = { key, label, side: m.side, source, groups: new Set(), tiers: [], sideWeight: weight[m.side] };
+        kind = { key, label: { zh: '', en: '' }, side: m.side, source, groups: new Set(), tiers: [], sideWeight: weight[m.side] };
         kinds.set(key, kind);
       }
       kind.tiers.push(m);
@@ -58,12 +62,13 @@ export function buildKinds(pool: ResolvedWeaponPool): AffixKind[] {
   add([...pool.prefixes, ...pool.suffixes], 'roll');
   add(pool.essenceMods, 'essence');
   add([...pool.desecratedPrefixes, ...pool.desecratedSuffixes], 'abyss');
-  return [...kinds.values()].map((k) => ({
-    ...k,
+  return [...kinds.values()].map((k) => {
+    const tiers = k.tiers.sort((a, b) => b.requiredLevel - a.requiredLevel);
+    const { text, textZh = text } = tiers[0];
     // With a single tier the numbers are part of what it is.
-    label: k.tiers.length === 1 ? k.tiers[0].textZh || k.tiers[0].text : k.label,
-    tiers: k.tiers.sort((a, b) => b.requiredLevel - a.requiredLevel),
-  }));
+    const label = tiers.length === 1 ? { zh: textZh, en: text } : { zh: nameZh(textZh), en: nameEn(text) };
+    return { ...k, label, tiers };
+  });
 }
 
 export const accepted = (kind: AffixKind, minReq: number) => kind.tiers.filter((m) => m.requiredLevel >= minReq);
@@ -83,22 +88,31 @@ export const defaultMinReq = (kind: AffixKind) => kind.tiers[Math.min(1, kind.ti
 
 export const overlaps = (a: AffixKind, b: AffixKind) => [...a.groups].some((g) => b.groups.has(g));
 
-export const SIDE: Readonly<Record<AffixSide, string>> = { P: '前綴', S: '後綴' };
+/** Case and word order do not matter: "res fire" finds "+#% to Fire Resistance". */
+export function matchesSearch(kind: AffixKind, query: string, locale: Locale): boolean {
+  const label = kind.label[locale].toLowerCase();
+  return query.toLowerCase().split(/\s+/).every((word) => label.includes(word));
+}
+
+export type Clash =
+  | { readonly code: 'sideFull'; readonly side: AffixSide }
+  | { readonly code: 'sameGroup'; readonly other: AffixKind }
+  | { readonly code: 'oneAbyss' };
 
 /** Why `kind` cannot join the affixes already chosen on one item, or null if it can. */
-export function clashWith(kind: AffixKind, chosen: readonly AffixKind[], profile: ItemCategoryProfile): string | null {
+export function clashWith(kind: AffixKind, chosen: readonly AffixKind[], profile: ItemCategoryProfile): Clash | null {
   const maxSide = kind.side === 'P' ? profile.maxPrefixes : profile.maxSuffixes;
-  if (chosen.filter((c) => c.side === kind.side).length >= maxSide) return `${SIDE[kind.side]}已滿`;
+  if (chosen.filter((c) => c.side === kind.side).length >= maxSide) return { code: 'sideFull', side: kind.side };
   const clash = chosen.find((c) => overlaps(c, kind));
-  if (clash) return `和「${clash.label}」不能並存`;
-  if (kind.source === 'abyss' && chosen.some((c) => c.source === 'abyss')) return '一件只能有一條深淵詞';
+  if (clash) return { code: 'sameGroup', other: clash };
+  if (kind.source === 'abyss' && chosen.some((c) => c.source === 'abyss')) return { code: 'oneAbyss' };
   return null;
 }
 
 export function toTarget(kind: AffixKind, minReq: number): CraftingTargetSpec {
   return {
     id: kind.key,
-    label: kind.label,
+    label: kind.label.en,
     side: kind.side,
     isDesecrated: kind.source === 'abyss',
     isEssenceOnly: kind.source === 'essence',
@@ -117,15 +131,16 @@ export function carryPicks(
 ) {
   const room = { P: profile.maxPrefixes as number, S: profile.maxSuffixes as number };
   const kept: Pick[] = [];
-  const dropped: string[] = [];
+  const dropped: AffixKind[] = [];
   for (const p of picks) {
     const kind = to.find((k) => k.key === p.key);
     if (kind && room[kind.side] > 0) {
       room[kind.side]--;
       kept.push({ key: p.key, minReq: Math.min(p.minReq, kind.tiers[0].requiredLevel) });
     } else {
-      dropped.push((kind ?? from.find((k) => k.key === p.key))?.label ?? '');
+      const lost = kind ?? from.find((k) => k.key === p.key);
+      if (lost) dropped.push(lost);
     }
   }
-  return { kept, dropped: dropped.filter(Boolean) };
+  return { kept, dropped };
 }

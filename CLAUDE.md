@@ -17,7 +17,7 @@ npx vitest run tests/data-and-rules.test.ts            # rules only, under a sec
 npx vitest run tests/solver-and-mc.test.ts -t phys_bow_4
 ```
 
-Set `ROUTE_DUMP=1` when running `tests/route-map.test.ts` to print the generated routes. There is no linter or formatter.
+Set `ROUTE_DUMP=1` (Chinese) or `ROUTE_DUMP=en` when running `tests/route-map.test.ts` to print the generated routes. There is no linter or formatter.
 
 ## Pipeline
 
@@ -44,7 +44,7 @@ Action names are strings: `CHAOS`, `CHAOS_PERFECT` (orb tier suffix), `ESSENCE_R
 - `enumerateActionsC` in `transitionEngine.ts`
 - `STATIC_ACTIONS` or `describeAction` in `mechanicsRegistry.ts` (and `TIERED_ACTION_BASES` if tiered)
 - `encodeActionCode` and the simulation in `monteCarlo.ts`
-- `STEP_TEXT` and `actionMaterials` in `routeMap.ts`
+- `STEP_IDS` and `actionMaterials` in `routeMap.ts`, and `steps` in both `i18n` catalogs
 
 ## Data
 
@@ -56,7 +56,11 @@ Action names are strings: `CHAOS`, `CHAOS_PERFECT` (orb tier suffix), `ESSENCE_R
 
 ## UI conventions
 
-- All user-facing text, including thrown errors shown in the UI, is Traditional Chinese using Taiwan-server game terms. Code, comments and commit messages are English.
+- The UI is in Traditional Chinese (Taiwan-server game terms) and English (English client terms). Code, comments and commit messages are English.
+- Every sentence lives in `i18n/zh.ts` and `i18n/en.ts`. `en` is typed by `zh`, so a message missing from either fails the typecheck. Components read them with `useWords()`.
+- Data, rules, solver and worker never produce sentences. `routeMap.ts` returns `OutcomeText`/`RouteSlot`/`StepId`, errors are `AppError` codes (`errors.ts`), and targets are referred to by index. Ids and affix keys contain no display text. A language switch must not start a worker.
+- Game names and modifier text are stored as pairs in the data (`name`/`nameZh`, `text`/`textZh`, `implicitEn`/`implicitZh`). Take English from RePoE or poe2db.tw/us, never by translating.
+- `/` is the Chinese page and `/en/` the English one (`en/index.html`); keep their meta tags in step. `i18n/locale.ts` picks the language: saved choice, then `/en/`, then the browser. Copied links always use `/`, so they open in the recipient's language.
 - Route text uses `[currency] {modifier} !warning!` markup, parsed in `ui/nodes.tsx`.
 - `ui/canvas.ts` draws wires from the DOM shape `.row > .n-wrap > .n` and `.row > .kids`; keep that structure. At 760px and below the same DOM becomes a plain scrolling outline.
 - Icons load from the RePoE and poe2db CDNs via `data/assets.ts`.
