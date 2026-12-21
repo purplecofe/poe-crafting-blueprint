@@ -197,10 +197,17 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   const linkAt = (path: string) => `${location.origin}${path}${location.search}${hash}`;
   const link = linkAt(pathFor(locale));
   // Keep the address bar in step with the plan. Delayed because Safari limits how often history can change.
+  const linkTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => {
-    const timer = setTimeout(() => history.replaceState(null, '', link), 300);
-    return () => clearTimeout(timer);
+    linkTimer.current = setTimeout(() => history.replaceState(null, '', link), 300);
+    return () => clearTimeout(linkTimer.current);
   }, [link]);
+  const undo = () => {
+    // A write still waiting could cancel the move back, or land on the entry it brings back.
+    clearTimeout(linkTimer.current);
+    history.replaceState(null, '', link);
+    history.back();
+  };
 
   // A game item pasted anywhere outside a text field becomes the new plan. Phones have no in-game clipboard to paste from.
   useEffect(() => {
@@ -424,7 +431,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
           history.replaceState(null, '', link);
           onGo('', null);
         }}
-        onUndo={() => history.back()}
+        onUndo={undo}
         onLocale={(next) => {
           hold(active ? (document.getElementById(`s-${active}`)?.querySelector('.n') ?? null) : null);
           onLocale(next);
@@ -702,7 +709,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                 {note?.code === 'itemImported' && (
                   <p role="status" className="ok">
                     {m.itemImported(note.count)}
-                    {canUndo && <button onClick={() => history.back()}>{m.undo}</button>}
+                    {canUndo && <button onClick={undo}>{m.undo}</button>}
                   </p>
                 )}
                 {note && (note.code !== 'itemImported' || note.skipped.length > 0) && <p className="bad">{noteText(note)}</p>}
@@ -795,11 +802,12 @@ export function App() {
   /** A new `id` remounts the planner, which then reads its plan from the address bar. */
   const [session, setSession] = useState<{ id: number; canUndo: boolean; note: PlanNote | null }>({ id: 0, canUndo: false, note: null });
 
-  // Back/forward, or a shared link opened in this tab. `replaceState` does not fire this.
+  // Back/forward, or a shared link opened in this tab. `replaceState` does not fire this. Not `hashchange`: it comes
+  // later than the new address, and not at all between two entries with the same plan, which left Undo on screen.
   useEffect(() => {
     const on = () => setSession((s) => ({ id: s.id + 1, canUndo: false, note: null }));
-    addEventListener('hashchange', on);
-    return () => removeEventListener('hashchange', on);
+    addEventListener('popstate', on);
+    return () => removeEventListener('popstate', on);
   }, []);
   // The old plan stays in history, so going back undoes a reset or a pasted item.
   const go = useCallback((hash: string, note: PlanNote | null) => {

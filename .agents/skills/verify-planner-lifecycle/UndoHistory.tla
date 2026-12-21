@@ -4,7 +4,7 @@ EXTENDS Naturals, Sequences
 \* Models which plan the address bar and the browser history hold, in src/App.tsx:
 \*   - Planner: the 300 ms effect that writes link with history.replaceState
 \*   - App go(): "Start over" and a pasted item, which push a history entry and remount Planner
-\*   - Undo (history.back()) and the hashchange listener, which remounts Planner on location.hash
+\*   - Planner undo() (history.back()) and the popstate listener, which remounts Planner on location.hash
 
 Plans == {"none", "A", "B"}
 MaxEntries == 3
@@ -14,7 +14,7 @@ VARIABLES
   at,        \* current entry; 0 after Undo has left the site
   plan,      \* the plan Planner shows
   urlTimer,  \* TRUE while the 300 ms replaceState timer is pending
-  travel,    \* "none" | "asked" (history.back() called) | "moved" (URL changed, hashchange not handled yet)
+  travel,    \* "none" | "asked" (history.back() called, the browser has not moved yet)
   canUndo,   \* session.canUndo
   left,      \* ghost: the plan each entry had when go() left it
   restored,  \* ghost: FALSE once Undo has brought back another plan than the one it should
@@ -27,7 +27,7 @@ TypeOK ==
   /\ at \in 0..Len(hist)
   /\ plan \in Plans
   /\ urlTimer \in BOOLEAN /\ canUndo \in BOOLEAN /\ restored \in BOOLEAN /\ ignored \in BOOLEAN
-  /\ travel \in {"none", "asked", "moved"}
+  /\ travel \in {"none", "asked"}
 
 Init ==
   /\ plan \in Plans
@@ -40,8 +40,10 @@ Init ==
   /\ restored = TRUE
   /\ ignored = FALSE
 
-\* Any change of the plan. link changes, so its effect starts the timer again.
+\* Any change of the plan. link changes, so its effect starts the timer again. Not modelled while Undo is
+\* on its way: the browser moves within milliseconds, long before the 300 ms timer of such an edit.
 EditPlan ==
+  /\ travel = "none"
   /\ at > 0
   /\ plan' \in Plans \ {plan}
   /\ urlTimer' = TRUE
@@ -75,30 +77,31 @@ GoToPlan ==
   /\ urlTimer' = TRUE
   /\ UNCHANGED <<travel, restored, ignored>>
 
-\* The button calls history.back(), which only asks for the move. A second press before it lands is left out.
+\* undo() writes link at once, drops the timer, and calls history.back(), which only asks for the move.
+\* A second press before it lands is left out.
 PressUndo ==
   /\ at > 0
   /\ canUndo
   /\ travel = "none"
   /\ travel' = "asked"
-  /\ UNCHANGED <<hist, at, plan, urlTimer, canUndo, left, restored, ignored>>
+  /\ urlTimer' = FALSE
+  /\ hist' = [hist EXCEPT ![at] = plan]
+  /\ UNCHANGED <<at, plan, canUndo, left, restored, ignored>>
 
-\* The browser moves to the previous entry. It queues hashchange only when the two hashes differ.
+\* The browser moves to the previous entry and fires popstate in the same task, even when both entries hold
+\* the same plan. The listener changes session.id, so Planner remounts and reads its plan from location.hash.
 BrowserGoesBack ==
   /\ at > 0
   /\ travel = "asked"
   /\ at' = at - 1
-  /\ travel' = IF at > 1 /\ hist[at - 1] # hist[at] THEN "moved" ELSE "none"
-  /\ UNCHANGED <<hist, plan, urlTimer, canUndo, left, restored, ignored>>
-
-HandleHashchange ==
-  /\ travel = "moved"
-  /\ plan' = hist[at]
-  /\ restored' = (restored /\ hist[at] = left[at])
+  /\ travel' = "none"
   /\ canUndo' = FALSE
   /\ urlTimer' = TRUE
-  /\ travel' = "none"
-  /\ UNCHANGED <<hist, at, left, ignored>>
+  /\ IF at > 1
+       THEN /\ plan' = hist[at - 1]
+            /\ restored' = (restored /\ hist[at - 1] = left[at - 1])
+       ELSE UNCHANGED <<plan, restored>>
+  /\ UNCHANGED <<hist, left, ignored>>
 
 LeftSite ==
   /\ at = 0
@@ -110,7 +113,6 @@ Next ==
   \/ GoToPlan
   \/ PressUndo
   \/ BrowserGoesBack
-  \/ HandleHashchange
   \/ LeftSite
 
 Spec == Init /\ [][Next]_vars
