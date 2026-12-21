@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+VERSION="1.7.4"
+EXPECTED_SHA="936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
+URL="https://github.com/tlaplus/tlaplus/releases/download/v${VERSION}/tla2tools.jar"
+
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
+  fi
+}
+
+if [[ -n "${TLA2TOOLS:-}" ]]; then
+  JAR="$TLA2TOOLS"
+else
+  CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/tla2tools/${VERSION}"
+  JAR="${CACHE_DIR}/tla2tools.jar"
+  if [[ ! -f "$JAR" ]]; then
+    mkdir -p "$CACHE_DIR"
+    TMP_JAR="$(mktemp "${CACHE_DIR}/tla2tools.XXXXXX")"
+    trap 'rm -f "$TMP_JAR"' EXIT
+    curl -fsSL "$URL" -o "$TMP_JAR"
+    ACTUAL_SHA="$(sha256_of "$TMP_JAR")"
+    if [[ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]]; then
+      echo "SHA-256 mismatch for tla2tools.jar: expected $EXPECTED_SHA, got $ACTUAL_SHA" >&2
+      exit 1
+    fi
+    mv "$TMP_JAR" "$JAR"
+    trap - EXIT
+  fi
+fi
+
+ACTUAL_SHA="$(sha256_of "$JAR")"
+if [[ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]]; then
+  echo "SHA-256 mismatch for $JAR: expected $EXPECTED_SHA, got $ACTUAL_SHA" >&2
+  exit 1
+fi
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+java -XX:+UseParallelGC -cp "$JAR" tlc2.TLC \
+  -workers 1 -fp 0 \
+  -metadir "$TMP/meta" \
+  -config "$DIR/PlannerLifecycle.cfg" \
+  "$DIR/PlannerLifecycle.tla"
