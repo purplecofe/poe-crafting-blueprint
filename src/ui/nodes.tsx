@@ -1,4 +1,4 @@
-import { Fragment, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { getEssenceIconPath, getFallbackAssetUrl, getPrimaryAssetUrl } from '../data/assets';
 import type { AffixSide, ResolvedMod, WeaponBase } from '../data/types';
 import { useWords, type Messages } from '../i18n';
@@ -164,67 +164,79 @@ export function Picked({ kind, pick, itemClass, onTier, onRemove }: {
 
 export type MagicAffixRole = 'hit' | 'blocker' | 'junk';
 
-export function MagicAffixPicker({ kinds, side, otherMagicKind, onPick }: {
+/** Picks a modifier the player's item already has. Targets come first: they are the usual reason to keep a Magic item. */
+export function MagicAffixPicker({ kinds, side, targets, otherMagicKind, onPick, onClose }: {
   kinds: readonly AffixKind[];
   side: AffixSide;
+  targets: readonly AffixKind[];
   otherMagicKind: AffixKind | null;
   onPick: (k: AffixKind) => void;
+  onClose: () => void;
 }) {
   const { locale, m, textOf } = useWords();
   const [q, setQ] = useState('');
-  const list = kinds
-    .filter((k) => k.source === 'roll' && k.side === side)
-    .filter((k) => matchesSearch(k, q, locale))
-    .map((k) => ({ k, chance: rollChance(k, defaultMinReq(k)) }))
-    .sort((a, b) => b.chance - a.chance);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => box.current?.focus({ preventScroll: true }), []);
+  const list = kinds.filter((k) => k.source === 'roll' && k.side === side && matchesSearch(k, q, locale));
+  const groups = [
+    { title: m.yourTargets, list: list.filter((k) => targets.includes(k)) },
+    { title: m.otherAffixes, list: list.filter((k) => !targets.includes(k)) },
+  ].filter((g) => g.list.length > 0);
   return (
-    <div className="magic-picker">
+    <div
+      className="magic-picker"
+      ref={box}
+      tabIndex={-1}
+      role="group"
+      aria-label={m.askHeldMod(side)}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') onClose();
+      }}
+    >
       <div className="tools">
-        <input
-          type="search"
-          placeholder={m.findAffix(side)}
-          aria-label={m.findAffix(side)}
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-        />
+        <b>{m.askHeldMod(side)}</b>
+        <input type="search" placeholder={m.findAffix(side)} aria-label={m.findAffix(side)} value={q} onChange={(e) => setQ(e.target.value)} />
+        <button className="chip" onClick={onClose}>{m.close}</button>
       </div>
-      <ul>
-        {list.map(({ k, chance }) => {
-          const why = otherMagicKind && overlaps(k, otherMagicKind) ? m.sameGroup(otherMagicKind.label[locale]) : null;
-          return (
-            <li key={k.key}>
-              <button disabled={!!why} onClick={() => onPick(k)} title={textOf(k.tiers[0])}>
-                <span className="nm">{k.label[locale]}</span>
-                {why && <small>{why}</small>}
-                {!why && <em>{pct(chance)}</em>}
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-      {list.length === 0 && <p>{m.noAffixFound(side)}</p>}
-      {list.length > 0 && <p>{m.rollChanceNote(side)}</p>}
+      {groups.map((g) => (
+        <Fragment key={g.title}>
+          <small>{g.title}</small>
+          <ul>
+            {g.list.map((k) => {
+              const why = otherMagicKind && overlaps(k, otherMagicKind) ? m.sameGroup(otherMagicKind.label[locale]) : null;
+              return (
+                <li key={k.key}>
+                  <button disabled={!!why} onClick={() => onPick(k)} title={textOf(k.tiers[0])}>
+                    {k.label[locale]}
+                    {why && <small>{why}</small>}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </Fragment>
+      ))}
+      {groups.length === 0 && <p>{m.noAffixFound(side)}</p>}
     </div>
   );
 }
 
-export function MagicPicked({ side, kind, mod, role, onTier, onRemove }: {
+/** A modifier already on the player's item. `role` is null until there are targets to compare it with. */
+export function HeldMod({ side, kind, mod, role, onTier, onRemove }: {
   side: AffixSide;
   kind: AffixKind;
   mod: ResolvedMod;
-  role: MagicAffixRole;
+  role: MagicAffixRole | null;
   onTier: (modId: string) => void;
   onRemove: () => void;
 }) {
   const { locale, m, textOf } = useWords();
   const label = kind.label[locale];
   return (
-    <div className="n picked magic-picked">
+    <div className="held">
       <button className="x" onClick={onRemove} aria-label={m.remove(label)}>✕</button>
-      <div className="hd">
-        <i className={side === 'P' ? 'pre' : 'suf'}>{m.side[side]}</i>
-        <b>{label}</b>
-      </div>
+      <i className={side === 'P' ? 'pre' : 'suf'}>{m.side[side]}</i>
+      <b>{label}</b>
       {kind.tiers.length > 1 && (
         <div className="tiers" role="group" aria-label={m.exactTier}>
           {kind.tiers.map((t, i) => (
@@ -241,7 +253,7 @@ export function MagicPicked({ side, kind, mod, role, onTier, onRemove }: {
         </div>
       )}
       <span className="range">{textOf(mod)}</span>
-      <span className={`role ${role}`}>{m.magicRole[role]}</span>
+      {role && <span className={`role ${role}`}>{m.magicRole[role]}</span>}
     </div>
   );
 }

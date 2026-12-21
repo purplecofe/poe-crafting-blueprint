@@ -28,6 +28,9 @@ export interface MagicPlan {
   readonly salvage: boolean;
 }
 
+/** An item with no modifiers is a white base, not a Magic item waiting to be filled in. */
+export const heldMagic = (magic: MagicPlan | null) => (magic?.prefixId || magic?.suffixId ? magic : null);
+
 const NUM = String.raw`\(?[\d.]+(?:–[\d.]+)?\)?`;
 
 function nameZh(textZh: string): string {

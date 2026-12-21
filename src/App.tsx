@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CURRENCY_ICON_PATHS } from './data/assets';
 import { parseWeaponDataset, resolveWeaponPool } from './data/loader';
 import {
@@ -21,9 +21,9 @@ import { LocaleProvider, useWords, WORDS } from './i18n';
 import { HTML_LANG, initialLocale, pathFor, saveLocale, type Locale } from './i18n/locale';
 import type { RouteMap } from './solver/routeMap';
 import type { WorkerRequest, WorkerResponse } from './solver/solver.worker';
-import { accepted, buildKinds, carryMagic, carryPicks, clashWith, defaultMinReq, toTarget, type AffixKind, type Pick } from './ui/affixes';
+import { accepted, buildKinds, carryMagic, carryPicks, clashWith, defaultMinReq, heldMagic, toTarget, type AffixKind, type Pick } from './ui/affixes';
 import { useCanvas, useNarrow } from './ui/canvas';
-import { AffixPicker, BaseCard, Branch, Img, MagicAffixPicker, MagicPicked, pct, Picked, Rich, Step, times, type MagicAffixRole } from './ui/nodes';
+import { AffixPicker, BaseCard, Branch, HeldMod, Img, MagicAffixPicker, pct, Picked, Rich, Step, times, type MagicAffixRole } from './ui/nodes';
 import { planFromHash, planToHash, type MagicPlan, type PlanNote } from './ui/planLink';
 import { TopBar } from './ui/topbar';
 
@@ -48,7 +48,7 @@ const METHOD_ICONS: Readonly<Record<(typeof OPTIONAL_MECHANISMS)[number], string
 const FIRST_SHOWN = 3;
 const HOME = { z: 0.8, fx: 0.7, top: 60 };
 
-type Open = 'class' | 'base' | 'P' | 'S' | 'limits' | 'magic' | null;
+type Open = 'class' | 'base' | 'P' | 'S' | 'limits' | null;
 /** Set in vite.config.ts. */
 declare const __DATA_VERSION__: string;
 
@@ -73,10 +73,11 @@ function Planner({ data, canUndo, onReset, onLocale }: {
   const [picks, setPicks] = useState<readonly Pick[]>(initial.picks);
   const [mechs, setMechs] = useState(initial.mechs);
   const [orbTier, setOrbTier] = useState<CurrencyTier>(initial.orbTier);
-  const [magic, setMagic] = useState<MagicPlan | null>(initial.magic);
-  const [magicSide, setMagicSide] = useState<AffixSide | null>(() =>
-    initial.magic ? (!initial.magic.prefixId ? 'P' : !initial.magic.suffixId ? 'S' : null) : 'P'
-  );
+  /** Modifiers already on the player's item; null while there are none, which makes it a white base. */
+  const [magic, setMagic] = useState<MagicPlan | null>(() => heldMagic(initial.magic));
+  /** Side of the item whose modifier is being picked. */
+  const [magicSide, setMagicSide] = useState<AffixSide | null>(null);
+  const hero = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState<Open>(!initial.base ? 'class' : initial.picks.length ? null : 'P');
   const [note, setNote] = useState<PlanNote | null>(initialNote);
   const [solved, setSolved] = useState<Solved | null>(null);
@@ -138,7 +139,8 @@ function Planner({ data, canUndo, onReset, onLocale }: {
     setBaseId(id);
     setIlvl(lvl);
     setPicks(kept);
-    setMagic(nextMagic);
+    setMagic(heldMagic(nextMagic));
+    setMagicSide(null);
     setNote(allDropped.length ? { code: 'affixesDropped', kinds: allDropped } : null);
   };
 
@@ -245,6 +247,9 @@ function Planner({ data, canUndo, onReset, onLocale }: {
   useEffect(() => {
     if (open) reveal(document.querySelector('.choices .panel'));
   }, [open, baseId, reveal]);
+  useEffect(() => {
+    if (magicSide) reveal(document.querySelector('#hero .magic-picker'));
+  }, [magicSide, reveal]);
 
   const toggle = (o: Open) => setOpen((x) => (x === o ? null : o));
   const classBases = data.bases
@@ -335,10 +340,17 @@ function Planner({ data, canUndo, onReset, onLocale }: {
   const status =
     solve.status === 'busy' ? m.solving : solve.status === 'error' ? m.unsolvable : route ? m.averageUses(times(route.expectedSteps, m)) : '';
 
-  const activeMagicSide: AffixSide | null = !magic
-    ? null
-    : magicSide ?? (!magic.prefixId ? 'P' : !magic.suffixId ? 'S' : null);
-  const showMagicKids = Boolean(base && (open === 'magic' || magicP || magicS));
+  // A Magic start needs one of each, so an item that cannot roll both has nothing to fill in.
+  const canStartMagic = (['P', 'S'] as const).every((side) => kinds.some((k) => k.source === 'roll' && k.side === side));
+  const missingSide: AffixSide | null = !magicIncomplete ? null : magicP ? 'S' : 'P';
+  const closeMagicPicker = () => {
+    setMagicSide(null);
+    hero.current?.focus({ preventScroll: true });
+  };
+  const holdMod = (side: AffixSide, modId: string | null) => {
+    const held = magic ?? { prefixId: null, suffixId: null, salvage: false };
+    setMagic(heldMagic(side === 'P' ? { ...held, prefixId: modId } : { ...held, suffixId: modId }));
+  };
   const startSit = route?.startSituationId ?? route?.steps[0]?.situations[0]?.id ?? null;
 
   const solvedSummary = (r: RouteMap): string => {
@@ -538,163 +550,9 @@ function Planner({ data, canUndo, onReset, onLocale }: {
                           onChange={(e) => (baseId ? moveTo(baseId, +e.target.value) : setIlvl(+e.target.value))}
                         />
                       </label>
-                      <div className="tools">
-                        {m.start}
-                        <button className="chip" aria-pressed={magic === null} onClick={() => setMagic(null)}>
-                          {m.startWhite}
-                        </button>
-                        <button
-                          className="chip"
-                          disabled={!base}
-                          aria-pressed={magic !== null}
-                          onClick={() => {
-                            setMagic(magic ?? { prefixId: null, suffixId: null, salvage: false });
-                            setMagicSide('P');
-                            setOpen('magic');
-                          }}
-                        >
-                          {m.startMagic}
-                        </button>
-                      </div>
                     </div>
                   }
                 />
-              )}
-            </Branch>
-            <Branch
-              node={
-                <button className="n tile small" aria-expanded={open === 'magic'} disabled={!base} onClick={() => toggle('magic')}>
-                  {m.start}
-                  <small>
-                    {!base
-                      ? m.pickBaseFirst
-                      : !magic
-                        ? m.startWhite
-                        : !magicSpec
-                          ? m.pickMagicMods
-                          : magic.salvage
-                            ? m.startMagicSalvage
-                            : m.startMagic}
-                  </small>
-                </button>
-              }
-            >
-              {showMagicKids && (
-                <>
-                  {magicP && (
-                    <Branch
-                      key="magic-P"
-                      node={
-                        <MagicPicked
-                          side="P"
-                          kind={magicP.kind}
-                          mod={magicP.mod}
-                          role={magicRoleOf(magicP.mod)}
-                          onTier={(modId) => setMagic((cur) => cur && { ...cur, prefixId: modId })}
-                          onRemove={() => {
-                            setMagic((cur) => cur && { ...cur, prefixId: null });
-                            setMagicSide('P');
-                          }}
-                        />
-                      }
-                    />
-                  )}
-                  {magicS && (
-                    <Branch
-                      key="magic-S"
-                      node={
-                        <MagicPicked
-                          side="S"
-                          kind={magicS.kind}
-                          mod={magicS.mod}
-                          role={magicRoleOf(magicS.mod)}
-                          onTier={(modId) => setMagic((cur) => cur && { ...cur, suffixId: modId })}
-                          onRemove={() => {
-                            setMagic((cur) => cur && { ...cur, suffixId: null });
-                            setMagicSide('S');
-                          }}
-                        />
-                      }
-                    />
-                  )}
-                  {open === 'magic' && (
-                    <Branch
-                      node={
-                        <div className={`n panel magic-panel ${magic && activeMagicSide ? 'affixes' : ''}`}>
-                          <div className="tools">
-                            <button
-                              className="chip"
-                              aria-pressed={magic === null}
-                              onClick={() => {
-                                setMagic(null);
-                                setOpen(null);
-                              }}
-                            >
-                              {m.startWhite}
-                            </button>
-                            <button
-                              className="chip"
-                              aria-pressed={magic !== null}
-                              onClick={() => {
-                                setMagic(magic ?? { prefixId: null, suffixId: null, salvage: false });
-                                setMagicSide('P');
-                              }}
-                            >
-                              {m.startMagic}
-                            </button>
-                          </div>
-                          {magic && (
-                            <>
-                              <div className="magic-salvage">
-                                <button
-                                  className="chip"
-                                  aria-pressed={magic.salvage}
-                                  onClick={() => setMagic({ ...magic, salvage: !magic.salvage })}
-                                >
-                                  {m.salvageOnly}
-                                </button>
-                                <small>{m.salvageHint}</small>
-                              </div>
-                              <div className="tools">
-                                {(['P', 'S'] as const).map((side) => (
-                                  <button
-                                    key={side}
-                                    className="chip"
-                                    aria-pressed={activeMagicSide === side}
-                                    onClick={() => setMagicSide((cur) => (cur === side ? null : side))}
-                                  >
-                                    {m.pickMagicSide(side)}
-                                  </button>
-                                ))}
-                              </div>
-                              {activeMagicSide && (
-                                <MagicAffixPicker
-                                  key={activeMagicSide}
-                                  kinds={kinds}
-                                  side={activeMagicSide}
-                                  otherMagicKind={activeMagicSide === 'P' ? (magicS?.kind ?? null) : (magicP?.kind ?? null)}
-                                  onPick={(k) => {
-                                    const modId = k.tiers[0].id;
-                                    if (activeMagicSide === 'P') {
-                                      const next = { ...magic, prefixId: modId };
-                                      setMagic(next);
-                                      setMagicSide(next.suffixId ? null : 'S');
-                                    } else {
-                                      const next = { ...magic, suffixId: modId };
-                                      setMagic(next);
-                                      setMagicSide(next.prefixId ? null : 'P');
-                                    }
-                                    setNote(null);
-                                  }}
-                                />
-                              )}
-                            </>
-                          )}
-                        </div>
-                      }
-                    />
-                  )}
-                </>
               )}
             </Branch>
           </div>
@@ -707,25 +565,104 @@ function Planner({ data, canUndo, onReset, onLocale }: {
               <span className="alt">{m.legend.alt}</span>
               <span className="brick">{m.legend.brick}</span>
             </div>
-            <div className="n hero" id="hero">
-              {base ? <Img path={base.iconPath} className="weapon" alt={nameOf(base)} /> : <div className="weapon none" />}
-              <h1>{base ? nameOf(base) : m.askItem}</h1>
-              {!base && <p>{m.intro}</p>}
-              {base && chosen.length === 0 && <p>{m.askAffixes}</p>}
-              {base && chosen.length > 0 && magicIncomplete && <p>{m.askMagicMods}</p>}
-              {chosen.length > 0 && (
-                <ul>
-                  {chosen.map(({ kind }) => (
-                    <li key={kind.key}><i className={kind.side === 'P' ? 'pre' : 'suf'}>{m.side[kind.side]}</i>{kind.label[locale]}</li>
-                  ))}
-                </ul>
+            <div className={`n hero ${base ? 'item' : ''} ${magic ? 'magic' : ''}`} id="hero" ref={hero} tabIndex={-1}>
+              {base ? (
+                <>
+                  <header>
+                    <h1>{nameOf(base)}</h1>
+                    <span>{m.itemState(magic ? m.rarity[1] : m.startWhite, ilvl)}</span>
+                  </header>
+                  <div className="now">
+                    <Img path={base.iconPath} className="weapon" />
+                    {canStartMagic && (
+                      <div>
+                        <h2>{m.heldMods}</h2>
+                        {(['P', 'S'] as const).map((side) => {
+                          const held = side === 'P' ? magicP : magicS;
+                          return held ? (
+                            <HeldMod
+                              key={side}
+                              side={side}
+                              kind={held.kind}
+                              mod={held.mod}
+                              role={chosen.length ? magicRoleOf(held.mod) : null}
+                              onTier={(modId) => holdMod(side, modId)}
+                              onRemove={() => {
+                                holdMod(side, null);
+                                closeMagicPicker();
+                              }}
+                            />
+                          ) : (
+                            <button
+                              key={side}
+                              className="slot"
+                              aria-expanded={magicSide === side}
+                              onClick={() => setMagicSide(magicSide === side ? null : side)}
+                            >
+                              <i className={side === 'P' ? 'pre' : 'suf'}>{m.side[side]}</i>
+                              {m.heldNone}
+                            </button>
+                          );
+                        })}
+                        {!magic && <small>{m.heldHint}</small>}
+                        {magic && magicSpec && (
+                          <div className="tools" role="group" aria-label={m.onFail}>
+                            {m.onFail}
+                            <button className="chip" aria-pressed={!magic.salvage} onClick={() => setMagic({ ...magic, salvage: false })}>
+                              {m.onFailWhite}
+                            </button>
+                            <button className="chip" aria-pressed={magic.salvage} onClick={() => setMagic({ ...magic, salvage: true })}>
+                              {m.onFailKeep}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  {magicSide && (
+                    <MagicAffixPicker
+                      key={magicSide}
+                      kinds={kinds}
+                      side={magicSide}
+                      targets={chosen.map((c) => c.kind)}
+                      otherMagicKind={(magicSide === 'P' ? magicS : magicP)?.kind ?? null}
+                      onPick={(k) => {
+                        holdMod(magicSide, k.tiers[0].id);
+                        setNote(null);
+                        if (magicSide === 'P' ? magicS : magicP) closeMagicPicker();
+                        else setMagicSide(magicSide === 'P' ? 'S' : 'P');
+                      }}
+                      onClose={closeMagicPicker}
+                    />
+                  )}
+                </>
+              ) : (
+                <>
+                  <div className="weapon none" />
+                  <h1>{m.askItem}</h1>
+                  <p>{m.intro}</p>
+                </>
               )}
-              <p role="status" className={solve.status === 'error' ? 'bad' : ''}>
-                {solve.status === 'busy' && m.solving}
-                {solve.status === 'error' && m.error(solve.error, nameIn(chosen.map((c) => c.kind)))}
-                {solve.status === 'done' && route && <Rich text={solvedSummary(route)} />}
-              </p>
-              {note && <p className="bad">{noteText(note)}</p>}
+              <div className="want">
+                {base && chosen.length === 0 && <p>{m.askAffixes}</p>}
+                {chosen.length > 0 && (
+                  <>
+                    <h2>{m.wantMods}</h2>
+                    <ul>
+                      {chosen.map(({ kind }) => (
+                        <li key={kind.key}><i className={kind.side === 'P' ? 'pre' : 'suf'}>{m.side[kind.side]}</i>{kind.label[locale]}</li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+                <p role="status" className={solve.status === 'error' ? 'bad' : ''}>
+                  {chosen.length > 0 && missingSide && m.askMagicMod(missingSide)}
+                  {solve.status === 'busy' && m.solving}
+                  {solve.status === 'error' && m.error(solve.error, nameIn(chosen.map((c) => c.kind)))}
+                  {solve.status === 'done' && route && <Rich text={solvedSummary(route)} />}
+                </p>
+                {note && <p className="bad">{noteText(note)}</p>}
+              </div>
             </div>
             {route && base && (
               <div className={`shop ${solve.status === 'busy' ? 'stale' : ''}`}>
