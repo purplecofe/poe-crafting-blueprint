@@ -23,6 +23,7 @@ import type { WorkerRequest, WorkerResponse } from './solver/solver.worker';
 import { buildKinds, carryPicks, clashWith, defaultMinReq, toTarget, type AffixKind, type Pick } from './ui/affixes';
 import { useCanvas, useNarrow } from './ui/canvas';
 import { AffixPicker, BaseCard, Branch, Img, Picked, Rich, Step, times } from './ui/nodes';
+import { importItem } from './ui/itemText';
 import { planFromHash, planToHash, type PlanNote } from './ui/planLink';
 import { TopBar } from './ui/topbar';
 
@@ -45,6 +46,7 @@ const METHOD_ICONS: Readonly<Record<(typeof OPTIONAL_MECHANISMS)[number], string
   desecration: CURRENCY_ICON_PATHS.jawbone_ancient,
 };
 const FIRST_SHOWN = 3;
+const PASTE_KEYS = navigator.userAgent.includes('Mac') ? '⌘V' : 'Ctrl+V';
 const HOME = { z: 0.8, fx: 0.7, top: 60 };
 
 type Open = 'class' | 'base' | 'P' | 'S' | 'limits' | null;
@@ -55,10 +57,12 @@ declare const __DATA_VERSION__: string;
 type Solved = { readonly map: RouteMap; readonly targets: readonly AffixKind[] };
 type Solve = { status: 'idle' | 'busy' | 'done' } | { status: 'error'; error: ErrorDetail };
 
-function Planner({ data, canUndo, onReset, onLocale }: {
+function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   data: WeaponDataset;
   canUndo: boolean;
-  onReset: () => void;
+  importNote: PlanNote | null;
+  /** Leave this plan for the one in `hash`, keeping it in history. */
+  onGo: (hash: string, note: PlanNote | null) => void;
   onLocale: (locale: Locale) => void;
 }) {
   const { locale, m, nameOf } = useWords();
@@ -73,7 +77,7 @@ function Planner({ data, canUndo, onReset, onLocale }: {
   const [mechs, setMechs] = useState(initial.mechs);
   const [orbTier, setOrbTier] = useState<CurrencyTier>(initial.orbTier);
   const [open, setOpen] = useState<Open>(!initial.base ? 'class' : initial.picks.length ? null : 'P');
-  const [note, setNote] = useState<PlanNote | null>(initialNote);
+  const [note, setNote] = useState<PlanNote | null>(importNote ?? initialNote);
   const [solved, setSolved] = useState<Solved | null>(null);
   const route = solved?.map ?? null;
   const [solve, setSolve] = useState<Solve>({ status: 'idle' });
@@ -122,6 +126,8 @@ function Planner({ data, canUndo, onReset, onLocale }: {
   const noteText = (n: PlanNote): string => {
     if (n.code === 'baseGone') return m.baseGone;
     if (n.code === 'affixesLost') return m.affixesLost(n.count);
+    if (n.code === 'itemSkipped') return m.itemSkipped(n.lines);
+    if (n.code === 'itemRejected') return m.itemRejected[n.reason];
     return m.affixesDropped(n.kinds.map((k) => k.label[locale]));
   };
   const nameIn = (targets: readonly AffixKind[]) => (i: number) => targets[i].label[locale];
@@ -134,6 +140,24 @@ function Planner({ data, canUndo, onReset, onLocale }: {
     const timer = setTimeout(() => history.replaceState(null, '', link), 300);
     return () => clearTimeout(timer);
   }, [link]);
+
+  // A game item pasted anywhere outside a text field becomes the new plan. Phones have no in-game clipboard to paste from.
+  useEffect(() => {
+    if (narrow) return;
+    const onPaste = (e: ClipboardEvent) => {
+      if (e.target instanceof Element && e.target.closest('input, textarea, [contenteditable], dialog')) return;
+      if (document.querySelector('dialog[open]')) return;
+      const result = importItem(data, e.clipboardData?.getData('text/plain') ?? '');
+      if (!result) return;
+      e.preventDefault();
+      if ('rejected' in result) return setNote({ code: 'itemRejected', reason: result.rejected });
+      history.replaceState(null, '', link);
+      const { plan, skipped } = result;
+      onGo(planToHash(plan, kindsFor(plan.base!.id, plan.ilvl)), skipped.length ? { code: 'itemSkipped', lines: skipped } : null);
+    };
+    addEventListener('paste', onPaste);
+    return () => removeEventListener('paste', onPaste);
+  }, [narrow, data, kindsFor, link, onGo]);
 
   // Re-solve on every change; a newer request replaces the one still running.
   useEffect(() => {
@@ -304,7 +328,7 @@ function Planner({ data, canUndo, onReset, onLocale }: {
         onItem={() => focus(document.getElementById('hero'), HOME)}
         onReset={() => {
           history.replaceState(null, '', link);
-          onReset();
+          onGo('', null);
         }}
         onUndo={() => history.back()}
         onLocale={(next) => {
@@ -496,6 +520,7 @@ function Planner({ data, canUndo, onReset, onLocale }: {
               <h1>{base ? nameOf(base) : m.askItem}</h1>
               {!base && <p>{m.intro}</p>}
               {base && chosen.length === 0 && <p>{m.askAffixes}</p>}
+              {!narrow && <p className="paste">{m.pasteHint(PASTE_KEYS)}</p>}
               {chosen.length > 0 && (
                 <ul>
                   {chosen.map(({ kind }) => (
@@ -585,19 +610,19 @@ export function App() {
   const [locale, setLocale] = useState(initialLocale);
   const { m } = WORDS[locale];
   /** A new `id` remounts the planner, which then reads its plan from the address bar. */
-  const [session, setSession] = useState({ id: 0, canUndo: false });
+  const [session, setSession] = useState<{ id: number; canUndo: boolean; note: PlanNote | null }>({ id: 0, canUndo: false, note: null });
 
   // Back/forward, or a shared link opened in this tab. `replaceState` does not fire this.
   useEffect(() => {
-    const on = () => setSession((s) => ({ id: s.id + 1, canUndo: false }));
+    const on = () => setSession((s) => ({ id: s.id + 1, canUndo: false, note: null }));
     addEventListener('hashchange', on);
     return () => removeEventListener('hashchange', on);
   }, []);
-  // The old plan stays in history, so going back undoes a reset.
-  const reset = () => {
-    history.pushState(null, '', location.pathname + location.search);
-    setSession((s) => ({ id: s.id + 1, canUndo: true }));
-  };
+  // The old plan stays in history, so going back undoes a reset or a pasted item.
+  const go = useCallback((hash: string, note: PlanNote | null) => {
+    history.pushState(null, '', location.pathname + location.search + hash);
+    setSession((s) => ({ id: s.id + 1, canUndo: true, note }));
+  }, []);
 
   useEffect(() => {
     document.documentElement.lang = HTML_LANG[locale];
@@ -626,7 +651,8 @@ export function App() {
           key={session.id}
           data={data}
           canUndo={session.canUndo}
-          onReset={reset}
+          importNote={session.note}
+          onGo={go}
           onLocale={(next) => {
             saveLocale(next);
             setLocale(next);

@@ -213,7 +213,7 @@ it('leaves no Chinese wording outside the catalog and the game data', () => {
   // (policy graph, Monte Carlo, weight files).
   const allowed = new Set([
     'data/essences.ts', 'data/types.ts', 'i18n/zh.ts', 'rules/mechanicsRegistry.ts', 'solver/policyGraphExtractor.ts',
-    'solver/routeMap.ts', 'ui/affixes.ts', 'ui/topbar.tsx', 'solver/monteCarlo.ts', 'data/weightOverlay.ts',
+    'solver/routeMap.ts', 'ui/affixes.ts', 'ui/itemText.ts', 'ui/topbar.tsx', 'solver/monteCarlo.ts', 'data/weightOverlay.ts',
   ]);
   const found: string[] = [];
   for (const file of fs.readdirSync('src', { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f))) {

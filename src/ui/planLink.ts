@@ -12,6 +12,7 @@ import {
 } from '../data/types';
 import { DEFAULT_COMMUNITY_OVERLAY } from '../data/weightOverlay';
 import { accepted, buildKinds, clashWith, type AffixKind, type Pick } from './affixes';
+import type { ItemRejection } from './itemText';
 
 /** Everything the player chose; enough to solve the same route again. */
 export interface Plan {
@@ -49,7 +50,9 @@ export function planToHash(plan: Plan, kinds: readonly AffixKind[]): string {
 export type PlanNote =
   | { readonly code: 'baseGone' }
   | { readonly code: 'affixesLost'; readonly count: number }
-  | { readonly code: 'affixesDropped'; readonly kinds: readonly AffixKind[] };
+  | { readonly code: 'affixesDropped'; readonly kinds: readonly AffixKind[] }
+  | { readonly code: 'itemSkipped'; readonly lines: readonly string[] }
+  | { readonly code: 'itemRejected'; readonly reason: ItemRejection };
 
 /** Links are hand-editable and outlive data syncs, so anything that no longer fits is dropped with a note. */
 export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; note: PlanNote | null } {
