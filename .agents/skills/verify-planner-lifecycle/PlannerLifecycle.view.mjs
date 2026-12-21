@@ -37,7 +37,7 @@ export const colors = {
 
 export function step(action, from, to) {
   if (action === "CrashedIdle") return null;
-  if (action === "ResetPlanner") return null;
+  if (action === "RemountPlanner") return null;
   if (action === "ClearPlan") return "you clear the item";
   if (action === "SelectPlanA" || action === "SelectPlanB") return "you change the plan";
   if (action === "RunSolveEffect") {

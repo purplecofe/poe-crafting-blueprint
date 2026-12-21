@@ -15,7 +15,7 @@ sha256_of() {
 }
 
 if [[ -n "${TLA2TOOLS:-}" ]]; then
-  JAR="$TLA2TOOLS"
+  JAR="$(cd "$(dirname "$TLA2TOOLS")" && pwd)/$(basename "$TLA2TOOLS")"
 else
   CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/tla2tools/${VERSION}"
   JAR="${CACHE_DIR}/tla2tools.jar"
@@ -43,8 +43,10 @@ fi
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
+# On Windows TLC does not find a config given by absolute path, so run it from the model's folder.
+cd "$DIR"
 java -XX:+UseParallelGC -cp "$JAR" tlc2.TLC \
   -workers 1 -fp 0 \
   -metadir "$TMP/meta" \
-  -config "$DIR/PlannerLifecycle.cfg" \
-  "$DIR/PlannerLifecycle.tla"
+  -config PlannerLifecycle.cfg \
+  PlannerLifecycle.tla

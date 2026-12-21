@@ -1,6 +1,6 @@
 ---
 name: verify-planner-lifecycle
-description: "Model-check the asynchronous UI and Web Worker lifecycle of the PoE2 Crafting Route Planner (debounce timer, worker termination, stale-route follow-along mode, language-switch DOM hold, and reset) using TLA+ / TLC. Use when changing src/App.tsx, src/solver/solver.worker.ts, or src/ui/nodes.tsx."
+description: "Model-check the asynchronous UI and Web Worker lifecycle of the PoE2 Crafting Route Planner (debounce timer, worker termination, stale-route follow-along mode, language-switch DOM hold, and planner remounts from reset, pasted items, Undo and links) using TLA+ / TLC. Use when changing src/App.tsx, src/solver/solver.worker.ts, or src/ui/nodes.tsx."
 ---
 
 # Verify Planner Lifecycle
@@ -17,15 +17,15 @@ This skill checks the asynchronous interaction between the React planner UI and 
 
 ## Covered Code and Sync Commit
 
-- `src/App.tsx` — `Planner` solve `useEffect`, `trail`/`active`, `onLocale`, `onReset`, and the `paste` import, which remounts the planner like a reset and is modelled as `ResetPlanner` followed by `SelectPlanA`/`SelectPlanB`
+- `src/App.tsx` — `Planner` solve `useEffect`, `trail`/`active`, `onLocale`, and the `App` session `key` that remounts `Planner` (`onReset`, `paste` import, and `hashchange` for Undo, back/forward and links), modelled as `RemountPlanner`. `"none"` in the model is any plan with nothing to solve: no base, no targets, `magicIncomplete`, or `nothingToMake`
 - `src/solver/solver.worker.ts` — `self.onmessage` (`SOLVE` → `SOLVED` / `ERROR`)
 - `src/ui/nodes.tsx` — `Outcome` `onGo` click handler while `.kids.route.stale` is rendered
-- **Last confirmed sync commit:** `5912790dbcd10be7633cd2572b0637bff394db15`
+- **Last confirmed sync commit:** `0d1db78d594148167735f72d9728f113bb107732`. Use a commit on `master`: PRs are squash-merged, so branch commits are missing from other clones.
 
 Before trusting a run, check whether covered files moved after the sync commit:
 
 ```sh
-git diff 5912790dbcd10be7633cd2572b0637bff394db15 -- src/App.tsx src/solver/solver.worker.ts src/ui/nodes.tsx
+git diff 0d1db78d594148167735f72d9728f113bb107732 -- src/App.tsx src/solver/solver.worker.ts src/ui/nodes.tsx
 ```
 
 Move the sync commit forward **only** after confirming `PlannerLifecycle.tla` still matches the changed code and re-running the check.
@@ -38,7 +38,7 @@ From the repository root:
 .agents/skills/verify-planner-lifecycle/scripts/check.sh
 ```
 
-The script requires Java 11+ (already installed on macOS as OpenJDK 21), caches pinned `tla2tools.jar` v1.7.4 under `${XDG_CACHE_HOME:-$HOME/.cache}/tla2tools/1.7.4/tla2tools.jar` (or uses `$TLA2TOOLS`), verifies its SHA-256 (`936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88`), and runs TLC with `-metadir` in a temporary directory so nothing is written into the repo.
+The script requires Java 11+ on `PATH` (on Windows, run it from Git Bash; a portable JRE is enough), caches pinned `tla2tools.jar` v1.7.4 under `${XDG_CACHE_HOME:-$HOME/.cache}/tla2tools/1.7.4/tla2tools.jar` (or uses `$TLA2TOOLS`), verifies its SHA-256 (`936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88`), and runs TLC with `-metadir` in a temporary directory so nothing is written into the repo.
 
 Read every TLA+ result with the pstack `/statechart` skill, passing `PlannerLifecycle.view.mjs` as the view module. `/statechart` prints each broken invariant's shortest path in plain words and, when all rules hold, draws the state graph.
 
@@ -49,13 +49,15 @@ At `f4ce0f496085252a46f9c17a8b25e32db333ff05`, TLC found two real bugs, both rep
 1. **`FollowAlongMatchesRoute` failed:** While plan B was debouncing or solving, plan A's `.stale` route stayed clickable (`#bar .go`, `Outcome` buttons), so `trail` could take a plan A situation ID. Neither `worker.onmessage` (`SOLVED`) nor `fail` (`ERROR` / `onerror`) cleared `trail`, leaving `#world.dim` and the follow-along bar stuck.
 2. **`LocaleSwitchSafe` failed:** In that state, `onLocale` ran `document.getElementById('s-' + active)!.querySelector('.n')` on a missing node and threw a `TypeError`.
 
-**Fixed:** `fail` and the `SOLVED` branch now call `setTrail([])` (`src/App.tsx:150-164`), modelled as `followPlan' = "none"` in `WorkerSolved` and `WorkerError`. `onLocale` also uses `?.querySelector('.n') ?? null` (`src/App.tsx:311`) as defense in depth; the model still counts a missing-node lookup as a `LocaleSwitchSafe` failure, so the invariant is not weakened. Following a `.stale` route while busy stays allowed (`StartFollow` unchanged). All invariants and `NoDeadlock` hold (108 distinct states).
+**Fixed:** `fail` and the `SOLVED` branch now call `setTrail([])`, modelled as `followPlan' = "none"` in `WorkerSolved` and `WorkerError`. `onLocale` also uses `?.querySelector('.n') ?? null` as defense in depth; the model still counts a missing-node lookup as a `LocaleSwitchSafe` failure, so the invariant is not weakened. Following a `.stale` route while busy stays allowed (`StartFollow` unchanged). All invariants and `NoDeadlock` hold.
+
+At `0d1db78d594148167735f72d9728f113bb107732`, no product bug was found, but the model had a hole: `ResetPlanner` required `plan # "none"` and an unprimed `Init` at once, so it never fired and every earlier pass said nothing about reset or paste. `RemountPlanner` replaces it, and `Init` now also starts on a non-empty plan, as a shared link does. All invariants hold (932 states generated, 108 distinct).
 
 ## Scope, Bounds, and Assumptions
 
 - **Bounds:** Two distinct non-empty plans (`"A"`, `"B"`) plus empty (`"none"`), single mounted `Planner` instance.
 - **Assumptions:** `DedicatedWorker.terminate()` synchronously prevents a terminated worker's queued messages from being dispatched (per the HTML Living Standard). React batches `useEffect` cleanup + body atomically before the next user event or timer callback.
-- **Not verified:** Real browser paint timing, multi-tab history navigation (`hashchange`), `RUN_MC` / `MC_PROGRESS` worker messages (unused by the UI), and MDP solver math (covered by `verify-mdp-invariants`).
+- **Not verified:** Real browser paint timing, whether the address bar holds the right plan when `Planner` remounts (the delayed `replaceState`, `pushState` and `canUndo`), `RUN_MC` / `MC_PROGRESS` worker messages (unused by the UI), and MDP solver math (covered by `verify-mdp-invariants`).
 
 ## Telling a Real Bug from a Modeling Error
 
@@ -66,6 +68,8 @@ At `f4ce0f496085252a46f9c17a8b25e32db333ff05`, TLC found two real bugs, both rep
 ## Updating After Intended Changes
 
 1. If you stop clearing `trail` in `worker.onmessage` (`SOLVED`) or `fail` (`ERROR`), drop `followPlan' = "none"` from `WorkerSolved` / `WorkerError`; TLC should then fail `FollowAlongMatchesRoute`.
-2. If you refactor from one-worker-per-change to a persistent worker, model a message queue and generation ID in `PlannerLifecycle.tla` — without them `DoneMatchesCurrentPlan`, `ErrorMatchesCurrentPlan`, and `IdleHasNoRoute` should fail.
-3. If you change `onLocale`, `onReset`, or `Outcome` clickability while `.stale`, update `SwitchLocale`, `ResetPlanner`, or `StartFollow` accordingly.
-4. Re-run `scripts/check.sh` and inspect with `/statechart`, then bump the sync commit hash above.
+2. If `Planner` stops being remounted through its `key`, change `RemountPlanner` to keep whatever state survives.
+3. If you refactor from one-worker-per-change to a persistent worker, model a message queue and generation ID in `PlannerLifecycle.tla` — without them `DoneMatchesCurrentPlan`, `ErrorMatchesCurrentPlan`, and `IdleHasNoRoute` should fail.
+4. If you change `onLocale`, `App` `go`/`hashchange`, or `Outcome` clickability while `.stale`, update `SwitchLocale`, `RemountPlanner`, or `StartFollow` accordingly.
+5. After changing an action, run TLC with `-coverage 1` and check that it fires. `0:0` means it never does (expected only for `CrashedIdle`).
+6. Re-run `scripts/check.sh` and inspect with `/statechart`, then bump the sync commit hash above.

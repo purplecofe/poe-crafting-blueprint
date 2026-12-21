@@ -5,10 +5,10 @@ import {
   ALL_MECHANISMS_ENABLED,
   type CraftingGoal,
   type CurrencyTier,
-  type EnabledMechanisms,
+  type ResolvedMod,
 } from '../../../../src/data/types';
 import { DEFAULT_COMMUNITY_OVERLAY } from '../../../../src/data/weightOverlay';
-import { resolveGoalContext } from '../../../../src/rules/transitionEngine';
+import { getStateCountsC, resolveGoalContext, stateKeyC } from '../../../../src/rules/transitionEngine';
 import { actionQValue, solveMdp, type SolverSolution } from '../../../../src/solver/howardSolver';
 import { buildMdpGraph, type MdpGraph } from '../../../../src/solver/mdpGraph';
 
@@ -24,8 +24,23 @@ function checkGraphInvariants(graph: MdpGraph, label: string): void {
   expect(graph.actionsByState.length, `${label}: actionsByState length mismatch`).toBe(n);
   expect(graph.probErrorCount, `${label}: probErrorCount must be 0`).toBe(0);
 
+  // The solver restarts at state 0, which stays a white base even when crafting starts from a Magic item.
+  const magic = graph.ctx.magicStart;
+  expect(graph.states[0].rarity, `${label}: state 0 must be the white base`).toBe(0);
+  expect(graph.startId, `${label}: startId must be the starting item`).toBe(
+    magic ? graph.keyToId.get(stateKeyC(magic.state)) : 0
+  );
+  if (magic) expect(graph.startId, `${label}: a Magic start must not be the white base`).not.toBe(0);
+
   for (let s = 0; s < n; s++) {
     expect(graph.keyToId.get(graph.stateKeys[s]), `${label}: keyToId mismatch at state ${s}`).toBe(s);
+    const st = graph.states[s];
+    const { p, s: suffixes } = getStateCountsC(st, graph.ctx.targets);
+    const [roomP, roomS] = st.rarity === 2 ? [graph.ctx.maxP, graph.ctx.maxS] : [st.rarity, st.rarity];
+    expect(
+      p <= roomP && suffixes <= roomS && Math.min(st.lowP, st.highP, st.lowS, st.highS) >= 0,
+      `${label}: impossible modifier counts in ${graph.stateKeys[s]}`
+    ).toBe(true);
     const acts = graph.actionsByState[s];
     if (graph.isGoal[s]) {
       expect(acts.length, `${label}: goal state ${s} must have no actions`).toBe(0);
@@ -36,7 +51,10 @@ function checkGraphInvariants(graph: MdpGraph, label: string): void {
       expect(act.targets.length, `${label}: action ${act.name} at state ${s} has empty targets`).toBe(
         act.probs.length
       );
-      if (act.isRestart) continue;
+      if (act.isRestart) {
+        expect([...act.targets], `${label}: restart at state ${s} must lead to a white base`).toEqual([0]);
+        continue;
+      }
       let sum = 0;
       for (let i = 0; i < act.targets.length; i++) {
         const t = act.targets[i];
@@ -62,6 +80,8 @@ function checkSolutionInvariants(graph: MdpGraph, sol: SolverSolution, label: st
 
   const rv = sol.objective + sol.restartPenalty;
   const bellmanTol = Math.max(1e-2, 1e-3 * Math.abs(rv));
+  const stepTol = Math.max(1e-2, 1e-3 * sol.expectedSteps);
+  expect(Math.abs(sol.stepV[0] - sol.expectedSteps), `${label}: stepV of a white base`).toBeLessThanOrEqual(stepTol);
 
   // Reverse BFS on the policy-induced graph to prove every non-goal state reaches GOAL or a restart action.
   const rev: number[][] = Array.from({ length: n }, () => []);
@@ -92,6 +112,13 @@ function checkSolutionInvariants(graph: MdpGraph, sol: SolverSolution, label: st
         if (t !== s) rev[t].push(s);
       }
     }
+
+    // stepV counts uses only: a restart costs what a white base costs, without the penalty that V includes.
+    let steps = chosen.isRestart ? sol.stepV[0] : 1;
+    if (!chosen.isRestart) chosen.targets.forEach((t, i) => (steps += chosen.probs[i] * sol.stepV[t]));
+    expect(Math.abs(steps - sol.stepV[s]), `${label}: stepV does not follow the policy at state ${s}`).toBeLessThanOrEqual(
+      stepTol
+    );
 
     const chosenQ = actionQValue(graph, s, pIdx, sol.V, rv);
     for (let a = 0; a < acts.length; a++) {
@@ -132,7 +159,7 @@ function buildGeneratedGoals(): CraftingGoal[] {
     baseId: string;
     ilvl: number;
     targetCount: number;
-    mechs: EnabledMechanisms;
+    mechs: CraftingGoal['enabledMechanisms'];
     tier: CurrencyTier;
   }> = [
     {
@@ -164,7 +191,7 @@ function buildGeneratedGoals(): CraftingGoal[] {
       baseId: bowBaseId,
       ilvl: 75,
       targetCount: 1,
-      mechs: { essences: true, omens: false, fracture: false, desecration: false },
+      mechs: { core_orbs: true, essences: true, omens: false, fracture: false, desecration: false },
       tier: 'normal',
     },
     {
@@ -215,40 +242,65 @@ function buildGeneratedGoals(): CraftingGoal[] {
   }
 
   const bowPool = resolveWeaponPool(dataset, bowBaseId, 82, DEFAULT_COMMUNITY_OVERLAY);
-  const pMod = bowPool.prefixes[0];
-  const sMod = bowPool.suffixes.find((s) => !pMod.groups.some((g) => s.groups.includes(g)));
-  if (pMod && sMod) {
-    const magicTargets: CraftingGoal['targets'] = [
-      {
-        id: pMod.primaryGroup,
-        label: pMod.primaryGroup,
-        side: 'P',
-        group: pMod.primaryGroup,
-        minReq: Math.min(pMod.requiredLevel, 82),
-        isDesecrated: false,
-        isEssenceOnly: false,
-      },
-      {
-        id: sMod.primaryGroup,
-        label: sMod.primaryGroup,
-        side: 'S',
-        group: sMod.primaryGroup,
-        minReq: Math.min(sMod.requiredLevel, 82),
-        isDesecrated: false,
-        isEssenceOnly: false,
-      },
-    ];
-    goals.push({
+  const targetOf = (mod: ResolvedMod, isDesecrated = false): CraftingGoal['targets'][number] => ({
+    id: mod.id,
+    label: mod.id,
+    side: mod.side,
+    group: mod.primaryGroup,
+    minReq: mod.requiredLevel,
+    isDesecrated,
+    isEssenceOnly: false,
+  });
+  const clash = (a: ResolvedMod, b: ResolvedMod) => a.groups.some((g) => b.groups.includes(g));
+  const lowP = bowPool.prefixes.find((lo) =>
+    bowPool.prefixes.some((hi) => hi.primaryGroup === lo.primaryGroup && hi.requiredLevel > lo.requiredLevel)
+  )!;
+  const highP = bowPool.prefixes
+    .filter((m) => m.primaryGroup === lowP.primaryGroup)
+    .reduce((a, b) => (b.requiredLevel > a.requiredLevel ? b : a));
+  const suffix = bowPool.suffixes.find((m) => !clash(m, lowP))!;
+  const junkS = bowPool.suffixes.find((m) => !clash(m, lowP) && !clash(m, suffix))!;
+  const abyssS = bowPool.desecratedSuffixes.find((m) => !clash(m, lowP) && !clash(m, suffix))!;
+  // Jewels hold two modifiers a side instead of three, and their abyss modifiers count as low-level.
+  const jewelBaseId = dataset.bases.find((b) => b.itemClass === 'Jewel')!.id;
+  const jewelPool = resolveWeaponPool(dataset, jewelBaseId, 82, DEFAULT_COMMUNITY_OVERLAY);
+  const jewelP = jewelPool.prefixes[0];
+  const jewelAbyss = [...jewelPool.desecratedSuffixes, ...jewelPool.desecratedPrefixes].find((m) => !clash(m, jewelP))!;
+  const extra: { id: string; baseId?: string; targets: CraftingGoal['targets']; magicStart?: CraftingGoal['magicStart'] }[] = [
+    {
       id: 'bow_ilvl82_magic_fallback',
-      title: 'bow_ilvl82_magic_fallback',
-      description: 'generated magic-start invariant check goal (white fallback)',
+      targets: [targetOf(lowP), targetOf(suffix)],
+      magicStart: { prefixModId: lowP.id, suffixModId: suffix.id },
+    },
+    {
+      id: 'bow_ilvl82_magic_target_and_junk',
+      targets: [targetOf(lowP), targetOf(suffix)],
+      magicStart: { prefixModId: lowP.id, suffixModId: junkS.id },
+    },
+    {
+      // The prefix on the item is a lower tier of the wanted one, so it blocks its own target.
+      id: 'bow_ilvl82_magic_blocker_and_target',
+      targets: [targetOf(highP), targetOf(suffix)],
+      magicStart: { prefixModId: lowP.id, suffixModId: suffix.id },
+    },
+    { id: 'bow_ilvl82_abyss_target', targets: [targetOf(lowP), targetOf(abyssS, true)] },
+    {
+      id: 'bow_ilvl82_magic_abyss_target',
+      targets: [targetOf(lowP), targetOf(abyssS, true)],
+      magicStart: { prefixModId: lowP.id, suffixModId: junkS.id },
+    },
+    { id: 'jewel_ilvl82_abyss_target', baseId: jewelBaseId, targets: [targetOf(jewelP), targetOf(jewelAbyss, true)] },
+  ];
+  for (const goal of extra) {
+    goals.push({
       baseId: bowBaseId,
+      ...goal,
+      title: goal.id,
+      description: 'generated invariant check goal',
       ilvl: 82,
-      targets: magicTargets,
       enabledMechanisms: ALL_MECHANISMS_ENABLED,
       restartPenalty: 0,
       maxOrbTier: 'perfect',
-      magicStart: { prefixModId: pMod.id, suffixModId: sMod.id },
     });
   }
   return goals;
@@ -256,8 +308,22 @@ function buildGeneratedGoals(): CraftingGoal[] {
 
 describe('MDP graph and solver invariants', () => {
   const goals = buildGeneratedGoals();
-  it('generates at least 3 valid goal configurations', () => {
-    expect(goals.length).toBeGreaterThanOrEqual(3);
+  it('generates every goal configuration', () => {
+    expect(goals.length).toBe(11);
+  });
+
+  it('starts from every kind of Magic item', () => {
+    const start = (id: string) => {
+      const goal = goals.find((g) => g.id === id)!;
+      const { mask, blk, lowP, highP, lowS, highS } = resolveGoalContext(
+        resolveWeaponPool(dataset, goal.baseId, goal.ilvl, DEFAULT_COMMUNITY_OVERLAY),
+        goal
+      ).magicStart!.state;
+      return { mask, blk, junkP: lowP + highP, junkS: lowS + highS };
+    };
+    expect(start('bow_ilvl82_magic_fallback')).toEqual({ mask: 0b11, blk: 0, junkP: 0, junkS: 0 });
+    expect(start('bow_ilvl82_magic_target_and_junk')).toEqual({ mask: 0b01, blk: 0, junkP: 0, junkS: 1 });
+    expect(start('bow_ilvl82_magic_blocker_and_target')).toEqual({ mask: 0b10, blk: 0b01, junkP: 1, junkS: 0 });
   });
 
   for (const goal of goals) {
@@ -266,8 +332,17 @@ describe('MDP graph and solver invariants', () => {
       const ctx = resolveGoalContext(pool, goal);
       const graph = buildMdpGraph(ctx);
       checkGraphInvariants(graph, goal.id);
-      const sol = solveMdp(graph, { restartPenalty: goal.restartPenalty });
-      checkSolutionInvariants(graph, sol, goal.id);
+      if (goal.id.includes('abyss_target')) {
+        const names = new Set(graph.actionsByState.flat().map((a) => a.name.split(':')[0]));
+        expect(names, `${goal.id}: must reveal abyss modifiers`).toContain(
+          goal.targets[1].side === 'P' ? 'DESECRATE_SINISTRAL' : 'DESECRATE_DEXTRAL'
+        );
+      }
+      // Without a penalty V and stepV are the same numbers, so also solve with one.
+      for (const restartPenalty of [goal.restartPenalty, 25]) {
+        const sol = solveMdp(graph, { restartPenalty });
+        checkSolutionInvariants(graph, sol, `${goal.id} (penalty ${restartPenalty})`);
+      }
     });
   }
 });
