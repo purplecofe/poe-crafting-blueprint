@@ -181,7 +181,9 @@ export const en: Messages = {
   baseGone: 'The base in this link was not found. Pick another one.',
   affixesLost: (n) => `Removed ${count(n, 'modifier')} from the link that this base cannot have`,
   affixesDropped: (affixes) => `Removed because this base cannot have or fit it: ${and.format(affixes)}`,
-  pasteHint: (keys) => `Copy an item in game with Ctrl+C, then press ${keys} here to import its route`,
+  pasteItem: 'Paste an item',
+  copyFirst: 'First copy it in game with Ctrl+C or Ctrl+Alt+C',
+  itemImported: (n) => `Pasted, found ${count(n, 'modifier')}.`,
   itemSkipped: (lines) => `Skipped modifiers that cannot be crafted: ${and.format(lines)}`,
   itemRejected: {
     poe1: 'This is a Path of Exile 1 item. Only Path of Exile 2 items can be crafted here.',

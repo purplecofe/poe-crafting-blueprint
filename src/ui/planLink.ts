@@ -46,12 +46,12 @@ export function planToHash(plan: Plan, kinds: readonly AffixKind[]): string {
   return `#${q.toString().replace(/%2F/g, '/').replace(/%2C/g, ',').replace(/%3A/g, ':')}`;
 }
 
-/** Why the plan is not what the player asked for. */
+/** What a paste did, or why the plan is not what the player asked for. */
 export type PlanNote =
   | { readonly code: 'baseGone' }
   | { readonly code: 'affixesLost'; readonly count: number }
   | { readonly code: 'affixesDropped'; readonly kinds: readonly AffixKind[] }
-  | { readonly code: 'itemSkipped'; readonly lines: readonly string[] }
+  | { readonly code: 'itemImported'; readonly count: number; readonly skipped: readonly string[] }
   | { readonly code: 'itemRejected'; readonly reason: ItemRejection };
 
 /** Links are hand-editable and outlive data syncs, so anything that no longer fits is dropped with a note. */

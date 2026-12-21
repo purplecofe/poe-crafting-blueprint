@@ -184,7 +184,9 @@ export const zh = {
   baseGone: '找不到連結裡的底子，請重新選一個。',
   affixesLost: (count: number) => `連結裡有 ${count} 條詞綴不能用在這個底子上，已經拿掉`,
   affixesDropped: (affixes: readonly string[]) => `這個底子出不了或放不下「${list(affixes)}」，已經拿掉`,
-  pasteHint: (keys: string) => `在遊戲裡按 Ctrl+C 複製裝備，回到這裡按 ${keys} 就能匯入做法`,
+  pasteItem: '貼上裝備',
+  copyFirst: '先在遊戲裡按 Ctrl+C 或 Ctrl+Alt+C 複製',
+  itemImported: (affixes: number) => `已貼上，讀到 ${affixes} 條詞綴。`,
   itemSkipped: (lines: readonly string[]) => `這些詞綴做不出來，已略過：${list(lines)}`,
   itemRejected: {
     poe1: '這是流亡黯道 1 的裝備，這裡只做流亡黯道 2。',

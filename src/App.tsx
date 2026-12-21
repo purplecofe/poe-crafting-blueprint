@@ -126,7 +126,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   const noteText = (n: PlanNote): string => {
     if (n.code === 'baseGone') return m.baseGone;
     if (n.code === 'affixesLost') return m.affixesLost(n.count);
-    if (n.code === 'itemSkipped') return m.itemSkipped(n.lines);
+    if (n.code === 'itemImported') return m.itemSkipped(n.skipped);
     if (n.code === 'itemRejected') return m.itemRejected[n.reason];
     return m.affixesDropped(n.kinds.map((k) => k.label[locale]));
   };
@@ -153,7 +153,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
       if ('rejected' in result) return setNote({ code: 'itemRejected', reason: result.rejected });
       history.replaceState(null, '', link);
       const { plan, skipped } = result;
-      onGo(planToHash(plan, kindsFor(plan.base!.id, plan.ilvl)), skipped.length ? { code: 'itemSkipped', lines: skipped } : null);
+      onGo(planToHash(plan, kindsFor(plan.base!.id, plan.ilvl)), { code: 'itemImported', count: plan.picks.length, skipped });
     };
     addEventListener('paste', onPaste);
     return () => removeEventListener('paste', onPaste);
@@ -516,11 +516,14 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
               <span className="brick">{m.legend.brick}</span>
             </div>
             <div className="n hero" id="hero">
-              {base ? <Img path={base.iconPath} className="weapon" alt={nameOf(base)} /> : <div className="weapon none" />}
+              {base ? <Img path={base.iconPath} className="weapon" alt={nameOf(base)} /> : (
+                <div className="weapon none">
+                  {!narrow && <><kbd>{PASTE_KEYS}</kbd><b>{m.pasteItem}</b><small>{m.copyFirst}</small></>}
+                </div>
+              )}
               <h1>{base ? nameOf(base) : m.askItem}</h1>
               {!base && <p>{m.intro}</p>}
               {base && chosen.length === 0 && <p>{m.askAffixes}</p>}
-              {!narrow && <p className="paste">{m.pasteHint(PASTE_KEYS)}</p>}
               {chosen.length > 0 && (
                 <ul>
                   {chosen.map(({ kind }) => (
@@ -535,7 +538,13 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                   <Rich text={m.solved(times(route.expectedSteps, m), times(route.bases, m), profile.unitZh)} />
                 )}
               </p>
-              {note && <p className="bad">{noteText(note)}</p>}
+              {note?.code === 'itemImported' && (
+                <p role="status" className="ok">
+                  {m.itemImported(note.count)}
+                  {canUndo && <button onClick={() => history.back()}>{m.undo}</button>}
+                </p>
+              )}
+              {note && (note.code !== 'itemImported' || note.skipped.length > 0) && <p className="bad">{noteText(note)}</p>}
             </div>
             {route && base && (
               <div className={`shop ${solve.status === 'busy' ? 'stale' : ''}`}>
@@ -621,8 +630,9 @@ export function App() {
   // The old plan stays in history, so going back undoes a reset or a pasted item.
   const go = useCallback((hash: string, note: PlanNote | null) => {
     // The same plan twice would leave an entry that Undo cannot step out of.
-    if (hash !== location.hash) history.pushState(null, '', location.pathname + location.search + hash);
-    setSession((s) => ({ id: s.id + 1, canUndo: true, note }));
+    const changed = hash !== location.hash;
+    if (changed) history.pushState(null, '', location.pathname + location.search + hash);
+    setSession((s) => ({ id: s.id + 1, canUndo: changed || s.canUndo, note }));
   }, []);
 
   useEffect(() => {
