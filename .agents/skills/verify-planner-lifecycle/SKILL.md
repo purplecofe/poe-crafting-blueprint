@@ -20,12 +20,12 @@ This skill checks the asynchronous interaction between the React planner UI and 
 - `src/App.tsx` — `Planner` solve `useEffect`, `trail`/`active`, `onLocale`, `onReset`, and the `paste` import, which remounts the planner like a reset and is modelled as `ResetPlanner` followed by `SelectPlanA`/`SelectPlanB`
 - `src/solver/solver.worker.ts` — `self.onmessage` (`SOLVE` → `SOLVED` / `ERROR`)
 - `src/ui/nodes.tsx` — `Outcome` `onGo` click handler while `.kids.route.stale` is rendered
-- **Last confirmed sync commit:** `40416f0285f0cf24acd2b9e7a5e5474e20d05ca6`
+- **Last confirmed sync commit:** `5912790dbcd10be7633cd2572b0637bff394db15`
 
 Before trusting a run, check whether covered files moved after the sync commit:
 
 ```sh
-git diff 40416f0285f0cf24acd2b9e7a5e5474e20d05ca6 -- src/App.tsx src/solver/solver.worker.ts src/ui/nodes.tsx
+git diff 5912790dbcd10be7633cd2572b0637bff394db15 -- src/App.tsx src/solver/solver.worker.ts src/ui/nodes.tsx
 ```
 
 Move the sync commit forward **only** after confirming `PlannerLifecycle.tla` still matches the changed code and re-running the check.
