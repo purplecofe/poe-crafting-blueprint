@@ -1,11 +1,11 @@
 import { Fragment, useState, type ReactNode } from 'react';
 import { getEssenceIconPath, getFallbackAssetUrl, getPrimaryAssetUrl } from '../data/assets';
-import type { AffixSide, WeaponBase } from '../data/types';
+import type { AffixSide, ResolvedMod, WeaponBase } from '../data/types';
 import { useWords, type Messages } from '../i18n';
 import type { TargetName } from '../i18n/zh';
 import { getEssenceNameZh } from '../rules/mechanicsRegistry';
 import type { RouteOutcome, RouteSituation, RouteStep } from '../solver/routeMap';
-import { accepted, defaultMinReq, essenceFor, matchesSearch, rollChance, type AffixKind, type Pick } from './affixes';
+import { accepted, defaultMinReq, essenceFor, matchesSearch, overlaps, rollChance, type AffixKind, type Pick } from './affixes';
 
 export const pct = (p: number) => {
   const v = p * 100;
@@ -162,6 +162,90 @@ export function Picked({ kind, pick, itemClass, onTier, onRemove }: {
   );
 }
 
+export type MagicAffixRole = 'hit' | 'blocker' | 'junk';
+
+export function MagicAffixPicker({ kinds, side, otherMagicKind, onPick }: {
+  kinds: readonly AffixKind[];
+  side: AffixSide;
+  otherMagicKind: AffixKind | null;
+  onPick: (k: AffixKind) => void;
+}) {
+  const { locale, m, textOf } = useWords();
+  const [q, setQ] = useState('');
+  const list = kinds
+    .filter((k) => k.source === 'roll' && k.side === side)
+    .filter((k) => matchesSearch(k, q, locale))
+    .map((k) => ({ k, chance: rollChance(k, defaultMinReq(k)) }))
+    .sort((a, b) => b.chance - a.chance);
+  return (
+    <div className="magic-picker">
+      <div className="tools">
+        <input
+          type="search"
+          placeholder={m.findAffix(side)}
+          aria-label={m.findAffix(side)}
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
+      </div>
+      <ul>
+        {list.map(({ k, chance }) => {
+          const why = otherMagicKind && overlaps(k, otherMagicKind) ? m.sameGroup(otherMagicKind.label[locale]) : null;
+          return (
+            <li key={k.key}>
+              <button disabled={!!why} onClick={() => onPick(k)} title={textOf(k.tiers[0])}>
+                <span className="nm">{k.label[locale]}</span>
+                {why && <small>{why}</small>}
+                {!why && <em>{pct(chance)}</em>}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {list.length === 0 && <p>{m.noAffixFound(side)}</p>}
+      {list.length > 0 && <p>{m.rollChanceNote(side)}</p>}
+    </div>
+  );
+}
+
+export function MagicPicked({ side, kind, mod, role, onTier, onRemove }: {
+  side: AffixSide;
+  kind: AffixKind;
+  mod: ResolvedMod;
+  role: MagicAffixRole;
+  onTier: (modId: string) => void;
+  onRemove: () => void;
+}) {
+  const { locale, m, textOf } = useWords();
+  const label = kind.label[locale];
+  return (
+    <div className="n picked magic-picked">
+      <button className="x" onClick={onRemove} aria-label={m.remove(label)}>✕</button>
+      <div className="hd">
+        <i className={side === 'P' ? 'pre' : 'suf'}>{m.side[side]}</i>
+        <b>{label}</b>
+      </div>
+      {kind.tiers.length > 1 && (
+        <div className="tiers" role="group" aria-label={m.exactTier}>
+          {kind.tiers.map((t, i) => (
+            <button
+              key={t.id}
+              className={t.id === mod.id ? 'on' : ''}
+              aria-pressed={t.id === mod.id}
+              title={textOf(t)}
+              onClick={() => onTier(t.id)}
+            >
+              T{i + 1}
+            </button>
+          ))}
+        </div>
+      )}
+      <span className="range">{textOf(mod)}</span>
+      <span className={`role ${role}`}>{m.magicRole[role]}</span>
+    </div>
+  );
+}
+
 /* ---------- route ---------- */
 
 function Board({ s, name }: { s: RouteSituation; name: TargetName }) {
@@ -187,18 +271,20 @@ const TONE = { good: 'good', neutral: 'plain', loss: 'alt', brick: 'brick' } as 
 /** Below this many expected uses, most players finish without ever needing the move. */
 const RARE_USES = 0.5;
 
-function Outcome({ o, name, from, steps, onGo }: {
+function Outcome({ o, name, from, steps, restartTo, salvage, onGo }: {
   o: RouteOutcome;
   name: TargetName;
   from: string;
   steps: readonly RouteStep[];
+  restartTo: string | null;
+  salvage?: boolean;
   onGo: (to: string, from: string) => void;
 }) {
   const { m } = useWords();
   const next = o.kind === 'next' ? steps.find((s) => s.id === o.nextStepId) : undefined;
   const go = {
     goal: m.done,
-    restart: m.nextBase,
+    restart: salvage ? m.salvageBricked : m.nextBase,
     repeat: m.again,
     next: next ? m.then(m.steps[next.id][0], times(o.remaining, m)) : '',
   }[o.kind];
@@ -210,14 +296,21 @@ function Outcome({ o, name, from, steps, onGo }: {
     </>
   );
   const cls = `n out ${TONE[o.tone]}`;
-  const to = { goal: null, restart: steps[0].situations[0].id, repeat: from, next: o.nextSituationId }[o.kind];
+  const to = {
+    goal: null,
+    restart: salvage ? null : (restartTo ?? steps[0]?.situations[0]?.id ?? null),
+    repeat: from,
+    next: o.nextSituationId,
+  }[o.kind];
   return to ? <button className={cls} onClick={() => onGo(to, from)}>{body}</button> : <div className={cls}>{body}</div>;
 }
 
-function Situation({ s, name, steps, active, onGo }: {
+function Situation({ s, name, steps, restartTo, salvage, active, onGo }: {
   s: RouteSituation;
   name: TargetName;
   steps: readonly RouteStep[];
+  restartTo: string | null;
+  salvage?: boolean;
   active: boolean;
   onGo: (to: string, from: string) => void;
 }) {
@@ -233,18 +326,25 @@ function Situation({ s, name, steps, active, onGo }: {
             </div>
           }
         >
-          {s.outcomes.map((o) => <Branch key={o.id} node={<Outcome o={o} name={name} from={s.id} steps={steps} onGo={onGo} />} />)}
+          {s.outcomes.map((o) => (
+            <Branch
+              key={o.id}
+              node={<Outcome o={o} name={name} from={s.id} steps={steps} restartTo={restartTo} salvage={salvage} onGo={onGo} />}
+            />
+          ))}
         </Branch>
       </Branch>
     </div>
   );
 }
 
-export function Step({ step, name, first, steps, shown, active, onMore, onGo }: {
+export function Step({ step, name, first, steps, restartTo, salvage, shown, active, onMore, onGo }: {
   step: RouteStep;
   name: TargetName;
   first: boolean;
   steps: readonly RouteStep[];
+  restartTo: string | null;
+  salvage?: boolean;
   shown: number;
   active: string | null;
   onMore: () => void;
@@ -269,7 +369,18 @@ export function Step({ step, name, first, steps, shown, active, onMore, onGo }: 
         </div>
       }
     >
-      {list.map((s) => <Situation key={s.id} s={s} name={name} steps={steps} active={s.id === active} onGo={onGo} />)}
+      {list.map((s) => (
+        <Situation
+          key={s.id}
+          s={s}
+          name={name}
+          steps={steps}
+          restartTo={restartTo}
+          salvage={salvage}
+          active={s.id === active}
+          onGo={onGo}
+        />
+      ))}
       {rest.length > 0 && (
         <Branch
           node={

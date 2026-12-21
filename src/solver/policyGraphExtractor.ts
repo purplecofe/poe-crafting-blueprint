@@ -434,13 +434,15 @@ export function extractPolicyGraph(
       const augmentedMagic =
         tCount === curTargets && st.rarity === 1 && tst.rarity === 1 && tCounts.total > curCounts.total;
       const cleanedDes = tCount === curTargets && act.name === 'OMEN_LIGHT_ANNUL';
+      const curFracturable = curCounts.total - (st.desSlot !== 0 ? 1 : 0);
+      const nextFracturable = tCounts.total - (tst.desSlot !== 0 ? 1 : 0);
       const unlockedFracture =
         tCount === curTargets &&
         st.rarity === 2 &&
         tst.rarity === 2 &&
         st.fracId === -1 &&
-        curCounts.total < 4 &&
-        tCounts.total >= 4;
+        curFracturable < 4 &&
+        nextFracturable >= 4;
       const preparedEssenceOrDes =
         tCount === curTargets &&
         st.rarity === 2 &&
@@ -508,7 +510,7 @@ export function extractPolicyGraph(
         prob: tp,
         nextAction: tMeta,
         nextStateKey: graph.stateKeys[tid],
-        remainingSteps: sol.V[tid],
+        remainingSteps: sol.stepV[tid],
         nextSnapshot: buildItemSnapshot(tst, graph, targetLabels),
       });
     }
@@ -553,7 +555,7 @@ export function extractPolicyGraph(
       forwardProb: fwdClamped,
       retryProb: Math.min(1, totalRetryProb),
       restartProb: Math.min(1, totalRestartProb),
-      expectedRemainingSteps: sol.V[curId],
+      expectedRemainingSteps: sol.stepV[curId],
       branches,
       alternatives: altList.slice(0, 4),
     });
@@ -648,7 +650,7 @@ export function extractPolicyGraph(
     buildMs: graph.buildMs,
     solveMs: sol.solveMs,
     restartPenalty: sol.restartPenalty,
-    expectedSteps: sol.expectedSteps,
+    expectedSteps: sol.stepV[graph.startId],
     expectedRestarts: sol.expectedRestarts,
     heuristicExpectedSteps: heuristicSteps,
     nanCount: sol.nanCount,

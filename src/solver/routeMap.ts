@@ -100,11 +100,21 @@ export interface RouteStep {
   readonly situations: readonly RouteSituation[];
 }
 
+export interface MagicRouteInfo {
+  readonly whiteSteps: number | null;
+  readonly discardFirst: boolean;
+  readonly salvage: boolean;
+  readonly salvageBrickProb: number;
+}
+
 export interface RouteMap {
   readonly steps: readonly RouteStep[];
   readonly shopping: readonly (RouteMaterial & { readonly count: number })[];
   readonly bases: number;
   readonly expectedSteps: number;
+  readonly startSituationId: string | null;
+  readonly restartSituationId: string | null;
+  readonly magic: MagicRouteInfo | null;
 }
 
 const ANNUL: RouteMaterial = { name: 'Orb of Annulment', nameZh: '無效石', iconPath: ICON.annul };
@@ -294,9 +304,9 @@ function outcomeOf(
  * Solved by exact state elimination (GTH): long washes mix so slowly that iterative solvers stall,
  * and GTH never subtracts, so near-certain loops stay accurate.
  */
-function occupancy(graph: MdpGraph, sol: SolverSolution) {
-  const index = new Map<number, number>([[graph.startId, 0]]);
-  const order = [graph.startId];
+function occupancyFrom(graph: MdpGraph, sol: SolverSolution, rootId: number) {
+  const index = new Map<number, number>([[rootId, 0]]);
+  const order = [rootId];
   const succ: Map<number, number>[] = [];
   const pred: Map<number, number>[] = [new Map()];
   for (let i = 0; i < order.length; i++) {
@@ -381,11 +391,49 @@ function occupancy(graph: MdpGraph, sol: SolverSolution) {
   return { visits, time, finished };
 }
 
-export function extractRouteMap(graph: MdpGraph, sol: SolverSolution): RouteMap {
+export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = graph.startId): RouteMap {
   const { ctx } = graph;
-  const { visits, time, finished } = occupancy(graph, sol);
-  const bases = 1 / finished;
   const actionOf = (s: number) => graph.actionsByState[s][sol.policy[s]];
+
+  const totalVisits = new Float64Array(graph.numStates);
+  const totalTime = new Float64Array(graph.numStates);
+  let bases = 0;
+  let magic: MagicRouteInfo | null = null;
+
+  if (startId !== 0) {
+    const occB = occupancyFrom(graph, sol, startId);
+    const occW = occupancyFrom(graph, sol, 0);
+    const discardFirst = actionOf(startId).isRestart;
+    const whiteBases = (1 - occB.finished) / occW.finished;
+    let v0B = 0;
+    for (let s = 0; s < graph.numStates; s++) {
+      if (occB.visits[s] > 0 && !graph.isGoal[s] && !actionOf(s).isRestart) v0B += occB.visits[s];
+    }
+    const timeOffset = discardFirst || occB.finished >= 1 - 1e-12 ? 0 : Math.max(1, v0B / (1 - occB.finished));
+    for (let s = 0; s < graph.numStates; s++) {
+      totalVisits[s] = occB.visits[s] + whiteBases * occW.visits[s];
+      totalTime[s] = occB.time[s] + whiteBases * (occW.time[s] + timeOffset * occW.visits[s]);
+    }
+    bases = whiteBases;
+    magic = { whiteSteps: sol.stepV[0], discardFirst, salvage: false, salvageBrickProb: 0 };
+  } else if (ctx.magicStart?.salvage) {
+    const occ = occupancyFrom(graph, sol, 0);
+    const attempts = occ.finished > 0 ? 1 / occ.finished : 1;
+    for (let s = 0; s < graph.numStates; s++) {
+      totalVisits[s] = occ.visits[s] * attempts;
+      totalTime[s] = occ.time[s] * attempts;
+    }
+    bases = 0;
+    magic = { whiteSteps: null, discardFirst: false, salvage: true, salvageBrickProb: Math.max(0, 1 - occ.finished) };
+  } else {
+    const occ = occupancyFrom(graph, sol, 0);
+    bases = 1 / occ.finished;
+    for (let s = 0; s < graph.numStates; s++) {
+      totalVisits[s] = occ.visits[s] * bases;
+      totalTime[s] = occ.time[s] * bases;
+    }
+    magic = null;
+  }
 
   // One situation = items that look alike to the player and share the best action.
   interface Draft { id: string; stepId: StepId; action: string; states: number[] }
@@ -393,7 +441,7 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution): RouteMap 
   const situationOf = new Map<number, string>();
   const actionsByLook = new Map<string, Set<string>>();
   for (let s = 0; s < graph.numStates; s++) {
-    if (visits[s] <= 0 || graph.isGoal[s]) continue;
+    if (totalVisits[s] <= 0 || graph.isGoal[s]) continue;
     const look = lookOf(graph.states[s]);
     const action = actionOf(s).name;
     (actionsByLook.get(look) ?? actionsByLook.set(look, new Set()).get(look)!).add(action);
@@ -409,7 +457,7 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution): RouteMap 
   const steps = new Map<StepId, { situations: RouteSituation[]; uses: number; time: number }>();
 
   for (const d of drafts.values()) {
-    const weight = d.states.reduce((a, s) => a + visits[s], 0);
+    const weight = d.states.reduce((a, s) => a + totalVisits[s], 0);
     const st = graph.states[d.states[0]];
     const merged = new Map<string, RouteOutcome>();
     const lows = new Map<string, number[]>();
@@ -417,7 +465,7 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution): RouteMap 
       const act = actionOf(s);
       for (let i = 0; i < act.targets.length; i++) {
         const t = act.targets[i];
-        const prob = (act.probs[i] * visits[s]) / weight;
+        const prob = (act.probs[i] * totalVisits[s]) / weight;
         const { text, tone } = outcomeOf(d.stepId, graph.states[s], graph.states[t], ctx);
         const nextSituationId = situationOf.get(t) ?? null;
         const kind = graph.isGoal[t]
@@ -440,7 +488,7 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution): RouteMap 
           note: null,
           nextStepId: nextSituationId ? drafts.get(nextSituationId)!.stepId : null,
           nextSituationId,
-          remaining: ((prev?.remaining ?? 0) * (prev?.prob ?? 0) + sol.V[t] * prob) / total,
+          remaining: ((prev?.remaining ?? 0) * (prev?.prob ?? 0) + sol.stepV[t] * prob) / total,
         });
       }
     }
@@ -455,7 +503,7 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution): RouteMap 
     const materials = actionMaterials(d.action, st, ctx);
     for (const m of materials) {
       const prev = shopping.get(m.name);
-      shopping.set(m.name, { ...m, count: (prev?.count ?? 0) + weight * bases });
+      shopping.set(m.name, { ...m, count: (prev?.count ?? 0) + weight });
     }
 
     let hint: LowJunk | null = null;
@@ -464,8 +512,8 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution): RouteMap 
     }
 
     const step = steps.get(d.stepId) ?? { situations: [], uses: 0, time: 0 };
-    step.uses += weight * bases;
-    step.time += d.states.reduce((a, s) => a + time[s], 0) * bases;
+    step.uses += weight;
+    step.time += d.states.reduce((a, s) => a + totalTime[s], 0);
     step.situations.push({
       id: d.id,
       stepId: d.stepId,
@@ -473,18 +521,28 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution): RouteMap 
       board: boardOf(st, ctx),
       hint,
       materials,
-      visits: weight * bases,
-      remaining: d.states.reduce((a, s) => a + sol.V[s] * visits[s], 0) / weight,
+      visits: weight,
+      remaining: d.states.reduce((a, s) => a + sol.stepV[s] * totalVisits[s], 0) / weight,
       outcomes: outcomes.sort((a, b) => toneRank(a) - toneRank(b) || b.prob - a.prob),
     });
     steps.set(d.stepId, step);
   }
 
+  const startSituationId = situationOf.get(startId) ?? situationOf.get(0) ?? null;
+  const restartSituationId = situationOf.get(0) ?? null;
+  const startStepId = startSituationId ? drafts.get(startSituationId)!.stepId : null;
+  const stepOrder = (id: StepId, s: { uses: number; time: number }) =>
+    id === startStepId ? -Infinity : s.time / s.uses;
+
   return {
     steps: [...steps.entries()]
-      .sort(([, a], [, b]) => a.time / a.uses - b.time / b.uses)
+      .sort(([idA, a], [idB, b]) => stepOrder(idA, a) - stepOrder(idB, b))
       .map(([id, s]) => {
-        const situations = s.situations.sort((a, b) => b.visits - a.visits);
+        const situations = s.situations.sort((a, b) => {
+          if (a.id === startSituationId) return -1;
+          if (b.id === startSituationId) return 1;
+          return b.visits - a.visits;
+        });
         return {
           id,
           icons: situations[0].materials.map((m) => m.iconPath),
@@ -494,7 +552,10 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution): RouteMap 
       }),
     shopping: [...shopping.values()].sort((a, b) => b.count - a.count),
     bases,
-    expectedSteps: sol.expectedSteps,
+    expectedSteps: sol.stepV[startId],
+    startSituationId,
+    restartSituationId,
+    magic,
   };
 }
 

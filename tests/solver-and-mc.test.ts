@@ -1,8 +1,19 @@
 import { describe, expect, it } from 'vitest';
+import { resolveWeaponPool } from '../src/data/loader';
+import {
+  ALL_MECHANISMS_ENABLED,
+  SALVAGE_RESTART_PENALTY,
+  type CraftingGoal,
+  type MagicStartSpec,
+} from '../src/data/types';
+import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
+import { resolveGoalContext } from '../src/rules/transitionEngine';
 import { evaluateLowWeightFirstHeuristic } from '../src/solver/heuristicBaseline';
+import { solveMdp } from '../src/solver/howardSolver';
+import { buildMdpGraph } from '../src/solver/mdpGraph';
 import { runConcreteMonteCarlo } from '../src/solver/monteCarlo';
 import { extractPolicyGraph } from '../src/solver/policyGraphExtractor';
-import { solveGoal, TEST_GOALS, TIMELOST_RUBY, TIMELOST_RUBY_TARGETS, type GoalFixture } from './fixtures';
+import { dataset, solveGoal, TEST_GOALS, TIMELOST_RUBY, TIMELOST_RUBY_TARGETS, type GoalFixture } from './fixtures';
 
 const NON_WEAPON_GOALS: readonly GoalFixture[] = [
   {
@@ -77,6 +88,93 @@ describe('Layer C: Exact Howard MDP + 50,000-trial concrete MC backtests', () =>
         expect(model.nodes.some((n) => n.action.key === 'FRACTURE')).toBe(true);
         expect(model.nodes.some((n) => n.action.key.startsWith('DESECRATE_'))).toBe(true);
       }
+    });
+  }
+
+  const magicMcCases: readonly {
+    readonly id: string;
+    readonly fixture: GoalFixture;
+    readonly magicStart: MagicStartSpec;
+  }[] = [
+    {
+      id: 'magic_phys_bow_4_2t_fallback',
+      fixture: TEST_GOALS[0],
+      magicStart: {
+        prefixModId: 'LocalIncreasedPhysicalDamagePercent7',
+        suffixModId: 'GlobalProjectileSkillGemLevelWeapon5',
+        salvage: false,
+      },
+    },
+    {
+      id: 'magic_phys_bow_4_1t_junk_salvage',
+      fixture: TEST_GOALS[0],
+      magicStart: {
+        prefixModId: 'LocalIncreasedPhysicalDamagePercent7',
+        suffixModId: 'LocalIncreasedCriticalStrikeChance1',
+        salvage: true,
+      },
+    },
+    {
+      id: 'magic_boots_rib_1t_blocker_fallback',
+      fixture: {
+        id: 'boots_rib',
+        title: 'Boots rib',
+        description: '',
+        baseId: 'Metadata/Items/Armours/Boots/FourBootsDexInt4Endgame',
+        ilvl: 82,
+        targets: [
+          { id: 'ms', label: 'MovementVelocity', side: 'P', isDesecrated: false, group: 'MovementVelocity', minReq: 70 },
+          { id: 'fres', label: 'FireResistance', side: 'S', isDesecrated: false, group: 'FireResistance', minReq: 60 },
+          {
+            id: 'cb',
+            label: '腐化之血免疫',
+            side: 'S',
+            isDesecrated: true,
+            group: 'CorruptedBlood',
+            modId: 'AbyssModBootsUlamanSuffixCorruptedBloodImmunity',
+            minReq: 65,
+          },
+        ],
+      },
+      magicStart: {
+        prefixModId: 'MovementVelocity6',
+        suffixModId: 'FireResist1',
+        salvage: false,
+      },
+    },
+  ];
+
+  for (const mcCase of magicMcCases) {
+    it(`backtests ${mcCase.id} against 50,000 concrete-item MC trials`, async () => {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      const goal: CraftingGoal = {
+        ...mcCase.fixture,
+        enabledMechanisms: ALL_MECHANISMS_ENABLED,
+        restartPenalty: mcCase.magicStart.salvage ? SALVAGE_RESTART_PENALTY : 0,
+        magicStart: mcCase.magicStart,
+      };
+      const pool = resolveWeaponPool(dataset, goal.baseId, goal.ilvl, DEFAULT_COMMUNITY_OVERLAY);
+      const ctx = resolveGoalContext(pool, goal);
+      const graph = buildMdpGraph(ctx);
+      const sol = solveMdp(graph, { restartPenalty: goal.restartPenalty });
+
+      expect(graph.probErrorCount).toBe(0);
+      expect(sol.nanCount).toBe(0);
+      const analytical = sol.stepV[graph.startId];
+      expect(Number.isFinite(analytical) && analytical > 0).toBe(true);
+
+      const mc = runConcreteMonteCarlo(ctx, graph, sol.policyNames, analytical, {
+        trials: 50000,
+        seed: 20261220,
+      });
+
+      console.log(
+        `[${mcCase.id}] states=${graph.numStates} solve=${sol.solveMs.toFixed(1)}ms E=${analytical.toFixed(2)} MC=${mc.meanSteps.toFixed(2)}±${mc.ci95HalfWidth.toFixed(2)} gap=${mc.gapPct}% timeouts=${mc.timeoutCount}`
+      );
+
+      expect(mc.missingPolicyHits).toBe(0);
+      expect(mc.timeoutCount).toBe(0);
+      expect(Math.abs(mc.gapPct)).toBeLessThan(3);
     });
   }
 });

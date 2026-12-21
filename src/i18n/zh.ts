@@ -88,6 +88,10 @@ function error(e: ErrorDetail, name: TargetName): string {
     case 'sidesOverfull': return `詞綴槽位超限：前綴 ${e.used.P}/${e.maxP}，後綴 ${e.used.S}/${e.maxS}。`;
     case 'targetNotInPool':
       return `目標「${name(e.target)}」在 ${e.baseName} (ilvl ${e.ilvl}) 詞綴池中無符合條件的詞綴（可能被基底標籤排除或等級不足）。`;
+    case 'magicModNotInPool':
+      return `起始藍裝的${SIDE[e.side]}在 ${e.baseName}（物品等級 ${e.ilvl}）詞綴池中不存在。`;
+    case 'magicModsClash':
+      return '起始藍裝的前綴與後綴屬於同一詞綴群組，無法並存。';
     case 'tooManyStates': return `狀態數超過上限 (${e.max})，請減少目標數量或檢查詞綴條件。`;
     case 'unreachable': return '這組詞綴在目前允許的做法下做不出來，請放寬做法或換一條詞綴。';
     case 'badProbabilities': return `轉移機率總和異常: ${e.sum}`;
@@ -146,6 +150,13 @@ export const zh = {
   unsolvable: '算不出做法',
   averageUses: (n: string) => `平均 ${n} 手`,
   solved: (uses: string, bases: string, unit: string) => `平均 *${uses}* 手做成，用掉 *${bases}* ${unit}白底`,
+  solvedMagicNoWhite: (uses: string, saved: string) => `從這件藍裝平均 *${uses}* 手做成，比白底省 *${saved}* 手`,
+  solvedMagicWithWhite: (uses: string, saved: string, bases: string, unit: string) =>
+    `從這件藍裝平均 *${uses}* 手做成，比白底省 *${saved}* 手，做壞平均補 *${bases}* ${unit}白底`,
+  solvedMagicDiscard: (uses: string, bases: string, unit: string) =>
+    `!這件藍裝不值得留（省 0 手）!，直接換白底平均 *${uses}* 手做成，用掉 *${bases}* ${unit}白底`,
+  solvedMagicSalvage: (uses: string, brickPct: string | null) =>
+    `純搶救這件藍裝，平均 *${uses}* 手做成${brickPct ? `，!有 ${brickPct} 機率報廢!` : ''}`,
 
   pickClass: '選一種',
   classGroups: '裝備大類',
@@ -190,6 +201,20 @@ export const zh = {
   noEssenceOnJewels: '珠寶不適用精髓',
   highestOrb: '通貨最高用到',
   itemLevel: '物品等級',
+
+  start: '起手',
+  startWhite: '白裝',
+  startMagic: '兩詞藍裝',
+  startMagicSalvage: '藍裝・純搶救',
+  pickMagicMods: '選 1 前 1 後',
+  salvageOnly: '純搶救（只做這件）',
+  salvageHint: '預設做壞會換免費白底重來；開啟後不回白底，只搶救手上這一件。',
+  pickMagicSide: (side: AffixSide) => `選藍裝${SIDE[side]}`,
+  exactTier: '藍裝詞綴階級',
+  magicRole: { hit: '已達目標', blocker: '卡住目標同類詞', junk: '一般雜詞' },
+  magicBase: '起手藍裝',
+  askMagicMods: '接著在左側「起手」選好藍裝上的 1 條前綴與 1 條後綴。',
+  salvageBricked: '這件報廢',
 
   legend: { act: '黑色 操作', good: '綠色 好結果', plain: '白色 沒進展', alt: '橙色 變差', brick: '紅色 換底' },
   askItem: '想做哪件裝備？',

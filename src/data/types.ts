@@ -374,6 +374,15 @@ export interface CraftingTargetSpec {
   readonly essenceName?: string | null;
 }
 
+export const SALVAGE_RESTART_PENALTY = 1_000_000;
+
+export interface MagicStartSpec {
+  readonly prefixModId: string;
+  readonly suffixModId: string;
+  /** True: salvage only this Magic item (no white-base fallback). False/omitted: restart returns to a free white base. */
+  readonly salvage?: boolean;
+}
+
 export interface CraftingGoal {
   readonly id: string;
   readonly title: string;
@@ -385,6 +394,7 @@ export interface CraftingGoal {
   readonly restartPenalty: number;
   /** Highest tiered core orb allowed (defaults to 'perfect'). */
   readonly maxOrbTier?: CurrencyTier;
+  readonly magicStart?: MagicStartSpec;
 }
 
 export interface ResolvedTarget {

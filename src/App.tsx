@@ -11,6 +11,7 @@ import {
   type CurrencyTier,
   type DefenceArchetype,
   type MacroCategory,
+  type ResolvedMod,
   type WeaponBase,
   type WeaponDataset,
 } from './data/types';
@@ -20,10 +21,10 @@ import { LocaleProvider, useWords, WORDS } from './i18n';
 import { HTML_LANG, initialLocale, pathFor, saveLocale, type Locale } from './i18n/locale';
 import type { RouteMap } from './solver/routeMap';
 import type { WorkerRequest, WorkerResponse } from './solver/solver.worker';
-import { buildKinds, carryPicks, clashWith, defaultMinReq, toTarget, type AffixKind, type Pick } from './ui/affixes';
+import { accepted, buildKinds, carryMagic, carryPicks, clashWith, defaultMinReq, toTarget, type AffixKind, type Pick } from './ui/affixes';
 import { useCanvas, useNarrow } from './ui/canvas';
-import { AffixPicker, BaseCard, Branch, Img, Picked, Rich, Step, times } from './ui/nodes';
-import { planFromHash, planToHash, type PlanNote } from './ui/planLink';
+import { AffixPicker, BaseCard, Branch, Img, MagicAffixPicker, MagicPicked, pct, Picked, Rich, Step, times, type MagicAffixRole } from './ui/nodes';
+import { planFromHash, planToHash, type MagicPlan, type PlanNote } from './ui/planLink';
 import { TopBar } from './ui/topbar';
 
 const MACRO_TABS: readonly MacroCategory[] = ['weapon', 'armour', 'offhand', 'accessory', 'jewel'];
@@ -47,7 +48,7 @@ const METHOD_ICONS: Readonly<Record<(typeof OPTIONAL_MECHANISMS)[number], string
 const FIRST_SHOWN = 3;
 const HOME = { z: 0.8, fx: 0.7, top: 60 };
 
-type Open = 'class' | 'base' | 'P' | 'S' | 'limits' | null;
+type Open = 'class' | 'base' | 'P' | 'S' | 'limits' | 'magic' | null;
 /** Set in vite.config.ts. */
 declare const __DATA_VERSION__: string;
 
@@ -72,6 +73,10 @@ function Planner({ data, canUndo, onReset, onLocale }: {
   const [picks, setPicks] = useState<readonly Pick[]>(initial.picks);
   const [mechs, setMechs] = useState(initial.mechs);
   const [orbTier, setOrbTier] = useState<CurrencyTier>(initial.orbTier);
+  const [magic, setMagic] = useState<MagicPlan | null>(initial.magic);
+  const [magicSide, setMagicSide] = useState<AffixSide | null>(() =>
+    initial.magic ? (!initial.magic.prefixId ? 'P' : !initial.magic.suffixId ? 'S' : null) : 'P'
+  );
   const [open, setOpen] = useState<Open>(!initial.base ? 'class' : initial.picks.length ? null : 'P');
   const [note, setNote] = useState<PlanNote | null>(initialNote);
   const [solved, setSolved] = useState<Solved | null>(null);
@@ -100,14 +105,47 @@ function Planner({ data, canUndo, onReset, onLocale }: {
     [picks, kinds]
   );
 
+  const magicP = useMemo(() => {
+    if (!magic?.prefixId) return null;
+    const kind = kinds.find((k) => k.source === 'roll' && k.side === 'P' && k.tiers.some((t) => t.id === magic.prefixId));
+    const mod = kind?.tiers.find((t) => t.id === magic.prefixId);
+    return kind && mod ? { kind, mod } : null;
+  }, [magic?.prefixId, kinds]);
+  const magicS = useMemo(() => {
+    if (!magic?.suffixId) return null;
+    const kind = kinds.find((k) => k.source === 'roll' && k.side === 'S' && k.tiers.some((t) => t.id === magic.suffixId));
+    const mod = kind?.tiers.find((t) => t.id === magic.suffixId);
+    return kind && mod ? { kind, mod } : null;
+  }, [magic?.suffixId, kinds]);
+  const magicSpec = useMemo(
+    () =>
+      magic && magicP && magicS
+        ? { prefixModId: magicP.mod.id, suffixModId: magicS.mod.id, salvage: magic.salvage }
+        : null,
+    [magic, magicP, magicS]
+  );
+  const magicIncomplete = magic !== null && !magicSpec;
+
   const moveTo = (id: string, lvl: number) => {
     const nextKinds = kindsFor(id, lvl);
-    const itemClass = data.bases.find((b) => b.id === id)?.itemClass ?? 'Bow';
-    const { kept, dropped } = carryPicks(picks, kinds, nextKinds, getItemProfile(itemClass));
+    const nextClass = data.bases.find((b) => b.id === id)?.itemClass ?? 'Bow';
+    const { kept, dropped } = carryPicks(picks, kinds, nextKinds, getItemProfile(nextClass));
+    const { magic: nextMagic, dropped: magicDropped } = carryMagic(magic, kinds, nextKinds);
+    const allDropped = [...dropped];
+    for (const k of magicDropped) {
+      if (!allDropped.some((d) => d.key === k.key)) allDropped.push(k);
+    }
     setBaseId(id);
     setIlvl(lvl);
     setPicks(kept);
-    setNote(dropped.length ? { code: 'affixesDropped', kinds: dropped } : null);
+    setMagic(nextMagic);
+    setNote(allDropped.length ? { code: 'affixesDropped', kinds: allDropped } : null);
+  };
+
+  const magicRoleOf = (mod: ResolvedMod): MagicAffixRole => {
+    if (chosen.some((c) => accepted(c.kind, c.pick.minReq).some((t) => t.id === mod.id))) return 'hit';
+    if (chosen.some((c) => mod.groups.some((g) => c.kind.groups.has(g)))) return 'blocker';
+    return 'junk';
   };
 
   const blocked = (k: AffixKind): string | null => {
@@ -126,7 +164,10 @@ function Planner({ data, canUndo, onReset, onLocale }: {
   };
   const nameIn = (targets: readonly AffixKind[]) => (i: number) => targets[i].label[locale];
 
-  const hash = useMemo(() => planToHash({ base, ilvl, picks, mechs, orbTier }, kinds), [base, ilvl, picks, mechs, orbTier, kinds]);
+  const hash = useMemo(
+    () => planToHash({ base, ilvl, picks, mechs, orbTier, magic }, kinds),
+    [base, ilvl, picks, mechs, orbTier, magic, kinds]
+  );
   const linkAt = (path: string) => `${location.origin}${path}${location.search}${hash}`;
   const link = linkAt(pathFor(locale));
   // Keep the address bar in step with the plan. Delayed because Safari limits how often history can change.
@@ -138,7 +179,7 @@ function Planner({ data, canUndo, onReset, onLocale }: {
   // Re-solve on every change; a newer request replaces the one still running.
   useEffect(() => {
     setTrail([]);
-    if (!base || chosen.length === 0) {
+    if (!base || chosen.length === 0 || magicIncomplete) {
       setSolved(null);
       setSolve({ status: 'idle' });
       return;
@@ -173,6 +214,7 @@ function Planner({ data, canUndo, onReset, onLocale }: {
         enabledMechanisms: mechs,
         restartPenalty: 0,
         maxOrbTier: orbTier,
+        ...(magicSpec ? { magicStart: magicSpec } : {}),
       };
       const request: WorkerRequest = { type: 'SOLVE', dataset: data, goal, overlay: DEFAULT_COMMUNITY_OVERLAY };
       worker.postMessage(request);
@@ -181,7 +223,7 @@ function Planner({ data, canUndo, onReset, onLocale }: {
       clearTimeout(timer);
       worker?.terminate();
     };
-  }, [data, base, ilvl, chosen, mechs, orbTier]);
+  }, [data, base, ilvl, chosen, mechs, orbTier, magicSpec, magicIncomplete]);
 
   useLayoutEffect(draw);
   useEffect(() => {
@@ -292,6 +334,26 @@ function Planner({ data, canUndo, onReset, onLocale }: {
 
   const status =
     solve.status === 'busy' ? m.solving : solve.status === 'error' ? m.unsolvable : route ? m.averageUses(times(route.expectedSteps, m)) : '';
+
+  const activeMagicSide: AffixSide | null = !magic
+    ? null
+    : magicSide ?? (!magic.prefixId ? 'P' : !magic.suffixId ? 'S' : null);
+  const showMagicKids = Boolean(base && (open === 'magic' || magicP || magicS));
+  const startSit = route?.startSituationId ?? route?.steps[0]?.situations[0]?.id ?? null;
+
+  const solvedSummary = (r: RouteMap): string => {
+    const uses = times(r.expectedSteps, m);
+    if (!r.magic) return m.solved(uses, times(r.bases, m), profile.unitZh);
+    if (r.magic.salvage) {
+      const brickPct = r.magic.salvageBrickProb > 1e-4 ? pct(r.magic.salvageBrickProb) : null;
+      return m.solvedMagicSalvage(uses, brickPct);
+    }
+    if (r.magic.discardFirst) return m.solvedMagicDiscard(uses, times(r.bases, m), profile.unitZh);
+    const saved = times(Math.max(0, (r.magic.whiteSteps ?? r.expectedSteps) - r.expectedSteps), m);
+    return r.bases > 1e-6
+      ? m.solvedMagicWithWhite(uses, saved, times(r.bases, m), profile.unitZh)
+      : m.solvedMagicNoWhite(uses, saved);
+  };
 
   return (
     <>
@@ -476,9 +538,163 @@ function Planner({ data, canUndo, onReset, onLocale }: {
                           onChange={(e) => (baseId ? moveTo(baseId, +e.target.value) : setIlvl(+e.target.value))}
                         />
                       </label>
+                      <div className="tools">
+                        {m.start}
+                        <button className="chip" aria-pressed={magic === null} onClick={() => setMagic(null)}>
+                          {m.startWhite}
+                        </button>
+                        <button
+                          className="chip"
+                          disabled={!base}
+                          aria-pressed={magic !== null}
+                          onClick={() => {
+                            setMagic(magic ?? { prefixId: null, suffixId: null, salvage: false });
+                            setMagicSide('P');
+                            setOpen('magic');
+                          }}
+                        >
+                          {m.startMagic}
+                        </button>
+                      </div>
                     </div>
                   }
                 />
+              )}
+            </Branch>
+            <Branch
+              node={
+                <button className="n tile small" aria-expanded={open === 'magic'} disabled={!base} onClick={() => toggle('magic')}>
+                  {m.start}
+                  <small>
+                    {!base
+                      ? m.pickBaseFirst
+                      : !magic
+                        ? m.startWhite
+                        : !magicSpec
+                          ? m.pickMagicMods
+                          : magic.salvage
+                            ? m.startMagicSalvage
+                            : m.startMagic}
+                  </small>
+                </button>
+              }
+            >
+              {showMagicKids && (
+                <>
+                  {magicP && (
+                    <Branch
+                      key="magic-P"
+                      node={
+                        <MagicPicked
+                          side="P"
+                          kind={magicP.kind}
+                          mod={magicP.mod}
+                          role={magicRoleOf(magicP.mod)}
+                          onTier={(modId) => setMagic((cur) => cur && { ...cur, prefixId: modId })}
+                          onRemove={() => {
+                            setMagic((cur) => cur && { ...cur, prefixId: null });
+                            setMagicSide('P');
+                          }}
+                        />
+                      }
+                    />
+                  )}
+                  {magicS && (
+                    <Branch
+                      key="magic-S"
+                      node={
+                        <MagicPicked
+                          side="S"
+                          kind={magicS.kind}
+                          mod={magicS.mod}
+                          role={magicRoleOf(magicS.mod)}
+                          onTier={(modId) => setMagic((cur) => cur && { ...cur, suffixId: modId })}
+                          onRemove={() => {
+                            setMagic((cur) => cur && { ...cur, suffixId: null });
+                            setMagicSide('S');
+                          }}
+                        />
+                      }
+                    />
+                  )}
+                  {open === 'magic' && (
+                    <Branch
+                      node={
+                        <div className={`n panel magic-panel ${magic && activeMagicSide ? 'affixes' : ''}`}>
+                          <div className="tools">
+                            <button
+                              className="chip"
+                              aria-pressed={magic === null}
+                              onClick={() => {
+                                setMagic(null);
+                                setOpen(null);
+                              }}
+                            >
+                              {m.startWhite}
+                            </button>
+                            <button
+                              className="chip"
+                              aria-pressed={magic !== null}
+                              onClick={() => {
+                                setMagic(magic ?? { prefixId: null, suffixId: null, salvage: false });
+                                setMagicSide('P');
+                              }}
+                            >
+                              {m.startMagic}
+                            </button>
+                          </div>
+                          {magic && (
+                            <>
+                              <div className="magic-salvage">
+                                <button
+                                  className="chip"
+                                  aria-pressed={magic.salvage}
+                                  onClick={() => setMagic({ ...magic, salvage: !magic.salvage })}
+                                >
+                                  {m.salvageOnly}
+                                </button>
+                                <small>{m.salvageHint}</small>
+                              </div>
+                              <div className="tools">
+                                {(['P', 'S'] as const).map((side) => (
+                                  <button
+                                    key={side}
+                                    className="chip"
+                                    aria-pressed={activeMagicSide === side}
+                                    onClick={() => setMagicSide((cur) => (cur === side ? null : side))}
+                                  >
+                                    {m.pickMagicSide(side)}
+                                  </button>
+                                ))}
+                              </div>
+                              {activeMagicSide && (
+                                <MagicAffixPicker
+                                  key={activeMagicSide}
+                                  kinds={kinds}
+                                  side={activeMagicSide}
+                                  otherMagicKind={activeMagicSide === 'P' ? (magicS?.kind ?? null) : (magicP?.kind ?? null)}
+                                  onPick={(k) => {
+                                    const modId = k.tiers[0].id;
+                                    if (activeMagicSide === 'P') {
+                                      const next = { ...magic, prefixId: modId };
+                                      setMagic(next);
+                                      setMagicSide(next.suffixId ? null : 'S');
+                                    } else {
+                                      const next = { ...magic, suffixId: modId };
+                                      setMagic(next);
+                                      setMagicSide(next.prefixId ? null : 'P');
+                                    }
+                                    setNote(null);
+                                  }}
+                                />
+                              )}
+                            </>
+                          )}
+                        </div>
+                      }
+                    />
+                  )}
+                </>
               )}
             </Branch>
           </div>
@@ -496,6 +712,7 @@ function Planner({ data, canUndo, onReset, onLocale }: {
               <h1>{base ? nameOf(base) : m.askItem}</h1>
               {!base && <p>{m.intro}</p>}
               {base && chosen.length === 0 && <p>{m.askAffixes}</p>}
+              {base && chosen.length > 0 && magicIncomplete && <p>{m.askMagicMods}</p>}
               {chosen.length > 0 && (
                 <ul>
                   {chosen.map(({ kind }) => (
@@ -506,9 +723,7 @@ function Planner({ data, canUndo, onReset, onLocale }: {
               <p role="status" className={solve.status === 'error' ? 'bad' : ''}>
                 {solve.status === 'busy' && m.solving}
                 {solve.status === 'error' && m.error(solve.error, nameIn(chosen.map((c) => c.kind)))}
-                {solve.status === 'done' && route && (
-                  <Rich text={m.solved(times(route.expectedSteps, m), times(route.bases, m), profile.unitZh)} />
-                )}
+                {solve.status === 'done' && route && <Rich text={solvedSummary(route)} />}
               </p>
               {note && <p className="bad">{noteText(note)}</p>}
             </div>
@@ -516,7 +731,18 @@ function Planner({ data, canUndo, onReset, onLocale }: {
               <div className={`shop ${solve.status === 'busy' ? 'stale' : ''}`}>
                 <h2>{m.shopping}</h2>
                 <div>
-                  <p><Img path={base.iconPath} />{m.whiteBase}<b>{times(route.bases, m)}</b></p>
+                  {!route.magic ? (
+                    <p><Img path={base.iconPath} />{m.whiteBase}<b>{times(route.bases, m)}</b></p>
+                  ) : (
+                    <>
+                      {!route.magic.discardFirst && (
+                        <p><Img path={base.iconPath} />{m.magicBase}<b>1</b></p>
+                      )}
+                      {(route.magic.discardFirst || route.bases >= 0.05) && (
+                        <p><Img path={base.iconPath} />{m.whiteBase}<b>{times(route.bases, m)}</b></p>
+                      )}
+                    </>
+                  )}
                   {route.shopping.filter((x) => x.count >= 0.05).map((x) => (
                     <p key={x.name}><Img path={x.iconPath} />{nameOf(x)}<b>{times(x.count, m)}</b></p>
                   ))}
@@ -534,6 +760,8 @@ function Planner({ data, canUndo, onReset, onLocale }: {
                 name={nameIn(solved.targets)}
                 first={i === 0}
                 steps={solved.map.steps}
+                restartTo={solved.map.restartSituationId}
+                salvage={Boolean(solved.map.magic?.salvage)}
                 shown={shown[s.id] ?? FIRST_SHOWN}
                 active={active}
                 onMore={() => setShown({ ...shown, [s.id]: (shown[s.id] ?? FIRST_SHOWN) + 6 })}
@@ -557,7 +785,7 @@ function Planner({ data, canUndo, onReset, onLocale }: {
             {!narrow && <button onClick={() => focus(world.current)}>{m.fitAll}</button>}
             {!narrow && <button aria-label={m.zoomOut} onClick={() => zoom(0.8)}>−</button>}
             {!narrow && <button aria-label={m.zoomIn} onClick={() => zoom(1.25)}>＋</button>}
-            {route && <button className="go" onClick={() => goTo(route.steps[0].situations[0].id)}>{m.follow}</button>}
+            {route && startSit && <button className="go" onClick={() => goTo(startSit)}>{m.follow}</button>}
           </>
         )}
         {route?.steps.map((s) => (

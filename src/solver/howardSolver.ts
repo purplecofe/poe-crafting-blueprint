@@ -10,6 +10,7 @@ export interface SolverSolution {
   readonly solveMs: number;
   readonly nanCount: number;
   readonly V: Float64Array;
+  readonly stepV: Float64Array;
   readonly policy: Int32Array;
   readonly policyNames: readonly string[];
 }
@@ -602,6 +603,8 @@ function solveMdpViaParametricVI(
   const exactCheck = evalPolicyExact(graph, policy, restartPenalty);
   if (exactCheck.valid && Number.isFinite(exactCheck.expectedSteps)) {
     fillValues(graph, exactCheck, exactCheck.rStar + restartPenalty, V);
+    const stepV = new Float64Array(n);
+    fillValues(graph, exactCheck, exactCheck.expectedSteps, stepV);
     return {
       restartPenalty,
       objective: exactCheck.rStar,
@@ -612,6 +615,7 @@ function solveMdpViaParametricVI(
       solveMs: performance.now() - t0,
       nanCount: 0,
       V,
+      stepV,
       policy,
       policyNames: policyNamesOf(graph, policy),
     };
@@ -643,17 +647,25 @@ function solveMdpViaParametricVI(
     if (maxDiff < 1e-7) break;
   }
   const expectedRestarts = pWin[0] > 1e-10 ? (1 - pWin[0]) / pWin[0] : 0;
+  const expectedSteps = V[0] - restartPenalty * expectedRestarts;
+  const stepV = new Float64Array(n);
+  for (let s = 0; s < n; s++) {
+    stepV[s] = graph.isGoal[s]
+      ? 0
+      : V[s] - (pWin[0] > 1e-10 ? ((1 - pWin[s]) / pWin[0]) * restartPenalty : 0);
+  }
 
   return {
     restartPenalty,
     objective: V[0],
-    expectedSteps: V[0] - restartPenalty * expectedRestarts,
+    expectedSteps,
     expectedRestarts,
     outerIters,
     totalMatVecs: totalSweeps,
     solveMs: performance.now() - t0,
     nanCount: countInvalid(V),
     V,
+    stepV,
     policy,
     policyNames: policyNamesOf(graph, policy),
   };
@@ -763,6 +775,8 @@ export function solveMdp(
   if (!finalEv.valid || nanCount > 0) {
     return solveMdpViaParametricVI(graph, forcedRestart, restartPenalty, t0);
   }
+  const stepV = new Float64Array(n);
+  fillValues(graph, finalEv, finalEv.expectedSteps, stepV);
 
   return {
     restartPenalty,
@@ -774,6 +788,7 @@ export function solveMdp(
     solveMs: performance.now() - t0,
     nanCount,
     V,
+    stepV,
     policy,
     policyNames: policyNamesOf(graph, policy),
   };

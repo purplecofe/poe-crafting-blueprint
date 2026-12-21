@@ -11,7 +11,7 @@ import {
   withGroupWeightOverride,
 } from '../src/data/weightOverlay';
 import { describeAction, findEssenceForMods } from '../src/rules/mechanicsRegistry';
-import { enumerateActionsC, resolveGoalContext, startStateC } from '../src/rules/transitionEngine';
+import { classifyMagicMod, enumerateActionsC, resolveGoalContext, startStateC } from '../src/rules/transitionEngine';
 
 describe('Layer A: RePoE weapon dataset & pluggable weight overlay', () => {
   it('loads released non-unique PoE2 weapon bases and includes desecrated mods', () => {
@@ -181,7 +181,7 @@ describe('Layer B: Declarative action transition engine invariants', () => {
       { rarity: 2, mask: 1, lowP: 0, highP: 1, lowS: 1, highS: 1, blk: 0, fracId: -1, desSlot: 3 },
       ctx
     );
-    expect(rare4DesJunkActs.some((a) => a.action === 'FRACTURE')).toBe(true);
+    expect(rare4DesJunkActs.some((a) => a.action === 'FRACTURE')).toBe(false);
     expect(rare4DesJunkActs.some((a) => a.action === 'OMEN_LIGHT_ANNUL')).toBe(true);
     expect(rare4DesJunkActs.some((a) => a.action.startsWith('DESECRATE_'))).toBe(false);
 
@@ -189,6 +189,65 @@ describe('Layer B: Declarative action transition engine invariants', () => {
       const sum = act.transitions.reduce((s, t) => s + t.prob, 0);
       expect(sum).toBeCloseTo(1, 6);
     }
+
+    const rare5DesJunkFrac = enumerateActionsC(
+      { rarity: 2, mask: 1, lowP: 1, highP: 1, lowS: 1, highS: 1, blk: 0, fracId: -1, desSlot: 3 },
+      ctx
+    ).find((a) => a.action === 'FRACTURE');
+    expect(rare5DesJunkFrac).toBeDefined();
+    expect(rare5DesJunkFrac!.transitions.reduce((s, t) => s + t.prob, 0)).toBeCloseTo(1, 6);
+    expect(rare5DesJunkFrac!.transitions).toHaveLength(4);
+    for (const tr of rare5DesJunkFrac!.transitions) {
+      expect(tr.prob).toBeCloseTo(0.25, 6);
+    }
+    expect(rare5DesJunkFrac!.transitions.map((t) => t.state.fracId).sort((a, b) => a - b)).toEqual([0, 101, 103, 104]);
+
+    const rare5DesTargetFrac = enumerateActionsC(
+      { rarity: 2, mask: (1 << 0) | (1 << 1) | (1 << 2), lowP: 0, highP: 0, lowS: 1, highS: 1, blk: 0, fracId: -1, desSlot: 1 },
+      ctx
+    ).find((a) => a.action === 'FRACTURE');
+    expect(rare5DesTargetFrac).toBeDefined();
+    expect(rare5DesTargetFrac!.transitions.reduce((s, t) => s + t.prob, 0)).toBeCloseTo(1, 6);
+    expect(rare5DesTargetFrac!.transitions).toHaveLength(4);
+    for (const tr of rare5DesTargetFrac!.transitions) {
+      expect(tr.prob).toBeCloseTo(0.25, 6);
+    }
+    expect(rare5DesTargetFrac!.transitions.some((t) => t.state.fracId === 2)).toBe(false);
+    expect(rare5DesTargetFrac!.transitions.map((t) => t.state.fracId).sort((a, b) => a - b)).toEqual([0, 1, 101, 104]);
+  });
+
+  it('excludes overlapping plain junk groups from desecrated unveil odds', () => {
+    const bootsId = 'Metadata/Items/Armours/Boots/FourBootsDexInt4Endgame';
+    const pool = resolveWeaponPool(dataset, bootsId, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const ctx = resolveGoalContext(pool, {
+      id: 'boots-des-unveil',
+      title: 'Boots desecrated unveil exclusion',
+      description: '',
+      baseId: bootsId,
+      ilvl: 82,
+      targets: [
+        { id: 'ms', label: 'MovementVelocity', side: 'P', isDesecrated: false, group: 'MovementVelocity', minReq: 70 },
+        { id: 'fres', label: 'FireResistance', side: 'S', isDesecrated: false, group: 'FireResistance', minReq: 60 },
+        {
+          id: 'cb',
+          label: 'CorruptedBlood',
+          side: 'S',
+          isDesecrated: true,
+          group: 'CorruptedBlood',
+          modId: 'AbyssModBootsUlamanSuffixCorruptedBloodImmunity',
+          minReq: 65,
+        },
+      ],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+    });
+
+    const noJunk: LevelCState = { rarity: 2, mask: 1, lowP: 0, highP: 0, lowS: 0, highS: 0, blk: 0, fracId: -1, desSlot: 0 };
+    const withSuffixJunk: LevelCState = { ...noJunk, highS: 1 };
+    const pNoJunk = ctx.getDesUnveilHitProb('S', 2, 3, noJunk.mask, noJunk);
+    const pWithJunk = ctx.getDesUnveilHitProb('S', 2, 3, withSuffixJunk.mask, withSuffixJunk);
+    expect(pWithJunk).toBeGreaterThan(pNoJunk);
+    expect(ctx.getDesUnveilHitProb('S', 2, 3, noJunk.mask)).toBeCloseTo(pNoJunk, 10);
   });
 
   it('enforces tiered orb minimum modifier levels accurately', () => {
@@ -228,6 +287,174 @@ describe('Layer B: Declarative action transition engine invariants', () => {
     });
     const acts60 = enumerateActionsC(startStateC(), ctx60);
     expect(acts60.some((a) => a.action === 'NEW_BASE_TRANSMUTE_PERFECT')).toBe(false);
+  });
+
+  it('offers OMEN_SINISTRAL_ANNUL and OMEN_DEXTRAL_ANNUL on Magic items according to present sides and omens flag', () => {
+    const preset = TEST_GOALS.find((g) => g.id === 'phys_bow_4')!;
+    const pool = resolveWeaponPool(dataset, preset.baseId, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const ctxOn = resolveGoalContext(pool, {
+      ...preset,
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+    });
+    const ctxOff = resolveGoalContext(pool, {
+      ...preset,
+      enabledMechanisms: { ...ALL_MECHANISMS_ENABLED, omens: false },
+      restartPenalty: 0,
+    });
+
+    const magic2: LevelCState = { rarity: 1, mask: 1, lowP: 0, highP: 0, lowS: 1, highS: 0, blk: 0, fracId: -1, desSlot: 0 };
+    const acts2 = enumerateActionsC(magic2, ctxOn);
+    const sinAnnul2 = acts2.find((a) => a.action === 'OMEN_SINISTRAL_ANNUL');
+    const dexAnnul2 = acts2.find((a) => a.action === 'OMEN_DEXTRAL_ANNUL');
+    expect(sinAnnul2).toBeDefined();
+    expect(sinAnnul2!.transitions).toHaveLength(1);
+    expect(sinAnnul2!.transitions[0].prob).toBeCloseTo(1, 6);
+    expect(sinAnnul2!.transitions[0].state).toEqual({ ...magic2, mask: 0 });
+    expect(dexAnnul2).toBeDefined();
+    expect(dexAnnul2!.transitions).toHaveLength(1);
+    expect(dexAnnul2!.transitions[0].prob).toBeCloseTo(1, 6);
+    expect(dexAnnul2!.transitions[0].state).toEqual({ ...magic2, lowS: 0 });
+
+    const magic1P: LevelCState = { rarity: 1, mask: 1, lowP: 0, highP: 0, lowS: 0, highS: 0, blk: 0, fracId: -1, desSlot: 0 };
+    const names1P = enumerateActionsC(magic1P, ctxOn).map((a) => a.action);
+    expect(names1P).toContain('OMEN_SINISTRAL_ANNUL');
+    expect(names1P).not.toContain('OMEN_DEXTRAL_ANNUL');
+
+    const magic1S: LevelCState = { rarity: 1, mask: 0, lowP: 0, highP: 0, lowS: 1, highS: 0, blk: 0, fracId: -1, desSlot: 0 };
+    const names1S = enumerateActionsC(magic1S, ctxOn).map((a) => a.action);
+    expect(names1S).not.toContain('OMEN_SINISTRAL_ANNUL');
+    expect(names1S).toContain('OMEN_DEXTRAL_ANNUL');
+
+    const namesOff = enumerateActionsC(magic2, ctxOff).map((a) => a.action);
+    expect(namesOff).toContain('ANNUL');
+    expect(namesOff).not.toContain('OMEN_SINISTRAL_ANNUL');
+    expect(namesOff).not.toContain('OMEN_DEXTRAL_ANNUL');
+  });
+
+  it('resolves magicStart states for targets, blockers, low/high junk, and rejects invalid or clashing mods', () => {
+    const preset = TEST_GOALS.find((g) => g.id === 'phys_bow_4')!;
+    const pool = resolveWeaponPool(dataset, preset.baseId, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const makeCtx = (prefixModId: string, suffixModId: string, salvage?: boolean) =>
+      resolveGoalContext(pool, {
+        ...preset,
+        enabledMechanisms: ALL_MECHANISMS_ENABLED,
+        restartPenalty: 0,
+        magicStart: { prefixModId, suffixModId, salvage },
+      });
+
+    const ctx2T = makeCtx('LocalIncreasedPhysicalDamagePercent7', 'GlobalProjectileSkillGemLevelWeapon5');
+    expect(ctx2T.magicStart).not.toBeNull();
+    expect(ctx2T.magicStart!.salvage).toBe(false);
+    expect(ctx2T.magicStart!.state).toEqual({
+      rarity: 1,
+      mask: (1 << 0) | (1 << 3),
+      lowP: 0,
+      highP: 0,
+      lowS: 0,
+      highS: 0,
+      blk: 0,
+      fracId: -1,
+      desSlot: 0,
+    });
+    expect(classifyMagicMod(ctx2T, ctx2T.magicStart!.prefixMod)).toEqual({ kind: 'target', targetIdx: 0 });
+    expect(classifyMagicMod(ctx2T, ctx2T.magicStart!.suffixMod)).toEqual({ kind: 'target', targetIdx: 3 });
+
+    const ctxBlkLow = makeCtx('LocalIncreasedPhysicalDamagePercent6', 'LocalIncreasedCriticalStrikeChance1', true);
+    expect(ctxBlkLow.magicStart!.salvage).toBe(true);
+    expect(ctxBlkLow.blockerIsLow[0]).toBe(false);
+    expect(ctxBlkLow.magicStart!.state).toEqual({
+      rarity: 1,
+      mask: 0,
+      lowP: 0,
+      highP: 1,
+      lowS: 1,
+      highS: 0,
+      blk: 1 << 0,
+      fracId: -1,
+      desSlot: 0,
+    });
+    expect(classifyMagicMod(ctxBlkLow, ctxBlkLow.magicStart!.prefixMod)).toEqual({ kind: 'blocker', targetIdx: 0 });
+    expect(classifyMagicMod(ctxBlkLow, ctxBlkLow.magicStart!.suffixMod)).toEqual({ kind: 'low' });
+
+    const salvageRestart = enumerateActionsC(ctxBlkLow.magicStart!.state, ctxBlkLow).find((a) => a.action === 'RESTART');
+    expect(salvageRestart?.transitions).toHaveLength(1);
+    expect(salvageRestart?.transitions[0].state).toEqual(ctxBlkLow.magicStart!.state);
+
+    const ctxHighJunk = makeCtx('LocalIncreasedPhysicalDamagePercent7', 'AdditionalArrowChance4');
+    expect(ctxHighJunk.magicStart!.state).toEqual({
+      rarity: 1,
+      mask: 1 << 0,
+      lowP: 0,
+      highP: 0,
+      lowS: 0,
+      highS: 1,
+      blk: 0,
+      fracId: -1,
+      desSlot: 0,
+    });
+    expect(classifyMagicMod(ctxHighJunk, ctxHighJunk.magicStart!.suffixMod)).toEqual({ kind: 'high' });
+
+    const bootsId = 'Metadata/Items/Armours/Boots/FourBootsDexInt4Endgame';
+    const bootsPool = resolveWeaponPool(dataset, bootsId, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const bootsCtx = resolveGoalContext(bootsPool, {
+      id: 'boots-blk',
+      title: 'boots-blk',
+      description: '',
+      baseId: bootsId,
+      ilvl: 82,
+      targets: [
+        { id: 'ms', label: 'MovementVelocity', side: 'P', isDesecrated: false, group: 'MovementVelocity', minReq: 70 },
+        { id: 'fres', label: 'FireResistance', side: 'S', isDesecrated: false, group: 'FireResistance', minReq: 60 },
+      ],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+      magicStart: { prefixModId: 'MovementVelocity6', suffixModId: 'FireResist1' },
+    });
+    expect(bootsCtx.blockerIsLow[1]).toBe(true);
+    expect(bootsCtx.magicStart!.state).toEqual({
+      rarity: 1,
+      mask: 1 << 0,
+      lowP: 0,
+      highP: 0,
+      lowS: 1,
+      highS: 0,
+      blk: 1 << 1,
+      fracId: -1,
+      desSlot: 0,
+    });
+
+    expect(() => makeCtx('NoSuchPrefixMod', 'GlobalProjectileSkillGemLevelWeapon5')).toThrow(
+      new AppError({ code: 'magicModNotInPool', side: 'P', baseName: pool.base.name, ilvl: 82 })
+    );
+    expect(() => makeCtx('LocalIncreasedPhysicalDamagePercent7', 'NoSuchSuffixMod')).toThrow(
+      new AppError({ code: 'magicModNotInPool', side: 'S', baseName: pool.base.name, ilvl: 82 })
+    );
+
+    const jewelPool = resolveWeaponPool(dataset, 'Metadata/Items/Jewels/JewelDex', 82, DEFAULT_COMMUNITY_OVERLAY);
+    expect(() =>
+      resolveGoalContext(jewelPool, {
+        id: 'clash',
+        title: 'clash',
+        description: '',
+        baseId: 'Metadata/Items/Jewels/JewelDex',
+        ilvl: 82,
+        targets: [
+          {
+            id: 't0',
+            label: 't0',
+            side: 'P',
+            isDesecrated: false,
+            group: jewelPool.prefixes[0].primaryGroup,
+            modId: jewelPool.prefixes[0].id,
+            minReq: 1,
+          },
+        ],
+        enabledMechanisms: ALL_MECHANISMS_ENABLED,
+        restartPenalty: 0,
+        magicStart: { prefixModId: 'JewelFragmentDamage', suffixModId: 'JewelHazardRearmChance' },
+      })
+    ).toThrow(new AppError({ code: 'magicModsClash' }));
   });
 });
 

@@ -22,6 +22,35 @@ export interface RollOutcome {
   readonly prob: number;
 }
 
+interface DesUnveilDist {
+  readonly hitProb: number;
+  readonly missByJams: readonly { readonly jams: number; readonly prob: number }[];
+}
+
+export interface ResolvedMagicStart {
+  readonly state: LevelCState;
+  readonly prefixMod: ResolvedMod;
+  readonly suffixMod: ResolvedMod;
+  readonly salvage: boolean;
+}
+
+export type MagicModClass =
+  | { readonly kind: 'target' | 'blocker'; readonly targetIdx: number }
+  | { readonly kind: 'low' | 'high' };
+
+export function classifyMagicMod(
+  ctx: Pick<ResolvedGoalContext, 'targets' | 'blockerSide' | 'blockerIsLow' | 'whittleRefReq'>,
+  mod: ResolvedMod
+): MagicModClass {
+  const hit = ctx.targets.find((t) => t.matchingIds.has(mod.id));
+  if (hit) return { kind: 'target', targetIdx: hit.idx };
+  const blocked = ctx.targets.find(
+    (t) => ctx.blockerSide[t.idx] === mod.side && mod.groups.some((g) => t.blockedGroups.has(g))
+  );
+  if (blocked) return { kind: 'blocker', targetIdx: blocked.idx };
+  return { kind: mod.requiredLevel < ctx.whittleRefReq ? 'low' : 'high' };
+}
+
 export interface ResolvedGoalContext {
   readonly goal: CraftingGoal;
   readonly pool: ResolvedWeaponPool;
@@ -37,10 +66,9 @@ export interface ResolvedGoalContext {
   readonly blockerIsLow: readonly boolean[];
   /** Whether abyss junk counts as low-level for Omen of Whittling. */
   readonly desJunkIsLow: boolean;
+  readonly magicStart: ResolvedMagicStart | null;
   /** Index of the target an abyss modifier blocks, or -1. */
   desJams(m: ResolvedMod): number;
-  /** What a missed unveil leaves behind: which target the junk blocks (-1 = none) and how often. */
-  getDesJunkSplit(side: AffixSide, taken: number): readonly { readonly jams: number; readonly share: number }[];
   canRollWithMinLevel(side: AffixSide, minModLevel: number): boolean;
   getRollDist(
     mask: number,
@@ -50,7 +78,20 @@ export interface ResolvedGoalContext {
     minModLevel?: number,
     blk?: number
   ): readonly RollOutcome[];
-  getDesUnveilHitProb(side: AffixSide, targetIdx: number, draws: number, heldMask: number): number;
+  getDesUnveilDist(
+    side: AffixSide,
+    targetIdx: number,
+    draws: number,
+    heldMask: number,
+    st?: LevelCState
+  ): DesUnveilDist;
+  getDesUnveilHitProb(
+    side: AffixSide,
+    targetIdx: number,
+    draws: number,
+    heldMask: number,
+    st?: LevelCState
+  ): number;
   isGroupBlockedByHeld(targetIdx: number, mask: number): boolean;
 }
 
@@ -317,58 +358,187 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
     return dist;
   }
 
-  const desHitCache = new Map<string, number>();
-
-  function getDesJunkSplit(side: AffixSide, taken: number) {
-    const open = (side === 'P' ? pool.desecratedPrefixes : pool.desecratedSuffixes).filter(
-      (m) =>
-        !targets.some(
-          (t) =>
-            t.matchingIds.has(m.id) || ((taken & (1 << t.idx)) !== 0 && m.groups.some((g) => t.blockedGroups.has(g)))
-        )
-    );
-    const weight = new Map<number, number>();
-    let total = 0;
-    for (const m of open) {
-      const jams = desJams(m);
-      weight.set(jams, (weight.get(jams) ?? 0) + m.weight);
-      total += m.weight;
+  const itemGroupSet = new Set<string>();
+  for (const m of pool.prefixes) for (const g of m.groups) itemGroupSet.add(g);
+  for (const m of pool.suffixes) for (const g of m.groups) itemGroupSet.add(g);
+  const sharedDesGroupBit = new Map<string, bigint>();
+  for (const m of [...pool.desecratedPrefixes, ...pool.desecratedSuffixes]) {
+    for (const g of m.groups) {
+      if (itemGroupSet.has(g) && !sharedDesGroupBit.has(g)) {
+        sharedDesGroupBit.set(g, 1n << BigInt(sharedDesGroupBit.size));
+      }
     }
-    return total > 0 ? [...weight].map(([jams, w]) => ({ jams, share: w / total })) : [{ jams: -1, share: 1 }];
+  }
+  const modSharedMask = (m: ResolvedMod): bigint => {
+    let bits = 0n;
+    for (const g of m.groups) {
+      const bit = sharedDesGroupBit.get(g);
+      if (bit !== undefined) bits |= bit;
+    }
+    return bits;
+  };
+  const sideDesSharedMask: Readonly<Record<AffixSide, bigint>> = {
+    P: pool.desecratedPrefixes.reduce((acc, m) => acc | modSharedMask(m), 0n),
+    S: pool.desecratedSuffixes.reduce((acc, m) => acc | modSharedMask(m), 0n),
+  };
+
+  interface PlainJunkGroup {
+    readonly lowW: number;
+    readonly highW: number;
+    readonly totW: number;
+    readonly desMask: bigint;
   }
 
-  function getDesUnveilHitProb(
+  const buildPlainJunkGroups = (mods: readonly ResolvedMod[]): readonly PlainJunkGroup[] => {
+    const byGroup = new Map<string, { lowW: number; highW: number; desMask: bigint }>();
+    for (const m of mods) {
+      if (!isPlainJunk(m)) continue;
+      let entry = byGroup.get(m.primaryGroup);
+      if (!entry) {
+        entry = { lowW: 0, highW: 0, desMask: 0n };
+        byGroup.set(m.primaryGroup, entry);
+      }
+      if (m.requiredLevel < whittleRefReq) entry.lowW += m.weight;
+      else entry.highW += m.weight;
+      entry.desMask |= modSharedMask(m);
+    }
+    const groups: PlainJunkGroup[] = [];
+    for (const e of byGroup.values()) {
+      const totW = e.lowW + e.highW;
+      if (totW > 0) groups.push({ lowW: e.lowW, highW: e.highW, totW, desMask: e.desMask });
+    }
+    return groups;
+  };
+
+  const plainJunkGroups: Readonly<Record<AffixSide, readonly PlainJunkGroup[]>> = {
+    P: buildPlainJunkGroups(pool.prefixes),
+    S: buildPlainJunkGroups(pool.suffixes),
+  };
+  const plainHasShared: Readonly<Record<AffixSide, boolean>> = {
+    P: plainJunkGroups.P.some((g) => g.desMask !== 0n),
+    S: plainJunkGroups.S.some((g) => g.desMask !== 0n),
+  };
+
+  const plainDesMaskCache = new Map<string, readonly { readonly mask: bigint; readonly prob: number }[]>();
+  const ONE_ZERO_MASK: readonly { readonly mask: bigint; readonly prob: number }[] = [{ mask: 0n, prob: 1 }];
+
+  function plainDesMaskDist(
+    side: AffixSide,
+    cLow: number,
+    cHigh: number
+  ): readonly { readonly mask: bigint; readonly prob: number }[] {
+    const groups = plainJunkGroups[side];
+    if (!plainHasShared[side] || groups.length === 0 || cLow + cHigh <= 0) return ONE_ZERO_MASK;
+    const key = `${side}:${cLow}:${cHigh}`;
+    const cached = plainDesMaskCache.get(key);
+    if (cached) return cached;
+
+    let needLow = Math.max(0, cLow);
+    let needHigh = Math.max(0, cHigh);
+    if (needLow + needHigh > groups.length) {
+      const ratio = groups.length / (needLow + needHigh);
+      needLow = Math.round(needLow * ratio);
+      needHigh = groups.length - needLow;
+    }
+
+    const totalAll = groups.reduce((s, g) => s + g.totW, 0);
+    const used = new Uint8Array(groups.length);
+    const acc = new Map<bigint, number>();
+    let totalProb = 0;
+
+    function walk(rLow: number, rHigh: number, remTot: number, curMask: bigint, curProb: number) {
+      if (rLow === 0 && rHigh === 0) {
+        acc.set(curMask, (acc.get(curMask) ?? 0) + curProb);
+        totalProb += curProb;
+        return;
+      }
+      if (remTot <= 0) return;
+      for (let i = 0; i < groups.length; i++) {
+        if (used[i]) continue;
+        const g = groups[i];
+        const nextRem = remTot - g.totW;
+        const nextMask = curMask | g.desMask;
+        if (rLow > 0 && g.lowW > 0) {
+          used[i] = 1;
+          walk(rLow - 1, rHigh, nextRem, nextMask, curProb * (g.lowW / remTot));
+          used[i] = 0;
+        }
+        if (rHigh > 0 && g.highW > 0) {
+          used[i] = 1;
+          walk(rLow, rHigh - 1, nextRem, nextMask, curProb * (g.highW / remTot));
+          used[i] = 0;
+        }
+      }
+    }
+
+    walk(needLow, needHigh, totalAll, 0n, 1);
+
+    if (totalProb <= 0) {
+      acc.clear();
+      function walkAny(rem: number, remTot: number, curMask: bigint, curProb: number) {
+        if (rem === 0) {
+          acc.set(curMask, (acc.get(curMask) ?? 0) + curProb);
+          totalProb += curProb;
+          return;
+        }
+        if (remTot <= 0) return;
+        for (let i = 0; i < groups.length; i++) {
+          if (used[i]) continue;
+          const g = groups[i];
+          used[i] = 1;
+          walkAny(rem - 1, remTot - g.totW, curMask | g.desMask, curProb * (g.totW / remTot));
+          used[i] = 0;
+        }
+      }
+      walkAny(needLow + needHigh, totalAll, 0n, 1);
+    }
+
+    const res =
+      totalProb > 0
+        ? [...acc].map(([mask, p]) => ({ mask, prob: p / totalProb }))
+        : ONE_ZERO_MASK;
+    plainDesMaskCache.set(key, res);
+    return res;
+  }
+
+  const desSingleCache = new Map<string, DesUnveilDist>();
+  const desStateCache = new Map<string, DesUnveilDist>();
+
+  function computeSingleUnveil(
     side: AffixSide,
     targetIdx: number,
     draws: number,
-    heldMask: number
-  ): number {
-    const key = `${side}:${targetIdx}:${draws}:${heldMask}`;
-    const cached = desHitCache.get(key);
-    if (cached !== undefined) return cached;
+    detTargets: number,
+    effDesMask: bigint
+  ): DesUnveilDist {
+    const key = `${side}:${targetIdx}:${draws}:${detTargets}:${effDesMask}`;
+    const cached = desSingleCache.get(key);
+    if (cached) return cached;
 
-    const blocked = new Set<string>();
+    const detBlocked = new Set<string>();
     for (const t of targets) {
-      if ((heldMask & (1 << t.idx)) !== 0 && !t.isDesecrated) {
-        for (const g of t.blockedGroups) blocked.add(g);
+      if ((detTargets & (1 << t.idx)) !== 0) {
+        for (const g of t.blockedGroups) detBlocked.add(g);
       }
     }
 
     const src = (side === 'P' ? pool.desecratedPrefixes : pool.desecratedSuffixes).filter(
-      (m) => !m.groups.some((g) => blocked.has(g))
+      (m) => (modSharedMask(m) & effDesMask) === 0n && !m.groups.some((g) => detBlocked.has(g))
     );
-    if (src.length === 0) {
-      desHitCache.set(key, 0);
-      return 0;
+    const totW = src.reduce((s, m) => s + m.weight, 0);
+    const k = Math.min(draws, src.length);
+    if (src.length === 0 || totW <= 0 || k <= 0) {
+      const empty: DesUnveilDist = { hitProb: 0, missByJams: [{ jams: -1, prob: 1 }] };
+      desSingleCache.set(key, empty);
+      return empty;
     }
 
     const tIds = targets[targetIdx].matchingIds;
-    const k = Math.min(draws, src.length);
 
     // The chance of missing from here on depends only on which modifiers are gone, not on their order.
     const memo = new Map<number, number>();
     function missProb(drawn: number, remDraws: number, remWeight: number): number {
-      if (remDraws === 0) return 1;
+      if (remDraws === 0 || remWeight <= 0) return 1;
       const known = memo.get(drawn);
       if (known !== undefined) return known;
       let p = 0;
@@ -381,10 +551,111 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
       return p;
     }
 
-    const totW = src.reduce((s, m) => s + m.weight, 0);
-    const hitP = 1 - missProb(0, k, totW);
-    desHitCache.set(key, hitP);
-    return hitP;
+    const missAcc = new Map<number, number>();
+    let missTotal = 0;
+    for (let i = 0; i < src.length; i++) {
+      if (tIds.has(src[i].id)) continue;
+      const term = (src[i].weight / totW) * missProb(2 ** i, k - 1, totW - src[i].weight);
+      if (term <= 0) continue;
+      missTotal += term;
+      const jams = desJams(src[i]);
+      missAcc.set(jams, (missAcc.get(jams) ?? 0) + term);
+    }
+
+    const hitProb = Math.max(0, 1 - missTotal);
+    const res: DesUnveilDist = {
+      hitProb,
+      missByJams: [...missAcc].map(([jams, prob]) => ({ jams, prob })),
+    };
+    desSingleCache.set(key, res);
+    return res;
+  }
+
+  function getDesUnveilDist(
+    side: AffixSide,
+    targetIdx: number,
+    draws: number,
+    heldMask: number,
+    st?: LevelCState
+  ): DesUnveilDist {
+    const blk = st ? st.blk : 0;
+    let detTargets = 0;
+    for (const t of targets) {
+      const bit = 1 << t.idx;
+      if (
+        ((heldMask & bit) !== 0 && !t.isDesecrated) ||
+        ((blk & bit) !== 0 && (!t.isDesecrated || t.blockedGroups.size === 1))
+      ) {
+        detTargets |= bit;
+      }
+    }
+
+    let pLowP = st ? st.lowP : 0;
+    let pHighP = st ? st.highP : 0;
+    let pLowS = st ? st.lowS : 0;
+    let pHighS = st ? st.highS : 0;
+    if (st) {
+      for (const t of targets) {
+        if ((st.blk & (1 << t.idx)) === 0) continue;
+        if (blockerSide[t.idx] === 'P') {
+          if (blockerIsLow[t.idx]) pLowP = Math.max(0, pLowP - 1);
+          else pHighP = Math.max(0, pHighP - 1);
+        } else {
+          if (blockerIsLow[t.idx]) pLowS = Math.max(0, pLowS - 1);
+          else pHighS = Math.max(0, pHighS - 1);
+        }
+      }
+      const abyssSide = desJunkOf(st.desSlot)?.side;
+      if (abyssSide === 'P') {
+        if (desJunkIsLow) pLowP = Math.max(0, pLowP - 1);
+        else pHighP = Math.max(0, pHighP - 1);
+      } else if (abyssSide === 'S') {
+        if (desJunkIsLow) pLowS = Math.max(0, pLowS - 1);
+        else pHighS = Math.max(0, pHighS - 1);
+      }
+    }
+
+    const key = `${side}:${targetIdx}:${draws}:${detTargets}:${pLowP}:${pHighP}:${pLowS}:${pHighS}`;
+    const cached = desStateCache.get(key);
+    if (cached) return cached;
+
+    const sideMask = sideDesSharedMask[side];
+    const distP = plainDesMaskDist('P', pLowP, pHighP);
+    const distS = plainDesMaskDist('S', pLowS, pHighS);
+    const combinedMasks = new Map<bigint, number>();
+    for (const dp of distP) {
+      for (const ds of distS) {
+        const effMask = (dp.mask | ds.mask) & sideMask;
+        combinedMasks.set(effMask, (combinedMasks.get(effMask) ?? 0) + dp.prob * ds.prob);
+      }
+    }
+
+    let hitProb = 0;
+    const missAcc = new Map<number, number>();
+    for (const [effDesMask, maskProb] of combinedMasks) {
+      const sub = computeSingleUnveil(side, targetIdx, draws, detTargets, effDesMask);
+      hitProb += maskProb * sub.hitProb;
+      for (const { jams, prob } of sub.missByJams) {
+        missAcc.set(jams, (missAcc.get(jams) ?? 0) + maskProb * prob);
+      }
+    }
+
+    const res: DesUnveilDist = {
+      hitProb,
+      missByJams: [...missAcc].map(([jams, prob]) => ({ jams, prob })),
+    };
+    desStateCache.set(key, res);
+    return res;
+  }
+
+  function getDesUnveilHitProb(
+    side: AffixSide,
+    targetIdx: number,
+    draws: number,
+    heldMask: number,
+    st?: LevelCState
+  ): number {
+    return getDesUnveilDist(side, targetIdx, draws, heldMask, st).hitProb;
   }
 
   function isGroupBlockedByHeld(targetIdx: number, mask: number): boolean {
@@ -399,6 +670,37 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
     return false;
   }
 
+  let magicStart: ResolvedMagicStart | null = null;
+  if (goal.magicStart) {
+    const prefixMod = pool.prefixes.find((m) => m.id === goal.magicStart!.prefixModId);
+    if (!prefixMod) {
+      throw new AppError({ code: 'magicModNotInPool', side: 'P', baseName: pool.base.name, ilvl: pool.ilvl });
+    }
+    const suffixMod = pool.suffixes.find((m) => m.id === goal.magicStart!.suffixModId);
+    if (!suffixMod) {
+      throw new AppError({ code: 'magicModNotInPool', side: 'S', baseName: pool.base.name, ilvl: pool.ilvl });
+    }
+    if (prefixMod.groups.some((g) => suffixMod.groups.includes(g))) {
+      throw new AppError({ code: 'magicModsClash' });
+    }
+    let state: LevelCState = { ...startStateC(), rarity: 1 };
+    const clsCtx = { targets, blockerSide, blockerIsLow, whittleRefReq };
+    for (const mod of [prefixMod, suffixMod] as const) {
+      const cls = classifyMagicMod(clsCtx, mod);
+      if (cls.kind === 'target') {
+        state = { ...state, mask: state.mask | (1 << cls.targetIdx) };
+      } else if (cls.kind === 'blocker') {
+        state = {
+          ...addJunk(state, mod.side, blockerIsLow[cls.targetIdx], 1),
+          blk: state.blk | (1 << cls.targetIdx),
+        };
+      } else {
+        state = addJunk(state, mod.side, cls.kind === 'low', 1);
+      }
+    }
+    magicStart = { state, prefixMod, suffixMod, salvage: Boolean(goal.magicStart.salvage) };
+  }
+
   return {
     goal,
     pool,
@@ -411,10 +713,11 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
     blockerSide,
     blockerIsLow,
     desJunkIsLow,
+    magicStart,
     canRollWithMinLevel,
     getRollDist,
     desJams,
-    getDesJunkSplit,
+    getDesUnveilDist,
     getDesUnveilHitProb,
     isGroupBlockedByHeld,
   };
@@ -544,18 +847,19 @@ export function enumerateActionsC(
   /** Reveal `draws` abyss modifiers on one side, taking the target if it shows up. */
   const unveilOutcomes = (base: LevelCState, side: AffixSide, draws: number, targetIdx: number): RawOutcome[] => {
     const out: RawOutcome[] = [];
-    const hitP = ctx.getDesUnveilHitProb(side, targetIdx, draws, base.mask);
-    if (hitP > 0) {
+    const { hitProb, missByJams } = ctx.getDesUnveilDist(side, targetIdx, draws, base.mask, base);
+    if (hitProb > 0) {
       out.push({
         state: { ...base, mask: base.mask | (1 << targetIdx), desSlot: side === 'P' ? 1 : 2 },
-        prob: hitP,
+        prob: hitProb,
       });
     }
-    const missP = 1 - hitP;
-    if (missP > 0) {
+    if (missByJams.length > 0) {
       const missed = addJunk(base, side, ctx.desJunkIsLow, 1);
-      for (const { jams, share } of ctx.getDesJunkSplit(side, base.mask | base.blk)) {
-        out.push({ state: { ...missed, desSlot: desJunkCode(side, jams) }, prob: missP * share });
+      for (const { jams, prob } of missByJams) {
+        if (prob > 0) {
+          out.push({ state: { ...missed, desSlot: desJunkCode(side, jams) }, prob });
+        }
       }
     }
     return out;
@@ -692,10 +996,11 @@ export function enumerateActionsC(
   }
 
   const c = getStateCountsC(st, targets);
+  const restartState = ctx.magicStart?.salvage ? ctx.magicStart.state : startStateC();
   actions.push({
     action: 'RESTART',
     isRestart: true,
-    transitions: [{ state: startStateC(), key: 'S', prob: 1 }],
+    transitions: [{ state: restartState, key: stateKeyC(restartState), prob: 1 }],
   });
 
   // The junk locked in for good keeps a target out, so nothing but a new base helps.
@@ -721,6 +1026,10 @@ export function enumerateActionsC(
       }
     }
     if (mech.core_orbs) pushAction('ANNUL', getRemovals(st, 'ALL'));
+    if (mech.omens) {
+      pushAction('OMEN_SINISTRAL_ANNUL', getRemovals(st, 'P'));
+      pushAction('OMEN_DEXTRAL_ANNUL', getRemovals(st, 'S'));
+    }
     return actions;
   }
 
@@ -785,25 +1094,36 @@ export function enumerateActionsC(
     }
   }
 
-  if (mech.fracture && c.total >= 4 && st.fracId === -1) {
-    const fracOut: RawOutcome[] = [];
+  if (mech.fracture && st.fracId === -1) {
+    // PoE2 1.0.0: Fracturing Orbs require >= 4 fracturable (non-desecrated) modifiers and cannot hit desecrated mods.
+    let fracturableTargets = 0;
     for (let i = 0; i < targets.length; i++) {
-      if ((st.mask & (1 << i)) !== 0) {
-        fracOut.push({ state: { ...st, fracId: i }, prob: 1 / c.total });
-      }
+      if ((st.mask & (1 << i)) !== 0 && !targets[i].isDesecrated) fracturableTargets++;
     }
-    // Locking junk that blocks a target, or abyss junk that fills the only abyss slot, ends the base.
-    const { plain } = splitJunk(st);
-    let dead = c.otherP + c.otherS;
-    for (const isLow of [false, true]) {
-      for (const side of ['P', 'S'] as const) {
-        const count = plain[junkField(side, isLow)];
-        dead -= count;
-        fracOut.push({ state: { ...st, fracId: fracJunkCode(side, isLow) }, prob: count / c.total });
+    const { plain, removableAbyssSide } = splitJunk(st);
+    const plainSum = plain.lowP + plain.highP + plain.lowS + plain.highS;
+    const dead = c.otherP + c.otherS - (removableAbyssSide ? 1 : 0) - plainSum;
+    const fracturable = fracturableTargets + plainSum + dead;
+    if (fracturable >= 4) {
+      const fracOut: RawOutcome[] = [];
+      for (let i = 0; i < targets.length; i++) {
+        if ((st.mask & (1 << i)) !== 0 && !targets[i].isDesecrated) {
+          fracOut.push({ state: { ...st, fracId: i }, prob: 1 / fracturable });
+        }
       }
+      for (const isLow of [false, true]) {
+        for (const side of ['P', 'S'] as const) {
+          const count = plain[junkField(side, isLow)];
+          if (count > 0) {
+            fracOut.push({ state: { ...st, fracId: fracJunkCode(side, isLow) }, prob: count / fracturable });
+          }
+        }
+      }
+      if (dead > 0) {
+        fracOut.push({ state: { ...st, fracId: FRAC_DEAD }, prob: dead / fracturable });
+      }
+      pushAction('FRACTURE', fracOut);
     }
-    fracOut.push({ state: { ...st, fracId: FRAC_DEAD }, prob: dead / c.total });
-    pushAction('FRACTURE', fracOut);
   }
 
   if (mech.desecration && st.desSlot === 0) {
