@@ -24,8 +24,8 @@ This skill checks the asynchronous interaction between the React planner UI and 
 
 ## Covered Code and Sync Commit
 
-- `src/App.tsx` — `Planner` solve `useEffect`, `trail`/`active`, `onLocale`, and the `App` session `key` that remounts `Planner` (`onReset`, `paste` import, and `hashchange` for Undo, back/forward and links), modelled as `RemountPlanner`. `"none"` in the model is any plan with nothing to solve: no base, no targets, `magicIncomplete`, or `nothingToMake`
-- `src/App.tsx` for `UndoHistory` — the 300 ms `replaceState` effect on `link`, `onReset`, `onPaste`, `onUndo`, `App` `go`, `canUndo`, and the `hashchange` listener
+- `src/App.tsx` — `Planner` solve `useEffect`, `trail`/`active`, `onLocale`, and the `App` session `key` that remounts `Planner` (`onReset`, `paste` import, and `popstate` for Undo, back/forward and links), modelled as `RemountPlanner`. `"none"` in the model is any plan with nothing to solve: no base, no targets, `magicIncomplete`, or `nothingToMake`
+- `src/App.tsx` for `UndoHistory` — the 300 ms `replaceState` effect on `link`, `onReset`, `onPaste`, `undo`, `App` `go`, `canUndo`, and the `popstate` listener
 - `src/solver/solver.worker.ts` — `self.onmessage` (`SOLVE` → `SOLVED` / `ERROR`)
 - `src/ui/nodes.tsx` — `Outcome` `onGo` click handler while `.kids.route.stale` is rendered
 - **Last confirmed sync commit:** `0d1db78d594148167735f72d9728f113bb107732`. Use a commit on `master`: PRs are squash-merged, so branch commits are missing from other clones.
@@ -62,13 +62,13 @@ At `f4ce0f496085252a46f9c17a8b25e32db333ff05`, TLC found two real bugs, both rep
 
 At `0d1db78d594148167735f72d9728f113bb107732`, no product bug was found, but the model had a hole: `ResetPlanner` required `plan # "none"` and an unprimed `Init` at once, so it never fired and every earlier pass said nothing about reset or paste. `RemountPlanner` replaces it, and `Init` now also starts on a non-empty plan, as a shared link does. All invariants hold (932 states generated, 108 distinct).
 
-**Open: `UndoHistory` fails on the current code.** Three invariants are broken, all seen in Chromium. Expect `check.sh` to exit 1 until `src/App.tsx` is fixed, and do not weaken the model.
+`UndoHistory` then found three bugs in Undo, all present since `ad15a00`:
 
-1. **`UndoStaysOnSite`** (since `ad15a00`): paste an item, then edit the plan back to what it was before. Undo moves to an entry with the same hash, so no `hashchange` fires, nothing changes and the button stays. Pressing it again leaves the site. Reproduced every time in the built app.
-2. **`UndoRestoresPlan`** (since `ad15a00`): press Undo within about 300 ms of the paste, reset or last edit. The browser moves back, the pending `replaceState` writes the new plan over the old entry, and only then does `hashchange` run. In a bare-page probe, 4 of 128 writes timed around `history.back()` landed in that gap.
-3. **`UndoIsNotIgnored`** (since `ad15a00`): the same pending `replaceState`, slightly earlier, cancels `history.back()` (3 of 128 in the probe).
+1. **`UndoStaysOnSite` failed:** Replace the plan ("Start over" or a paste), then edit it back to what it was. Undo moved to an entry with the same hash, so no `hashchange` fired and the button stayed. Pressing it again left the site. Reproduced every time in the built app.
+2. **`UndoRestoresPlan` failed:** Press Undo about 300 ms after a paste, reset or edit. The browser moved back, the pending `replaceState` wrote the new plan over the old entry, and only then did `hashchange` run. In a bare Chromium page, 4 of 128 writes timed around `history.back()` landed in that gap.
+3. **`UndoIsNotIgnored` failed:** The same write, slightly earlier, cancelled `history.back()` (3 of 128).
 
-All four invariants hold on a trial version of the model in which Undo writes the URL and cancels the timer before `history.back()`, and `popstate` replaces `hashchange`.
+**Fixed:** `undo` clears the timer and writes `link` before `history.back()`, and `App` listens to `popstate`, which fires together with the move and also between equal hashes. All invariants hold.
 
 ## Scope, Bounds, and Assumptions
 
@@ -87,7 +87,7 @@ All four invariants hold on a trial version of the model in which Undo writes th
 1. If you stop clearing `trail` in `worker.onmessage` (`SOLVED`) or `fail` (`ERROR`), drop `followPlan' = "none"` from `WorkerSolved` / `WorkerError`; TLC should then fail `FollowAlongMatchesRoute`.
 2. If `Planner` stops being remounted through its `key`, change `RemountPlanner` to keep whatever state survives.
 3. If you refactor from one-worker-per-change to a persistent worker, model a message queue and generation ID in `PlannerLifecycle.tla` — without them `DoneMatchesCurrentPlan`, `ErrorMatchesCurrentPlan`, and `IdleHasNoRoute` should fail.
-4. If you change `onLocale`, `App` `go`/`hashchange`, or `Outcome` clickability while `.stale`, update `SwitchLocale`, `RemountPlanner`, or `StartFollow` accordingly.
-5. If you change how the URL is written, `go`, `canUndo`, or the `hashchange` listener, update `UndoHistory.tla`.
+4. If you change `onLocale`, `App` `go`/`popstate`, or `Outcome` clickability while `.stale`, update `SwitchLocale`, `RemountPlanner`, or `StartFollow` accordingly.
+5. If you change how the URL is written, `go`, `undo`, `canUndo`, or the `popstate` listener, update `UndoHistory.tla`.
 6. After changing an action, run TLC with `-coverage 1` and check that it fires. `0:0` means it never does (expected only for `CrashedIdle` and `LeftSite`).
 7. Re-run `scripts/check.sh` and inspect with `/statechart`, then bump the sync commit hash above.

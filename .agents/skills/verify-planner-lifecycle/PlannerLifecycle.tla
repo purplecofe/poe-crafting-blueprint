@@ -149,7 +149,7 @@ SwitchLocale ==
 
 \* App changes session.id, the key of Planner, so React unmounts it (its cleanup clears the timer and
 \* terminates the Worker) and mounts a new one in the same step. Causes: "Start over" and a pasted item
-\* (onGo), and hashchange, which covers Undo, back/forward and a link opened in this tab.
+\* (onGo), and popstate, which covers Undo, back/forward and a link opened in this tab.
 RemountPlanner ==
   /\ ~crashed
   /\ plan' \in OptPlans
