@@ -111,6 +111,9 @@ describe('both languages describe the same route', () => {
       { code: 'tooManyTargets', max: 4, maxP: 2, maxS: 2 },
       { code: 'sidesOverfull', used: { P: 3, S: 0 }, maxP: 2, maxS: 2 },
       { code: 'targetNotInPool', target: 0, baseName: 'x', ilvl: 1 },
+      { code: 'magicModNotInPool', side: 'P', baseName: 'x', ilvl: 1 },
+      { code: 'magicModNotInPool', side: 'S', baseName: 'x', ilvl: 1 },
+      { code: 'magicModsClash' },
       { code: 'tooManyStates', max: 1 }, { code: 'unreachable' }, { code: 'badProbabilities', sum: 2 }, { code: 'notSolvedYet' }, { code: 'workerCrashed' },
     ];
     for (const locale of LOCALES) {

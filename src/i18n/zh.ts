@@ -89,6 +89,10 @@ function error(e: ErrorDetail, name: TargetName): string {
     case 'sidesOverfull': return `詞綴槽位超限：前綴 ${e.used.P}/${e.maxP}，後綴 ${e.used.S}/${e.maxS}。`;
     case 'targetNotInPool':
       return `目標「${name(e.target)}」在 ${e.baseName} (ilvl ${e.ilvl}) 詞綴池中無符合條件的詞綴（可能被基底標籤排除或等級不足）。`;
+    case 'magicModNotInPool':
+      return `起始藍裝的${SIDE[e.side]}在 ${e.baseName}（物品等級 ${e.ilvl}）詞綴池中不存在。`;
+    case 'magicModsClash':
+      return '起始藍裝的前綴與後綴屬於同一詞綴群組，無法並存。';
     case 'tooManyStates': return `狀態數超過上限 (${e.max})，請減少目標數量或檢查詞綴條件。`;
     case 'unreachable': return '這組詞綴在目前允許的做法下做不出來，請放寬做法或換一條詞綴。';
     case 'badProbabilities': return `轉移機率總和異常: ${e.sum}`;
@@ -147,6 +151,11 @@ export const zh = {
   unsolvable: '算不出做法',
   averageUses: (n: string) => `平均 ${n} 手`,
   solved: (uses: string, bases: string, unit: string) => `平均 *${uses}* 手做成，用掉 *${bases}* ${unit}白底`,
+  solvedMagicNoWhite: (uses: string, saved: string) => `從這件藍裝平均 *${uses}* 手做成，比白底省 *${saved}* 手`,
+  solvedMagicWithWhite: (uses: string, saved: string, bases: string, unit: string) =>
+    `從這件藍裝平均 *${uses}* 手做成，比白底省 *${saved}* 手，做壞平均補 *${bases}* ${unit}白底`,
+  solvedMagicDiscard: (uses: string, bases: string, unit: string) =>
+    `!這件藍裝不值得留（省 0 手）!，直接換白底平均 *${uses}* 手做成，用掉 *${bases}* ${unit}白底`,
 
   pickClass: '選一種',
   classGroups: '裝備大類',
@@ -201,6 +210,25 @@ export const zh = {
   noEssenceOnJewels: '珠寶不適用精髓',
   highestOrb: '通貨最高用到',
   itemLevel: '物品等級',
+
+  startWhite: '白裝',
+  itemState: (rarity: string, ilvl: number) => `${rarity}・物品等級 ${ilvl}`,
+  heldMods: '這件現在有的詞',
+  heldNone: '沒有',
+  heldHint: '全新的白裝不用填。手上是藍裝就點開來選。',
+  askHeldMod: (side: AffixSide) => `這件藍裝的${SIDE[side]}是？`,
+  yourTargets: '你的目標',
+  otherAffixes: '其他詞',
+  wantMods: '要做成',
+  addMods: '還想加上',
+  onItem: (tier: number) => `手上 T${tier}`,
+  onItemReplace: (tier: number, want: number) => `手上 T${tier}，要換成 T${want}${want > 1 ? ' 以上' : ''}`,
+  replaceWith: (want: number) => `要換成 T${want}${want > 1 ? ' 以上' : ''}`,
+  askMoreMods: '想要的詞這件都有了，再選還想加上的詞。',
+  exactTier: '藍裝詞綴階級',
+  magicRole: { blocker: '卡住目標同類詞', junk: '一般雜詞' },
+  magicBase: '起手藍裝',
+  askMagicMod: (side: AffixSide) => `再填上這件藍裝的${SIDE[side]}就能算。`,
 
   legend: { act: '黑色 操作', good: '綠色 好結果', plain: '白色 沒進展', alt: '橙色 變差', brick: '紅色 換底' },
   askItem: '想做哪件裝備？',

@@ -9,6 +9,8 @@ export type ErrorDetail =
   | { readonly code: 'tooManyTargets'; readonly max: number; readonly maxP: number; readonly maxS: number }
   | { readonly code: 'sidesOverfull'; readonly used: Readonly<Record<AffixSide, number>>; readonly maxP: number; readonly maxS: number }
   | { readonly code: 'targetNotInPool'; readonly target: number; readonly baseName: string; readonly ilvl: number }
+  | { readonly code: 'magicModNotInPool'; readonly side: AffixSide; readonly baseName: string; readonly ilvl: number }
+  | { readonly code: 'magicModsClash' }
   | { readonly code: 'tooManyStates'; readonly max: number }
   | { readonly code: 'unreachable' }
   | { readonly code: 'badProbabilities'; readonly sum: number }

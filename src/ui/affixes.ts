@@ -22,6 +22,14 @@ export interface Pick {
   readonly minReq: number;
 }
 
+export interface MagicPlan {
+  readonly prefixId: string | null;
+  readonly suffixId: string | null;
+}
+
+/** An item with no modifiers is a white base, not a Magic item waiting to be filled in. */
+export const heldMagic = (magic: MagicPlan | null) => (magic?.prefixId || magic?.suffixId ? magic : null);
+
 const NUM = String.raw`\(?[\d.]+(?:–[\d.]+)?\)?`;
 
 function nameZh(textZh: string): string {
@@ -109,6 +117,15 @@ export function clashWith(kind: AffixKind, chosen: readonly AffixKind[], profile
   return null;
 }
 
+export interface Held {
+  readonly kind: AffixKind;
+  readonly mod: ResolvedMod;
+}
+
+/** Whether a modifier already on the item can be a target of its own, next to the ones the player picked. */
+export const canKeep = (held: Held, picked: readonly AffixKind[], profile: ItemCategoryProfile) =>
+  clashWith(held.kind, picked, profile) === null;
+
 export function toTarget(kind: AffixKind, minReq: number): CraftingTargetSpec {
   return {
     id: kind.key,
@@ -143,4 +160,44 @@ export function carryPicks(
     }
   }
   return { kept, dropped };
+}
+
+/** Carry a starting Magic item's modifiers over to another base or item level, clearing any that no longer fit. */
+export function carryMagic(
+  magic: MagicPlan | null,
+  from: readonly AffixKind[],
+  to: readonly AffixKind[]
+): { magic: MagicPlan | null; dropped: AffixKind[] } {
+  if (!magic) return { magic: null, dropped: [] };
+  const findRoll = (kinds: readonly AffixKind[], side: AffixSide, modId: string) =>
+    kinds.find((k) => k.source === 'roll' && k.side === side && k.tiers.some((m) => m.id === modId));
+  const dropped: AffixKind[] = [];
+
+  let prefixId = magic.prefixId;
+  const pKind = prefixId ? findRoll(to, 'P', prefixId) : undefined;
+  if (prefixId && !pKind) {
+    const lost = findRoll(from, 'P', prefixId);
+    if (lost) dropped.push(lost);
+    prefixId = null;
+  }
+
+  let suffixId = magic.suffixId;
+  let sKind = suffixId ? findRoll(to, 'S', suffixId) : undefined;
+  if (suffixId && !sKind) {
+    const lost = findRoll(from, 'S', suffixId);
+    if (lost) dropped.push(lost);
+    suffixId = null;
+  }
+
+  if (prefixId && suffixId && pKind && sKind) {
+    const pMod = pKind.tiers.find((m) => m.id === prefixId)!;
+    const sMod = sKind.tiers.find((m) => m.id === suffixId)!;
+    if (pMod.groups.some((g) => sMod.groups.includes(g))) {
+      dropped.push(sKind);
+      suffixId = null;
+      sKind = undefined;
+    }
+  }
+
+  return { magic: { prefixId, suffixId }, dropped };
 }
