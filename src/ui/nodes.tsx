@@ -1,11 +1,11 @@
-import { Fragment, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { getEssenceIconPath, getFallbackAssetUrl, getPrimaryAssetUrl } from '../data/assets';
-import type { AffixSide, WeaponBase } from '../data/types';
+import type { AffixSide, ResolvedMod, WeaponBase } from '../data/types';
 import { useWords, type Messages } from '../i18n';
 import type { TargetName } from '../i18n/zh';
 import { getEssenceNameZh } from '../rules/mechanicsRegistry';
 import type { RouteOutcome, RouteSituation, RouteStep } from '../solver/routeMap';
-import { accepted, defaultMinReq, essenceFor, matchesSearch, rollChance, type AffixKind, type Pick } from './affixes';
+import { accepted, defaultMinReq, essenceFor, matchesSearch, overlaps, rollChance, type AffixKind, type Pick } from './affixes';
 
 export const pct = (p: number) => {
   const v = p * 100;
@@ -125,10 +125,12 @@ export function AffixPicker({ kinds, side, chosen, blocked, itemClass, onAdd }: 
   );
 }
 
-export function Picked({ kind, pick, itemClass, onTier, onRemove }: {
+export function Picked({ kind, pick, itemClass, held, onTier, onRemove }: {
   kind: AffixKind;
   pick: Pick;
   itemClass: string;
+  /** The tier of it already on the player's item. Taking that off the item is what removes this target. */
+  held: ResolvedMod | null;
   onTier: (minReq: number) => void;
   onRemove: () => void;
 }) {
@@ -136,11 +138,16 @@ export function Picked({ kind, pick, itemClass, onTier, onRemove }: {
   const label = kind.label[locale];
   const ok = accepted(kind, pick.minReq);
   const lowest = textOf(ok[ok.length - 1]);
-  const ess = essenceFor(kind, pick.minReq, itemClass);
+  const heldTier = held ? kind.tiers.findIndex((t) => t.id === held.id) + 1 : 0;
+  const met = held !== null && held.requiredLevel >= pick.minReq;
+  const ess = met ? null : essenceFor(kind, pick.minReq, itemClass);
   return (
     <div className="n picked">
-      <button className="x" onClick={onRemove} aria-label={m.remove(label)}>✕</button>
+      {!held && <button className="x" onClick={onRemove} aria-label={m.remove(label)}>✕</button>}
       <b>{label}</b>
+      {held && (
+        <span className={`role ${met ? 'hit' : 'blocker'}`}>{met ? m.onItem(heldTier) : m.onItemReplace(heldTier, ok.length)}</span>
+      )}
       {kind.tiers.length > 1 && (
         <div className="tiers" role="group" aria-label={m.lowestTier}>
           {kind.tiers.map((t, i) => (
@@ -158,6 +165,107 @@ export function Picked({ kind, pick, itemClass, onTier, onRemove }: {
       )}
       <span className="range">{ok.length > 1 ? m.atLeast(lowest) : lowest}</span>
       {ess && <span className="ess"><Img path={getEssenceIconPath(ess.name)} />{m.essenceGuarantees(nameOf(essence(ess.name)))}</span>}
+    </div>
+  );
+}
+
+/** Why a held modifier is in the way. `replaceWith` is the lowest tier wanted instead of the one held. */
+export type MagicAffixRole = 'blocker' | 'junk' | { readonly replaceWith: number };
+
+/** Picks a modifier the player's item already has. Targets come first: they are the usual reason to keep a Magic item. */
+export function MagicAffixPicker({ kinds, side, targets, otherMagicKind, onPick, onClose }: {
+  kinds: readonly AffixKind[];
+  side: AffixSide;
+  targets: readonly AffixKind[];
+  otherMagicKind: AffixKind | null;
+  onPick: (k: AffixKind) => void;
+  onClose: () => void;
+}) {
+  const { locale, m, textOf } = useWords();
+  const [q, setQ] = useState('');
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => box.current?.focus({ preventScroll: true }), []);
+  const list = kinds.filter((k) => k.source === 'roll' && k.side === side && matchesSearch(k, q, locale));
+  const groups = [
+    { title: m.yourTargets, list: list.filter((k) => targets.includes(k)) },
+    { title: m.otherAffixes, list: list.filter((k) => !targets.includes(k)) },
+  ].filter((g) => g.list.length > 0);
+  return (
+    <div
+      className="magic-picker"
+      ref={box}
+      tabIndex={-1}
+      role="group"
+      aria-label={m.askHeldMod(side)}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') onClose();
+      }}
+    >
+      <div className="tools">
+        <b>{m.askHeldMod(side)}</b>
+        <input type="search" placeholder={m.findAffix(side)} aria-label={m.findAffix(side)} value={q} onChange={(e) => setQ(e.target.value)} />
+        <button className="chip" onClick={onClose}>{m.close}</button>
+      </div>
+      {groups.map((g) => (
+        <Fragment key={g.title}>
+          <small>{g.title}</small>
+          <ul>
+            {g.list.map((k) => {
+              const why = otherMagicKind && overlaps(k, otherMagicKind) ? m.sameGroup(otherMagicKind.label[locale]) : null;
+              return (
+                <li key={k.key}>
+                  <button disabled={!!why} onClick={() => onPick(k)} title={textOf(k.tiers[0])}>
+                    {k.label[locale]}
+                    {why && <small>{why}</small>}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </Fragment>
+      ))}
+      {groups.length === 0 && <p>{m.noAffixFound(side)}</p>}
+    </div>
+  );
+}
+
+/** A modifier already on the player's item. `role` is null while it is good enough to stay. */
+export function HeldMod({ side, kind, mod, role, onTier, onRemove }: {
+  side: AffixSide;
+  kind: AffixKind;
+  mod: ResolvedMod;
+  role: MagicAffixRole | null;
+  onTier: (modId: string) => void;
+  onRemove: () => void;
+}) {
+  const { locale, m, textOf } = useWords();
+  const label = kind.label[locale];
+  return (
+    <div className="held">
+      <button className="x" onClick={onRemove} aria-label={m.remove(label)}>✕</button>
+      <i className={side === 'P' ? 'pre' : 'suf'}>{m.side[side]}</i>
+      <b>{label}</b>
+      {kind.tiers.length > 1 && (
+        <div className="tiers" role="group" aria-label={m.exactTier}>
+          {kind.tiers.map((t, i) => (
+            <button
+              key={t.id}
+              className={t.id === mod.id ? 'on' : ''}
+              aria-pressed={t.id === mod.id}
+              title={textOf(t)}
+              onClick={() => onTier(t.id)}
+            >
+              T{i + 1}
+            </button>
+          ))}
+        </div>
+      )}
+      <span className="range">{textOf(mod)}</span>
+      {role && (
+        <span className={`role ${typeof role === 'string' ? role : 'blocker'}`}>
+          {typeof role === 'string' ? m.magicRole[role] : m.replaceWith(role.replaceWith)}
+        </span>
+      )}
     </div>
   );
 }
@@ -187,11 +295,12 @@ const TONE = { good: 'good', neutral: 'plain', loss: 'alt', brick: 'brick' } as 
 /** Below this many expected uses, most players finish without ever needing the move. */
 const RARE_USES = 0.5;
 
-function Outcome({ o, name, from, steps, onGo }: {
+function Outcome({ o, name, from, steps, restartTo, onGo }: {
   o: RouteOutcome;
   name: TargetName;
   from: string;
   steps: readonly RouteStep[];
+  restartTo: string | null;
   onGo: (to: string, from: string) => void;
 }) {
   const { m } = useWords();
@@ -210,14 +319,20 @@ function Outcome({ o, name, from, steps, onGo }: {
     </>
   );
   const cls = `n out ${TONE[o.tone]}`;
-  const to = { goal: null, restart: steps[0].situations[0].id, repeat: from, next: o.nextSituationId }[o.kind];
+  const to = {
+    goal: null,
+    restart: restartTo ?? steps[0]?.situations[0]?.id ?? null,
+    repeat: from,
+    next: o.nextSituationId,
+  }[o.kind];
   return to ? <button className={cls} onClick={() => onGo(to, from)}>{body}</button> : <div className={cls}>{body}</div>;
 }
 
-function Situation({ s, name, steps, active, onGo }: {
+function Situation({ s, name, steps, restartTo, active, onGo }: {
   s: RouteSituation;
   name: TargetName;
   steps: readonly RouteStep[];
+  restartTo: string | null;
   active: boolean;
   onGo: (to: string, from: string) => void;
 }) {
@@ -233,18 +348,24 @@ function Situation({ s, name, steps, active, onGo }: {
             </div>
           }
         >
-          {s.outcomes.map((o) => <Branch key={o.id} node={<Outcome o={o} name={name} from={s.id} steps={steps} onGo={onGo} />} />)}
+          {s.outcomes.map((o) => (
+            <Branch
+              key={o.id}
+              node={<Outcome o={o} name={name} from={s.id} steps={steps} restartTo={restartTo} onGo={onGo} />}
+            />
+          ))}
         </Branch>
       </Branch>
     </div>
   );
 }
 
-export function Step({ step, name, first, steps, shown, active, onMore, onGo }: {
+export function Step({ step, name, first, steps, restartTo, shown, active, onMore, onGo }: {
   step: RouteStep;
   name: TargetName;
   first: boolean;
   steps: readonly RouteStep[];
+  restartTo: string | null;
   shown: number;
   active: string | null;
   onMore: () => void;
@@ -269,7 +390,17 @@ export function Step({ step, name, first, steps, shown, active, onMore, onGo }: 
         </div>
       }
     >
-      {list.map((s) => <Situation key={s.id} s={s} name={name} steps={steps} active={s.id === active} onGo={onGo} />)}
+      {list.map((s) => (
+        <Situation
+          key={s.id}
+          s={s}
+          name={name}
+          steps={steps}
+          restartTo={restartTo}
+          active={s.id === active}
+          onGo={onGo}
+        />
+      ))}
       {rest.length > 0 && (
         <Branch
           node={

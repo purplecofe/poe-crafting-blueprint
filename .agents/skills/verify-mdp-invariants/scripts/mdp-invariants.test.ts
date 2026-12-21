@@ -71,8 +71,10 @@ function checkSolutionInvariants(graph: MdpGraph, sol: SolverSolution, label: st
   let tail = 0;
 
   for (let s = 0; s < n; s++) {
+    expect(Number.isFinite(sol.stepV[s]) && sol.stepV[s] >= -1e-4, `${label}: invalid stepV at state ${s}`).toBe(true);
     if (graph.isGoal[s]) {
       expect(sol.V[s], `${label}: goal state ${s} must have V=0`).toBe(0);
+      expect(sol.stepV[s], `${label}: goal state ${s} must have stepV=0`).toBe(0);
       reached[s] = 1;
       queue[tail++] = s;
       continue;
@@ -209,6 +211,44 @@ function buildGeneratedGoals(): CraftingGoal[] {
       enabledMechanisms: cfg.mechs,
       restartPenalty: 0,
       maxOrbTier: cfg.tier,
+    });
+  }
+
+  const bowPool = resolveWeaponPool(dataset, bowBaseId, 82, DEFAULT_COMMUNITY_OVERLAY);
+  const pMod = bowPool.prefixes[0];
+  const sMod = bowPool.suffixes.find((s) => !pMod.groups.some((g) => s.groups.includes(g)));
+  if (pMod && sMod) {
+    const magicTargets: CraftingGoal['targets'] = [
+      {
+        id: pMod.primaryGroup,
+        label: pMod.primaryGroup,
+        side: 'P',
+        group: pMod.primaryGroup,
+        minReq: Math.min(pMod.requiredLevel, 82),
+        isDesecrated: false,
+        isEssenceOnly: false,
+      },
+      {
+        id: sMod.primaryGroup,
+        label: sMod.primaryGroup,
+        side: 'S',
+        group: sMod.primaryGroup,
+        minReq: Math.min(sMod.requiredLevel, 82),
+        isDesecrated: false,
+        isEssenceOnly: false,
+      },
+    ];
+    goals.push({
+      id: 'bow_ilvl82_magic_fallback',
+      title: 'bow_ilvl82_magic_fallback',
+      description: 'generated magic-start invariant check goal (white fallback)',
+      baseId: bowBaseId,
+      ilvl: 82,
+      targets: magicTargets,
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+      maxOrbTier: 'perfect',
+      magicStart: { prefixModId: pMod.id, suffixModId: sMod.id },
     });
   }
   return goals;

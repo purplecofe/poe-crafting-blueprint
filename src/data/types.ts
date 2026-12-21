@@ -374,6 +374,12 @@ export interface CraftingTargetSpec {
   readonly essenceName?: string | null;
 }
 
+/** A Magic item to start from. When it cannot be saved, crafting goes on with free white bases. */
+export interface MagicStartSpec {
+  readonly prefixModId: string;
+  readonly suffixModId: string;
+}
+
 export interface CraftingGoal {
   readonly id: string;
   readonly title: string;
@@ -385,6 +391,7 @@ export interface CraftingGoal {
   readonly restartPenalty: number;
   /** Highest tiered core orb allowed (defaults to 'perfect'). */
   readonly maxOrbTier?: CurrencyTier;
+  readonly magicStart?: MagicStartSpec;
 }
 
 export interface ResolvedTarget {

@@ -64,7 +64,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
         lastCtx,
         lastGraph,
         lastSol.policyNames,
-        lastSol.expectedSteps,
+        lastSol.stepV[lastGraph.startId],
         {
           trials: msg.trials,
           seed: msg.seed,

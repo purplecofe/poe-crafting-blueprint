@@ -175,6 +175,14 @@ export function runConcreteMonteCarlo(
   const desP = compileSide(ctx.pool.desecratedPrefixes, 0);
   const desS = compileSide(ctx.pool.desecratedSuffixes, 1);
 
+  const magicSpec = ctx.goal.magicStart;
+  const hasMagicStart = Boolean(magicSpec);
+  const pStartIdx = magicSpec ? ctx.pool.prefixes.findIndex((m) => m.id === magicSpec.prefixModId) : -1;
+  const sStartIdx = magicSpec ? ctx.pool.suffixes.findIndex((m) => m.id === magicSpec.suffixModId) : -1;
+  if (magicSpec && (pStartIdx < 0 || sStartIdx < 0)) {
+    throw new Error(`Invalid magicStart mod IDs: ${magicSpec.prefixModId}, ${magicSpec.suffixModId}`);
+  }
+
   interface TierSubPool {
     readonly n: number;
     readonly total: number;
@@ -350,6 +358,12 @@ export function runConcreteMonteCarlo(
     }
   };
 
+  const seedMagicItem = () => {
+    rarity = 1;
+    addMod(P, pStartIdx, 0);
+    addMod(S, sStartIdx, 0);
+  };
+
   const removeSlot = (pos: number) => {
     const side = slotSide[pos];
     const isDesFlag = slotIsDes[pos];
@@ -490,6 +504,7 @@ export function runConcreteMonteCarlo(
 
   for (let tr = 0; tr < trials; tr++) {
     clearItem();
+    if (hasMagicStart) seedMagicItem();
     let steps = 0;
     let restarts = 0;
 
@@ -579,13 +594,19 @@ export function runConcreteMonteCarlo(
           break;
         }
         case 18: {
-          fracSlot = Math.floor(rng() * len);
-          const ti = slotTIdx[fracSlot];
-          fracCode = ti >= 0
+          let fc = 0;
+          for (let i = 0; i < len; i++) {
+            if (!slotIsDes[i]) candBuf[fc++] = i;
+          }
+          if (fc >= 4) {
+            fracSlot = candBuf[Math.floor(rng() * fc)];
+            const ti = slotTIdx[fracSlot];
+            fracCode = ti >= 0
               ? ti + 1
-              : slotBlocks[fracSlot] >= 0 || slotIsDes[fracSlot]
+              : slotBlocks[fracSlot] >= 0
                 ? 13
                 : (slotIsLow[fracSlot] ? 11 : 14) + slotSide[fracSlot];
+          }
           break;
         }
         case 19: runDesecrate(0, 3, arg); break;

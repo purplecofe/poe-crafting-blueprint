@@ -5,13 +5,16 @@ import {
   getItemProfile,
   MAX_ITEM_LEVEL,
   OPTIONAL_MECHANISMS,
+  type AffixSide,
   type CurrencyTier,
   type MechanismId,
   type WeaponBase,
   type WeaponDataset,
 } from '../data/types';
 import { DEFAULT_COMMUNITY_OVERLAY } from '../data/weightOverlay';
-import { accepted, buildKinds, clashWith, type AffixKind, type Pick } from './affixes';
+import { accepted, buildKinds, carryMagic, clashWith, type AffixKind, type MagicPlan, type Pick } from './affixes';
+
+export { carryMagic, type MagicPlan };
 
 /** Everything the player chose; enough to solve the same route again. */
 export interface Plan {
@@ -20,9 +23,17 @@ export interface Plan {
   readonly picks: readonly Pick[];
   readonly mechs: Readonly<Record<MechanismId, boolean>>;
   readonly orbTier: CurrencyTier;
+  readonly magic: MagicPlan | null;
 }
 
-export const DEFAULT_PLAN: Plan = { base: null, ilvl: 82, picks: [], mechs: ALL_MECHANISMS_ENABLED, orbTier: 'perfect' };
+export const DEFAULT_PLAN: Plan = {
+  base: null,
+  ilvl: 82,
+  picks: [],
+  mechs: ALL_MECHANISMS_ENABLED,
+  orbTier: 'perfect',
+  magic: null,
+};
 
 const ID_PREFIX = 'Metadata/';
 const isOrbTier = (s: string | null): s is CurrencyTier => CURRENCY_TIER_ORDER.some((t) => t === s);
@@ -42,6 +53,13 @@ export function planToHash(plan: Plan, kinds: readonly AffixKind[]): string {
   const off = OPTIONAL_MECHANISMS.filter((m) => !plan.mechs[m]);
   if (off.length) q.set('off', off.join(','));
   if (plan.orbTier !== DEFAULT_PLAN.orbTier) q.set('orb', plan.orbTier);
+  if (plan.magic !== null) {
+    const validRoll = (side: AffixSide, id: string | null) =>
+      id !== null && kinds.some((k) => k.source === 'roll' && k.side === side && k.tiers.some((m) => m.id === id));
+    const pId = validRoll('P', plan.magic.prefixId) ? plan.magic.prefixId : '';
+    const sId = validRoll('S', plan.magic.suffixId) ? plan.magic.suffixId : '';
+    q.set('blue', `${pId},${sId}`);
+  }
   return `#${q.toString().replace(/%2F/g, '/').replace(/%2C/g, ',').replace(/%3A/g, ':')}`;
 }
 
@@ -61,7 +79,8 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
 
   const level = Number(q.get('ilvl') ?? DEFAULT_PLAN.ilvl);
   const ilvl = Number.isInteger(level) && level >= 1 && level <= MAX_ITEM_LEVEL ? level : DEFAULT_PLAN.ilvl;
-  const kinds = buildKinds(resolveWeaponPool(data, base.id, ilvl, DEFAULT_COMMUNITY_OVERLAY));
+  const pool = resolveWeaponPool(data, base.id, ilvl, DEFAULT_COMMUNITY_OVERLAY);
+  const kinds = buildKinds(pool);
   const profile = getItemProfile(base.itemClass);
   const ids = q.get('mods')?.split(',').filter(Boolean) ?? [];
   const chosen: AffixKind[] = [];
@@ -73,13 +92,28 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
     picks.push({ key: kind.key, minReq: kind.tiers.find((m) => m.id === id)!.requiredLevel });
   }
 
+  let magic: MagicPlan | null = null;
+  let magicLost = 0;
+  const rawBlue = q.get('blue');
+  if (rawBlue !== null) {
+    const [rawP = '', rawS = ''] = rawBlue.split(',');
+    const pMod = rawP ? pool.prefixes.find((m) => m.id === rawP) : undefined;
+    let sMod = rawS ? pool.suffixes.find((m) => m.id === rawS) : undefined;
+    magicLost = (rawP && !pMod ? 1 : 0) + (rawS && !sMod ? 1 : 0);
+    if (pMod && sMod && pMod.groups.some((g) => sMod!.groups.includes(g))) {
+      sMod = undefined;
+      magicLost++;
+    }
+    magic = { prefixId: pMod?.id ?? null, suffixId: sMod?.id ?? null };
+  }
+
   const off = new Set(q.get('off')?.split(','));
   const mechs = { ...ALL_MECHANISMS_ENABLED };
   for (const m of OPTIONAL_MECHANISMS) mechs[m] = !off.has(m);
   const orb = q.get('orb');
-  const lost = ids.length - picks.length;
+  const lost = ids.length - picks.length + magicLost;
   return {
-    plan: { base, ilvl, picks, mechs, orbTier: isOrbTier(orb) ? orb : DEFAULT_PLAN.orbTier },
+    plan: { base, ilvl, picks, mechs, orbTier: isOrbTier(orb) ? orb : DEFAULT_PLAN.orbTier, magic },
     note: lost ? { code: 'affixesLost', count: lost } : null,
   };
 }

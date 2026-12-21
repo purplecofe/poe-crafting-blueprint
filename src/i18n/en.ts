@@ -87,6 +87,10 @@ function error(e: ErrorDetail, name: TargetName): string {
     case 'sidesOverfull': return `Too many modifiers: prefixes ${e.used.P}/${e.maxP}, suffixes ${e.used.S}/${e.maxS}.`;
     case 'targetNotInPool':
       return `"${name(e.target)}" cannot appear on ${e.baseName} at item level ${e.ilvl}. The base may exclude it, or the item level is too low.`;
+    case 'magicModNotInPool':
+      return `The starting Magic ${SIDE[e.side]} cannot appear on ${e.baseName} at item level ${e.ilvl}.`;
+    case 'magicModsClash':
+      return 'The starting Magic prefix and suffix belong to the same modifier group and cannot appear together.';
     case 'tooManyStates': return `This goal is too complex to solve (over ${e.max} states). Pick fewer modifiers.`;
     case 'unreachable': return 'The allowed methods cannot make this combination. Allow more methods or change a modifier.';
     case 'badProbabilities': return `Transition odds add up to ${e.sum} instead of 1.`;
@@ -144,6 +148,12 @@ export const en: Messages = {
   unsolvable: 'No route found',
   averageUses: (n) => `${count(n, 'use')} on average`,
   solved: (uses, bases) => `Takes *${uses}* currency ${noun(uses, 'use')} and *${bases}* white ${noun(bases, 'base')} on average`,
+  solvedMagicNoWhite: (uses, saved) =>
+    `From this Magic item, takes *${uses}* currency ${noun(uses, 'use')} on average, saving *${saved}* over a white base`,
+  solvedMagicWithWhite: (uses, saved, bases) =>
+    `From this Magic item, takes *${uses}* currency ${noun(uses, 'use')} on average, saving *${saved}* over a white base, plus *${bases}* backup white ${noun(bases, 'base')}`,
+  solvedMagicDiscard: (uses, bases) =>
+    `!Not worth keeping (saves 0 uses)! Start from a white base instead for *${uses}* currency ${noun(uses, 'use')} and *${bases}* white ${noun(bases, 'base')} on average`,
 
   pickClass: 'Pick a type',
   classGroups: 'Item categories',
@@ -188,6 +198,25 @@ export const en: Messages = {
   noEssenceOnJewels: 'Essences do not work on jewels',
   highestOrb: 'Best orbs to use',
   itemLevel: 'Item Level',
+
+  startWhite: 'White base',
+  itemState: (rarity, ilvl) => `${rarity}, item level ${ilvl}`,
+  heldMods: 'Already on this item',
+  heldNone: 'None',
+  heldHint: 'Leave these empty for a new white base. If you have a Magic item, pick its modifiers.',
+  askHeldMod: (side) => `Which ${SIDE[side]} does it have?`,
+  yourTargets: 'Your targets',
+  otherAffixes: 'Other modifiers',
+  wantMods: 'Craft into',
+  addMods: 'Still to add',
+  onItem: (tier) => `On item: T${tier}`,
+  onItemReplace: (tier, want) => `On item: T${tier}, replace with T${want}${want > 1 ? ' or better' : ''}`,
+  replaceWith: (want) => `Replace with T${want}${want > 1 ? ' or better' : ''}`,
+  askMoreMods: 'This item already has everything you want. Pick what else to add.',
+  exactTier: 'Modifier tier on item',
+  magicRole: { blocker: 'Blocks a target', junk: 'Junk modifier' },
+  magicBase: 'Starting Magic item',
+  askMagicMod: (side) => `Add the Magic item's ${SIDE[side]} to get a route.`,
 
   legend: { act: 'Black: do', good: 'Green: good', plain: 'White: no gain', alt: 'Orange: worse', brick: 'Red: new base' },
   askItem: 'What do you want to craft?',
