@@ -45,11 +45,8 @@ export function TopBar({ item, link, narrow, canUndo, onItem, onReset, onUndo, o
 
   const more = (
     <>
-      {canUndo && !item ? (
-        <button onClick={onUndo}>{m.undo}</button>
-      ) : (
-        <button disabled={!item} onClick={onReset}>{m.startOver}</button>
-      )}
+      {canUndo && <button onClick={onUndo}>{m.undo}</button>}
+      {(item || !canUndo) && <button disabled={!item} onClick={onReset}>{m.startOver}</button>}
       <button
         onClick={() => {
           if (HAS_POPOVER) menu.current?.hidePopover();

@@ -91,7 +91,8 @@ function readLine(raw: string): { keys: string[]; values: number[] } {
 }
 
 function findBase(data: WeaponDataset, text: string, head: readonly string[], implicits: ReadonlySet<string>, ilvl: number): WeaponBase | null {
-  // A Magic name runs affixes into the base name, so "Heavy Crown Mace" must not read as a helmet.
+  // A Magic name runs affixes into the base name, so "Heavy Crown Mace" must not read as a helmet. Without a
+  // known class only a whole line counts, so a "Ruby Charm" is not the jewel "Ruby".
   const cls = field(text, 'Item Class|物品種類') ?? '';
   const classes = CLASS_ALIASES[cls] ?? data.weaponClasses.filter((c) => [data.weaponClassMeta[c].name, data.weaponClassMeta[c].nameZh].includes(cls));
   const bases = classes.length ? data.bases.filter((b) => classes.includes(b.itemClass)) : data.bases;
@@ -100,7 +101,8 @@ function findBase(data: WeaponDataset, text: string, head: readonly string[], im
   for (const line of names.reverse()) {
     let best = 0;
     for (const b of bases) {
-      const len = Math.max(line.includes(b.name) ? b.name.length : 0, line.includes(b.nameZh) ? b.nameZh.length : 0);
+      const fits = (name: string) => (classes.length ? line.includes(name) : line === name);
+      const len = Math.max(fits(b.name) ? b.name.length : 0, fits(b.nameZh) ? b.nameZh.length : 0);
       if (len > best) [best, found] = [len, []];
       if (len === best && len > 0) found.push(b);
     }

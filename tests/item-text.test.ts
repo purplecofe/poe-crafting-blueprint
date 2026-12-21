@@ -108,6 +108,7 @@ describe('pasted item import', () => {
     expect(importItem(data, 'Item Class: Helmets\nRarity: Rare\nDoom Visor\nGreat Helmet\n--------\nItem Level: 70')).toEqual({ rejected: 'unknownBase' });
     const poe1Ring = 'Item Class: Rings\nRarity: Rare\nGale Loop\nRuby Ring\n--------\nRequirements:\nLevel: 55\n--------\nItem Level: 80\n--------\n+30% to Fire Resistance (implicit)\n--------\n+40 to maximum Life';
     expect(importItem(data, poe1Ring)).toEqual({ rejected: 'poe1' });
+    expect(importItem(data, 'Item Class: Charms\nRarity: Magic\nRuby Charm of the Owl\n--------\nItem Level: 80')).toEqual({ rejected: 'notEquipment' });
     for (const text of ['https://example.com/#base=x', 'hello\nworld', '']) expect(importItem(data, text)).toBeNull();
   });
 
