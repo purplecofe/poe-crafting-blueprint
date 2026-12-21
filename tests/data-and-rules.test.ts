@@ -250,6 +250,33 @@ describe('Layer B: Declarative action transition engine invariants', () => {
     expect(ctx.getDesUnveilHitProb('S', 2, 3, noJunk.mask)).toBeCloseTo(pNoJunk, 10);
   });
 
+  it('never unveils an abyss modifier that shares a group with a held target', () => {
+    const bowId = 'Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow7Endgame';
+    const pool = resolveWeaponPool(dataset, bowId, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const wanted = pool.desecratedSuffixes.find((m) => m.id === 'AbyssModBowSpearKurgalSuffixProjectileCriticalHitChanceFar')!;
+    const ctx = resolveGoalContext(pool, {
+      id: 'bow-des-held-group',
+      title: '',
+      description: '',
+      baseId: bowId,
+      ilvl: 82,
+      targets: [
+        { id: 'speed', label: 'speed', side: 'S', isDesecrated: false, group: 'IncreasedAttackSpeed', minReq: 1 },
+        { id: 'crit', label: 'crit', side: 'S', isDesecrated: true, group: wanted.primaryGroup, modId: wanted.id, minReq: 65 },
+      ],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+    });
+    const share = (open: typeof pool.desecratedSuffixes) => wanted.weight / open.reduce((sum, m) => sum + m.weight, 0);
+    const compatible = pool.desecratedSuffixes.filter((m) => !m.groups.includes('IncreasedAttackSpeed'));
+    expect(compatible.length).toBeLessThan(pool.desecratedSuffixes.length);
+
+    const empty: LevelCState = { rarity: 2, mask: 0, lowP: 0, highP: 0, lowS: 0, highS: 0, blk: 0, fracId: -1, desSlot: 0 };
+    const holding: LevelCState = { ...empty, mask: 1 };
+    expect(ctx.getDesUnveilHitProb('S', 1, 1, empty.mask, empty)).toBeCloseTo(share(pool.desecratedSuffixes), 10);
+    expect(ctx.getDesUnveilHitProb('S', 1, 1, holding.mask, holding)).toBeCloseTo(share(compatible), 10);
+  });
+
   it('enforces tiered orb minimum modifier levels accurately', () => {
     const preset = TEST_GOALS[0]; // phys_bow_4 (AtkSpeed T1-2 max req = 37, %Phys T1-2 min req = 73)
     const pool = resolveWeaponPool(dataset, preset.baseId, 82, DEFAULT_COMMUNITY_OVERLAY);
