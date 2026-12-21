@@ -147,7 +147,9 @@ function Planner({ data, canUndo, onReset, onLocale }: {
     let worker: Worker | null = null;
     const timer = setTimeout(() => {
       worker = new Worker(new URL('./solver/solver.worker.ts', import.meta.url), { type: 'module' });
+      // A follow-along trail names situations of the old route, so drop it whenever the route changes.
       const fail = (error: ErrorDetail) => {
+        setTrail([]);
         setSolved(null);
         setSolve({ status: 'error', error });
       };
@@ -155,6 +157,7 @@ function Planner({ data, canUndo, onReset, onLocale }: {
       worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
         if (e.data.type === 'ERROR') fail(e.data.error);
         if (e.data.type === 'SOLVED') {
+          setTrail([]);
           setSolved({ map: e.data.route, targets: chosen.map((c) => c.kind) });
           setShown({});
           setSolve({ status: 'done' });
@@ -305,7 +308,7 @@ function Planner({ data, canUndo, onReset, onLocale }: {
         }}
         onUndo={() => history.back()}
         onLocale={(next) => {
-          hold(active ? document.getElementById(`s-${active}`)!.querySelector('.n') : null);
+          hold(active ? (document.getElementById(`s-${active}`)?.querySelector('.n') ?? null) : null);
           onLocale(next);
         }}
       />
