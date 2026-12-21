@@ -87,6 +87,12 @@ describe('pasted item import', () => {
     }
   });
 
+  it('reads a Magic name whose affix runs into another class of base', () => {
+    const mace = imported('Item Class: One Hand Maces\nRarity: Magic\nHeavy Crown Mace of the Brute\n--------\nItem Level: 80\n--------\n+20 to Strength');
+    expect(mace.plan.base!.name).toBe('Crown Mace');
+    expect(mace.skipped).toEqual([]);
+  });
+
   it('reads an item the character cannot use', () => {
     const text = 'Item Class: Quivers\nRarity: Magic\nYou cannot use this item. Its stats will be ignored\n--------\nBroadhead Quiver of the Lynx\n--------\nItem Level: 80\n--------\n+32 to Dexterity\n--------\nCan only be equipped if you are wielding a Bow.';
     const result = imported(text);
@@ -100,6 +106,8 @@ describe('pasted item import', () => {
     expect(importItem(data, 'Item Class: Stackable Currency\nRarity: Currency\nDivine Orb')).toEqual({ rejected: 'notEquipment' });
     expect(importItem(data, '物品種類: 頭部\n稀有度: 傳奇\n星辰之冠\n--------\n物品等級: 80')).toEqual({ rejected: 'unique' });
     expect(importItem(data, 'Item Class: Helmets\nRarity: Rare\nDoom Visor\nGreat Helmet\n--------\nItem Level: 70')).toEqual({ rejected: 'unknownBase' });
+    const poe1Ring = 'Item Class: Rings\nRarity: Rare\nGale Loop\nRuby Ring\n--------\nRequirements:\nLevel: 55\n--------\nItem Level: 80\n--------\n+30% to Fire Resistance (implicit)\n--------\n+40 to maximum Life';
+    expect(importItem(data, poe1Ring)).toEqual({ rejected: 'poe1' });
     for (const text of ['https://example.com/#base=x', 'hello\nworld', '']) expect(importItem(data, text)).toBeNull();
   });
 

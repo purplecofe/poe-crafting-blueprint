@@ -37,6 +37,8 @@ const POE1_MARKERS = [
   /^(?:Sockets|插槽)\s*[:：].*\b[RGBWA]\b/m,
   /^(?:Shaper|Elder|Crusader|Redeemer|Hunter|Warlord|Searing Exarch|Eater of Worlds|Synthesised|Fractured) Item$/m,
   /^(?:塑者|尊師|聖戰|救贖|狩獵|督軍)之物$/m,
+  // PoE2 writes "Requires: Level 70, ..." on one line; PoE1 lists requirements under their own header.
+  /^Requirements:$/m,
 ];
 const RARITY: Readonly<Record<string, 'ok' | ItemRejection>> = {
   Normal: 'ok', Magic: 'ok', Rare: 'ok', 中: 'ok', 普通: 'ok', 魔法: 'ok', 稀有: 'ok', Unique: 'unique', 傳奇: 'unique',
@@ -89,11 +91,15 @@ function readLine(raw: string): { keys: string[]; values: number[] } {
 }
 
 function findBase(data: WeaponDataset, text: string, head: readonly string[], implicits: ReadonlySet<string>, ilvl: number): WeaponBase | null {
+  // A Magic name runs affixes into the base name, so "Heavy Crown Mace" must not read as a helmet.
+  const cls = field(text, 'Item Class|物品種類') ?? '';
+  const classes = CLASS_ALIASES[cls] ?? data.weaponClasses.filter((c) => [data.weaponClassMeta[c].name, data.weaponClassMeta[c].nameZh].includes(cls));
+  const bases = classes.length ? data.bases.filter((b) => classes.includes(b.itemClass)) : data.bases;
   const names = head.filter((l) => !/[:：]/.test(l)).map((l) => l.replace(QUALITY_PREFIX, ''));
   let found: WeaponBase[] = [];
   for (const line of names.reverse()) {
     let best = 0;
-    for (const b of data.bases) {
+    for (const b of bases) {
       const len = Math.max(line.includes(b.name) ? b.name.length : 0, line.includes(b.nameZh) ? b.nameZh.length : 0);
       if (len > best) [best, found] = [len, []];
       if (len === best && len > 0) found.push(b);
@@ -102,9 +108,7 @@ function findBase(data: WeaponDataset, text: string, head: readonly string[], im
   }
   if (found.length < 2) return found[0] ?? null;
 
-  // Bases sharing a name: item level, level requirement (mods do not raise it), class, implicit and unchanged base values.
-  const cls = field(text, 'Item Class|物品種類') ?? '';
-  const classes = CLASS_ALIASES[cls] ?? data.weaponClasses.filter((c) => [data.weaponClassMeta[c].name, data.weaponClassMeta[c].nameZh].includes(cls));
+  // Bases sharing a name: item level, level requirement (mods do not raise it), implicit and unchanged base values.
   const req = Number(/(?:Requires|需求)[^\n]*?(?:Level|等級)\s*[:：]?\s*(\d+)/.exec(text)?.[1] ?? /^等級\s*[:：]\s*(\d+)/m.exec(text)?.[1] ?? NaN);
   const plainNumbers = new Set(
     text.split('\n').filter((l) => /^[^:：]+[:：]\s*\d/.test(l) && !/\(augmented\)/.test(l)).flatMap((l) => l.match(/\d+(?:\.\d+)?/g)!.map(Number))
@@ -115,7 +119,7 @@ function findBase(data: WeaponDataset, text: string, head: readonly string[], im
     const p = b.properties ?? {};
     const stats = [p.physMin, p.physMax, p.armour, p.evasion, p.energyShield].filter((v) => v !== undefined);
     const implicit = [b.implicitEn, b.implicitZh].some((t) => t && compile(t).some((part) => implicits.has(part.key)));
-    return +(level === req) * 4 + +classes.includes(b.itemClass) * 2 + +implicit * 2 + +(stats.length > 0 && stats.every((v) => plainNumbers.has(v)));
+    return +(level === req) * 4 + +implicit * 2 + +(stats.length > 0 && stats.every((v) => plainNumbers.has(v)));
   };
   return found.reduce((a, b) => (score(b) > score(a) || (score(b) === score(a) && b.dropLevel > a.dropLevel) ? b : a));
 }
@@ -243,7 +247,8 @@ export function importItem(data: WeaponDataset, text: string): ItemImport | null
   const clean = text.replace(/\r/g, '').trim();
   if (!ITEM_HEADER.test(clean)) return null;
   if (POE1_MARKERS.some((re) => re.test(clean))) return { rejected: 'poe1' };
-  const rarity = RARITY[field(clean, 'Rarity|稀有度') ?? 'Rare'] ?? 'notEquipment';
+  const named = field(clean, 'Rarity|稀有度') ?? 'Rare';
+  const rarity = Object.hasOwn(RARITY, named) ? RARITY[named] : 'notEquipment';
   if (rarity !== 'ok') return { rejected: rarity };
 
   const sections = clean.split(/\n-{8}\n/).map((s) => s.split('\n').map((l) => l.trim()).filter(Boolean));

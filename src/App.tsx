@@ -620,7 +620,8 @@ export function App() {
   }, []);
   // The old plan stays in history, so going back undoes a reset or a pasted item.
   const go = useCallback((hash: string, note: PlanNote | null) => {
-    history.pushState(null, '', location.pathname + location.search + hash);
+    // The same plan twice would leave an entry that Undo cannot step out of.
+    if (hash !== location.hash) history.pushState(null, '', location.pathname + location.search + hash);
     setSession((s) => ({ id: s.id + 1, canUndo: true, note }));
   }, []);
 
