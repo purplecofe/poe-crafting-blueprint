@@ -335,17 +335,16 @@ describe('Layer B: Declarative action transition engine invariants', () => {
   it('resolves magicStart states for targets, blockers, low/high junk, and rejects invalid or clashing mods', () => {
     const preset = TEST_GOALS.find((g) => g.id === 'phys_bow_4')!;
     const pool = resolveWeaponPool(dataset, preset.baseId, 82, DEFAULT_COMMUNITY_OVERLAY);
-    const makeCtx = (prefixModId: string, suffixModId: string, salvage?: boolean) =>
+    const makeCtx = (prefixModId: string, suffixModId: string) =>
       resolveGoalContext(pool, {
         ...preset,
         enabledMechanisms: ALL_MECHANISMS_ENABLED,
         restartPenalty: 0,
-        magicStart: { prefixModId, suffixModId, salvage },
+        magicStart: { prefixModId, suffixModId },
       });
 
     const ctx2T = makeCtx('LocalIncreasedPhysicalDamagePercent7', 'GlobalProjectileSkillGemLevelWeapon5');
     expect(ctx2T.magicStart).not.toBeNull();
-    expect(ctx2T.magicStart!.salvage).toBe(false);
     expect(ctx2T.magicStart!.state).toEqual({
       rarity: 1,
       mask: (1 << 0) | (1 << 3),
@@ -360,8 +359,7 @@ describe('Layer B: Declarative action transition engine invariants', () => {
     expect(classifyMagicMod(ctx2T, ctx2T.magicStart!.prefixMod)).toEqual({ kind: 'target', targetIdx: 0 });
     expect(classifyMagicMod(ctx2T, ctx2T.magicStart!.suffixMod)).toEqual({ kind: 'target', targetIdx: 3 });
 
-    const ctxBlkLow = makeCtx('LocalIncreasedPhysicalDamagePercent6', 'LocalIncreasedCriticalStrikeChance1', true);
-    expect(ctxBlkLow.magicStart!.salvage).toBe(true);
+    const ctxBlkLow = makeCtx('LocalIncreasedPhysicalDamagePercent6', 'LocalIncreasedCriticalStrikeChance1');
     expect(ctxBlkLow.blockerIsLow[0]).toBe(false);
     expect(ctxBlkLow.magicStart!.state).toEqual({
       rarity: 1,
@@ -377,9 +375,9 @@ describe('Layer B: Declarative action transition engine invariants', () => {
     expect(classifyMagicMod(ctxBlkLow, ctxBlkLow.magicStart!.prefixMod)).toEqual({ kind: 'blocker', targetIdx: 0 });
     expect(classifyMagicMod(ctxBlkLow, ctxBlkLow.magicStart!.suffixMod)).toEqual({ kind: 'low' });
 
-    const salvageRestart = enumerateActionsC(ctxBlkLow.magicStart!.state, ctxBlkLow).find((a) => a.action === 'RESTART');
-    expect(salvageRestart?.transitions).toHaveLength(1);
-    expect(salvageRestart?.transitions[0].state).toEqual(ctxBlkLow.magicStart!.state);
+    const restart = enumerateActionsC(ctxBlkLow.magicStart!.state, ctxBlkLow).find((a) => a.action === 'RESTART');
+    expect(restart?.transitions).toHaveLength(1);
+    expect(restart?.transitions[0].state).toEqual(startStateC());
 
     const ctxHighJunk = makeCtx('LocalIncreasedPhysicalDamagePercent7', 'AdditionalArrowChance4');
     expect(ctxHighJunk.magicStart!.state).toEqual({

@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import { parseWeaponDataset, resolveWeaponPool } from '../../../../src/data/loader';
 import {
   ALL_MECHANISMS_ENABLED,
-  SALVAGE_RESTART_PENALTY,
   type CraftingGoal,
   type CurrencyTier,
   type EnabledMechanisms,
@@ -249,19 +248,7 @@ function buildGeneratedGoals(): CraftingGoal[] {
       enabledMechanisms: ALL_MECHANISMS_ENABLED,
       restartPenalty: 0,
       maxOrbTier: 'perfect',
-      magicStart: { prefixModId: pMod.id, suffixModId: sMod.id, salvage: false },
-    });
-    goals.push({
-      id: 'bow_ilvl82_magic_salvage',
-      title: 'bow_ilvl82_magic_salvage',
-      description: 'generated magic-start invariant check goal (salvage)',
-      baseId: bowBaseId,
-      ilvl: 82,
-      targets: magicTargets,
-      enabledMechanisms: ALL_MECHANISMS_ENABLED,
-      restartPenalty: SALVAGE_RESTART_PENALTY,
-      maxOrbTier: 'perfect',
-      magicStart: { prefixModId: pMod.id, suffixModId: sMod.id, salvage: true },
+      magicStart: { prefixModId: pMod.id, suffixModId: sMod.id },
     });
   }
   return goals;

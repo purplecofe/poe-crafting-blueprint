@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { resolveWeaponPool } from '../src/data/loader';
 import {
   ALL_MECHANISMS_ENABLED,
-  SALVAGE_RESTART_PENALTY,
   type CraftingGoal,
   type MagicStartSpec,
 } from '../src/data/types';
@@ -102,16 +101,14 @@ describe('Layer C: Exact Howard MDP + 50,000-trial concrete MC backtests', () =>
       magicStart: {
         prefixModId: 'LocalIncreasedPhysicalDamagePercent7',
         suffixModId: 'GlobalProjectileSkillGemLevelWeapon5',
-        salvage: false,
       },
     },
     {
-      id: 'magic_phys_bow_4_1t_junk_salvage',
+      id: 'magic_phys_bow_4_1t_junk_discarded',
       fixture: TEST_GOALS[0],
       magicStart: {
         prefixModId: 'LocalIncreasedPhysicalDamagePercent7',
         suffixModId: 'LocalIncreasedCriticalStrikeChance1',
-        salvage: true,
       },
     },
     {
@@ -139,7 +136,6 @@ describe('Layer C: Exact Howard MDP + 50,000-trial concrete MC backtests', () =>
       magicStart: {
         prefixModId: 'MovementVelocity6',
         suffixModId: 'FireResist1',
-        salvage: false,
       },
     },
   ];
@@ -150,7 +146,7 @@ describe('Layer C: Exact Howard MDP + 50,000-trial concrete MC backtests', () =>
       const goal: CraftingGoal = {
         ...mcCase.fixture,
         enabledMechanisms: ALL_MECHANISMS_ENABLED,
-        restartPenalty: mcCase.magicStart.salvage ? SALVAGE_RESTART_PENALTY : 0,
+        restartPenalty: 0,
         magicStart: mcCase.magicStart,
       };
       const pool = resolveWeaponPool(dataset, goal.baseId, goal.ilvl, DEFAULT_COMMUNITY_OVERLAY);

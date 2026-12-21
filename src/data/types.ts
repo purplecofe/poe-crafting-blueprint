@@ -374,13 +374,10 @@ export interface CraftingTargetSpec {
   readonly essenceName?: string | null;
 }
 
-export const SALVAGE_RESTART_PENALTY = 1_000_000;
-
+/** A Magic item to start from. When it cannot be saved, crafting goes on with free white bases. */
 export interface MagicStartSpec {
   readonly prefixModId: string;
   readonly suffixModId: string;
-  /** True: salvage only this Magic item (no white-base fallback). False/omitted: restart returns to a free white base. */
-  readonly salvage?: boolean;
 }
 
 export interface CraftingGoal {

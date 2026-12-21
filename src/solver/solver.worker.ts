@@ -2,7 +2,7 @@
 
 import { resolveWeaponPool } from '../data/loader';
 import { AppError, errorDetail, type ErrorDetail } from '../errors';
-import { SALVAGE_RESTART_PENALTY, type CraftingGoal, type SpawnWeightOverlay, type WeaponDataset } from '../data/types';
+import type { CraftingGoal, SpawnWeightOverlay, WeaponDataset } from '../data/types';
 import { resolveGoalContext, type ResolvedGoalContext } from '../rules/transitionEngine';
 import { solveMdp, type SolverSolution } from './howardSolver';
 import { buildMdpGraph, type MdpGraph } from './mdpGraph';
@@ -43,8 +43,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
       if (!graph.isGoal.includes(1)) {
         throw new AppError({ code: 'unreachable' });
       }
-      const restartPenalty = ctx.magicStart?.salvage ? SALVAGE_RESTART_PENALTY : msg.goal.restartPenalty;
-      const sol = solveMdp(graph, { restartPenalty });
+      const sol = solveMdp(graph, { restartPenalty: msg.goal.restartPenalty });
       // The low-weight-first baseline costs another linear solve and the UI never shows it.
       const model = extractPolicyGraph(graph, sol, null);
 

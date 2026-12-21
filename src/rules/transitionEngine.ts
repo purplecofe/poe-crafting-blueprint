@@ -31,7 +31,6 @@ export interface ResolvedMagicStart {
   readonly state: LevelCState;
   readonly prefixMod: ResolvedMod;
   readonly suffixMod: ResolvedMod;
-  readonly salvage: boolean;
 }
 
 export type MagicModClass =
@@ -698,7 +697,7 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
         state = addJunk(state, mod.side, cls.kind === 'low', 1);
       }
     }
-    magicStart = { state, prefixMod, suffixMod, salvage: Boolean(goal.magicStart.salvage) };
+    magicStart = { state, prefixMod, suffixMod };
   }
 
   return {
@@ -996,7 +995,7 @@ export function enumerateActionsC(
   }
 
   const c = getStateCountsC(st, targets);
-  const restartState = ctx.magicStart?.salvage ? ctx.magicStart.state : startStateC();
+  const restartState = startStateC();
   actions.push({
     action: 'RESTART',
     isRestart: true,

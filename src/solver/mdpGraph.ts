@@ -31,7 +31,7 @@ export interface MdpGraph {
 
 export function buildMdpGraph(ctx: ResolvedGoalContext, maxStates = 120000): MdpGraph {
   const t0 = performance.now();
-  const root = ctx.magicStart?.salvage ? ctx.magicStart.state : startStateC();
+  const root = startStateC();
   const rootKey = stateKeyC(root);
 
   const keyToId = new Map<string, number>();
@@ -40,7 +40,7 @@ export function buildMdpGraph(ctx: ResolvedGoalContext, maxStates = 120000): Mdp
   const isGoalArr: boolean[] = [isGoalStateC(root, ctx.fullMask)];
   keyToId.set(rootKey, 0);
 
-  if (ctx.magicStart && !ctx.magicStart.salvage) {
+  if (ctx.magicStart) {
     const magicKey = stateKeyC(ctx.magicStart.state);
     if (!keyToId.has(magicKey)) {
       keyToId.set(magicKey, states.length);

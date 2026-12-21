@@ -101,10 +101,8 @@ export interface RouteStep {
 }
 
 export interface MagicRouteInfo {
-  readonly whiteSteps: number | null;
+  readonly whiteSteps: number;
   readonly discardFirst: boolean;
-  readonly salvage: boolean;
-  readonly salvageBrickProb: number;
 }
 
 export interface RouteMap {
@@ -415,16 +413,7 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = 
       totalTime[s] = occB.time[s] + whiteBases * (occW.time[s] + timeOffset * occW.visits[s]);
     }
     bases = whiteBases;
-    magic = { whiteSteps: sol.stepV[0], discardFirst, salvage: false, salvageBrickProb: 0 };
-  } else if (ctx.magicStart?.salvage) {
-    const occ = occupancyFrom(graph, sol, 0);
-    const attempts = occ.finished > 0 ? 1 / occ.finished : 1;
-    for (let s = 0; s < graph.numStates; s++) {
-      totalVisits[s] = occ.visits[s] * attempts;
-      totalTime[s] = occ.time[s] * attempts;
-    }
-    bases = 0;
-    magic = { whiteSteps: null, discardFirst: false, salvage: true, salvageBrickProb: Math.max(0, 1 - occ.finished) };
+    magic = { whiteSteps: sol.stepV[0], discardFirst };
   } else {
     const occ = occupancyFrom(graph, sol, 0);
     bases = 1 / occ.finished;

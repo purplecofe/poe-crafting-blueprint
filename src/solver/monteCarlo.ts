@@ -177,7 +177,6 @@ export function runConcreteMonteCarlo(
 
   const magicSpec = ctx.goal.magicStart;
   const hasMagicStart = Boolean(magicSpec);
-  const salvageMagicStart = Boolean(magicSpec?.salvage);
   const pStartIdx = magicSpec ? ctx.pool.prefixes.findIndex((m) => m.id === magicSpec.prefixModId) : -1;
   const sStartIdx = magicSpec ? ctx.pool.suffixes.findIndex((m) => m.id === magicSpec.suffixModId) : -1;
   if (magicSpec && (pStartIdx < 0 || sStartIdx < 0)) {
@@ -527,7 +526,6 @@ export function runConcreteMonteCarlo(
       switch (code) {
         case 0:
           clearItem();
-          if (salvageMagicStart) seedMagicItem();
           restarts++;
           break;
         case 1:
