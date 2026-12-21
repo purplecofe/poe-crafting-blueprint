@@ -1,0 +1,635 @@
+{
+ "source": "poe-trade-extension ce5aaaa tradeItemToClipboardText over tests/fixtures/{pob-trade-items,fetch-items,poe1-fetch-items}.json; samples from Sidekick, Exiled-Exchange-2 and exile-appraiser issues",
+ "poe2": [
+  {
+   "text": "Item Class: Boots\nRarity: Rare\nSpirit Span\nCharmed Shoes\n--------\nQuality: +20% (augmented)\nEvasion Rating: 361 (augmented)\nEnergy Shield: 118 (augmented)\n--------\nSockets: S\n--------\nItem Level: 82\n--------\n5% increased Movement Speed (rune)\nBonded: 10% increased Cooldown Recovery Rate (rune)\n--------\nGrants Skill: Decompose (fractured)\n35% increased Movement Speed\n+46 to Evasion Rating\n+18 to maximum Energy Shield\n73% increased Evasion and Energy Shield\n18% increased Rarity of Items found\n+23 to Intelligence",
+   "mods": [
+    {
+     "name": "of Blood",
+     "side": "S",
+     "level": 65
+    },
+    {
+     "name": "Hellion's",
+     "side": "P",
+     "level": 82
+    },
+    {
+     "name": "Sylph's",
+     "side": "P",
+     "level": 33
+    },
+    {
+     "name": "Sylph's",
+     "side": "P",
+     "level": 33
+    },
+    {
+     "name": "Evanescent",
+     "side": "P",
+     "level": 54
+    },
+    {
+     "name": "of Archaeology",
+     "side": "S",
+     "level": 40
+    },
+    {
+     "name": "of the Philosopher",
+     "side": "S",
+     "level": 44
+    }
+   ]
+  },
+  {
+   "text": "Item Class: Body Armours\nRarity: Rare\nMorbid Shroud\nScale Mail\n--------\nArmour: 306 (augmented)\nEvasion Rating: 268 (augmented)\n--------\nItem Level: 82\n--------\n+200 to maximum Life (fractured)\n35% reduced Attribute Requirements (fractured)\n+142 to Armour\n+121 to Evasion Rating\n+17% to Lightning and Chaos Resistances (desecrated)",
+   "mods": [
+    {
+     "name": "Rapturous",
+     "side": "P",
+     "level": 75
+    },
+    {
+     "name": "of the Proficient",
+     "side": "S",
+     "level": 60
+    },
+    {
+     "name": "Adaptable",
+     "side": "P",
+     "level": 65
+    },
+    {
+     "name": "Adaptable",
+     "side": "P",
+     "level": 65
+    },
+    {
+     "name": "of Ulaman",
+     "side": "S",
+     "level": 65
+    }
+   ]
+  },
+  {
+   "text": "Item Class: Gloves\nRarity: Rare\nSpined Bracers\nSpined Bracers\n--------\nEvasion Rating: 79\n--------\nItem Level: 48",
+   "mods": []
+  },
+  {
+   "text": "Item Class: Boots\nRarity: Rare\nEntropy League\nLuxurious Slippers\n--------\nQuality: +20% (augmented)\nEnergy Shield: 381 (augmented)\n--------\nSockets: S\n--------\nItem Level: 83\n--------\n28% increased Armour, Evasion and Energy Shield (rune)\nBonded: +32 to maximum Life (rune)\nBonded: +32 to maximum Mana (rune)\n--------\nImmune to Chill (fractured)\n+50 to maximum Energy Shield\n99% increased Energy Shield\n+27% to Cold Resistance\n31% increased Energy Shield (desecrated)\n+55 to Stun Threshold (desecrated)\n60% increased effect of Socketed Augment Items (crafted)",
+   "mods": [
+    {
+     "name": "of Blood",
+     "side": "S",
+     "level": 65
+    },
+    {
+     "name": "Blazing",
+     "side": "P",
+     "level": 54
+    },
+    {
+     "name": "Unassailable",
+     "side": "P",
+     "level": 65
+    },
+    {
+     "name": "of the Walrus",
+     "side": "S",
+     "level": 50
+    },
+    {
+     "name": "Naga's",
+     "side": "P",
+     "level": 48
+    },
+    {
+     "name": "Naga's",
+     "side": "P",
+     "level": 48
+    },
+    {
+     "name": "of the Essence",
+     "side": "S",
+     "level": null
+    }
+   ]
+  },
+  {
+   "text": "Item Class: Quarterstaves\nRarity: Rare\nVictory Beam\nGraceful Quarterstaff\n--------\nPhysical Damage: 42-78\nElemental Damage: 51-77 (fire), 19-30 (cold), 3-90 (lightning)\nCritical Hit Chance: 17.40% (augmented)\nAttacks per Second: 1.35\n--------\nSockets: S\n--------\nItem Level: 62\n--------\nGain 1 Tailwind after expending a total of 10 Combo (implicit)\n--------\nAdds 51 to 77 Fire Damage\nAdds 19 to 30 Cold Damage\nAdds 3 to 90 Lightning Damage\n+3 to Level of all Melee Skills\nLeeches 6.21% of Physical Damage as Life\n45% increased Critical Hit Chance\n--------\nCorrupted",
+   "mods": [
+    {
+     "name": "Incinerating",
+     "side": "P",
+     "level": 60
+    },
+    {
+     "name": "Frigid",
+     "side": "P",
+     "level": 33
+    },
+    {
+     "name": "Arcing",
+     "side": "P",
+     "level": 54
+    },
+    {
+     "name": "of Conflict",
+     "side": "S",
+     "level": 36
+    },
+    {
+     "name": "of the Locust",
+     "side": "S",
+     "level": 21
+    },
+    {
+     "name": "of Calamity",
+     "side": "S",
+     "level": 44
+    }
+   ]
+  },
+  {
+   "text": "Item Class: Bows\nRarity: Rare\nGhoul Twine\nWarbow\n--------\nQuality: +40% (augmented)\nPhysical Damage: 108-181 (augmented)\nElemental Damage: 33-48 (fire), 2-55 (lightning)\nCritical Hit Chance: 5.00%\nAttacks per Second: 1.10\n--------\nSockets: S S S\n--------\nItem Level: 82\n--------\n36% increased Physical Damage (rune)\nBonded: 40% increased effect of Fully Broken Armour (rune)\n--------\n+20% to Maximum Quality (implicit)\n50% reduced Projectile Range (implicit)\n--------\nAdds 33 to 48 Fire Damage (fractured)\nLeeches 9.08% of Physical Damage as Life (fractured)\n32% increased Physical Damage\nAdds 2 to 55 Lightning Damage\n+65 to Accuracy Rating\n+4 to Level of all Projectile Skills",
+   "mods": [
+    {
+     "name": "Scorching",
+     "side": "P",
+     "level": 54
+    },
+    {
+     "name": "of the Vampire",
+     "side": "S",
+     "level": 65
+    },
+    {
+     "name": "Reaver's",
+     "side": "P",
+     "level": 23
+    },
+    {
+     "name": "Sparking",
+     "side": "P",
+     "level": 46
+    },
+    {
+     "name": "Reaver's",
+     "side": "P",
+     "level": 23
+    },
+    {
+     "name": "of the Sniper",
+     "side": "S",
+     "level": 81
+    }
+   ]
+  },
+  {
+   "text": "Item Class: Body Armours\nRarity: Rare\nHavoc Jack\nRuneforged Scholar's Raiment\n--------\nQuality: +20% (augmented)\nEnergy Shield: 169 (augmented)\nRunic Ward: 140 (augmented)\n--------\nSockets: S S\n--------\nItem Level: 65\n--------\n+150 to maximum Life (rune)\nBonded: +40 to maximum Life (rune)\nBonded: +40 to maximum Mana (rune)\n--------\n+28 to maximum Energy Shield\n+48 to Spirit\n+8 to Intelligence\n+19% to Fire Resistance\n+32% to Cold Resistance\n13 to 22 Physical Thorns damage",
+   "mods": [
+    {
+     "name": "Glittering",
+     "side": "P",
+     "level": 16
+    },
+    {
+     "name": "Countess'",
+     "side": "P",
+     "level": 54
+    },
+    {
+     "name": "of the Pupil",
+     "side": "S",
+     "level": null
+    },
+    {
+     "name": "of the Drake",
+     "side": "S",
+     "level": 24
+    },
+    {
+     "name": "of the Polar Bear",
+     "side": "S",
+     "level": 60
+    },
+    {
+     "name": "Barbed",
+     "side": "P",
+     "level": 19
+    }
+   ]
+  },
+  {
+   "text": "Item Class: Boots\nRarity: Rare\nDamnation Spur\nFeathered Sandals\n--------\nEnergy Shield: 41\n--------\nItem Level: 53\n--------\n20% increased Movement Speed\n+82 to maximum Life\n+18 to maximum Mana\n+21 to Intelligence\n9.6 Life Regeneration per second\n+31 to Stun Threshold",
+   "mods": [
+    {
+     "name": "Stallion's",
+     "side": "P",
+     "level": 33
+    },
+    {
+     "name": "Robust",
+     "side": "P",
+     "level": 38
+    },
+    {
+     "name": "Cobalt",
+     "side": "P",
+     "level": 6
+    },
+    {
+     "name": "of the Philosopher",
+     "side": "S",
+     "level": 44
+    },
+    {
+     "name": "of the Troll",
+     "side": "S",
+     "level": 35
+    },
+    {
+     "name": "of Stone Skin",
+     "side": "S",
+     "level": 15
+    }
+   ]
+  },
+  {
+   "text": "Item Class: Foci\nRarity: Rare\nDire Weaver\nSacred Focus\n--------\nEnergy Shield: 195 (augmented)\n--------\nItem Level: 76\n--------\n+83 to maximum Energy Shield\n19% increased Energy Shield\n+177 to maximum Mana\n58% increased Critical Hit Chance for Spells\n+32 to Intelligence\n+20% to Lightning Resistance",
+   "mods": [
+    {
+     "name": "Incandescent",
+     "side": "P",
+     "level": 70
+    },
+    {
+     "name": "Serene",
+     "side": "P",
+     "level": 16
+    },
+    {
+     "name": "Serene",
+     "side": "P",
+     "level": 16
+    },
+    {
+     "name": "Blue",
+     "side": "P",
+     "level": 70
+    },
+    {
+     "name": "of Ruin",
+     "side": "S",
+     "level": 59
+    },
+    {
+     "name": "of the Virtuoso",
+     "side": "S",
+     "level": 74
+    },
+    {
+     "name": "of the Storm",
+     "side": "S",
+     "level": 25
+    }
+   ]
+  },
+  {
+   "text": "Item Class: Crossbows\nRarity: Rare\nGlyph Core\nIntricate Crossbow\n--------\nPhysical Damage: 42-145 (augmented)\nCritical Hit Chance: 5.00%\nAttacks per Second: 1.65\nReload Time: 0.70\n--------\nItem Level: 73\n--------\n14% reduced Movement Speed Penalty from using Skills while moving (implicit)\n--------\n44% increased Physical Damage\n+89 to Accuracy Rating\n15% reduced Attribute Requirements\nLeeches 9.25% of Physical Damage as Life\nGain 22 Mana per enemy killed",
+   "mods": [
+    {
+     "name": "Mercenary's",
+     "side": "P",
+     "level": 38
+    },
+    {
+     "name": "Mercenary's",
+     "side": "P",
+     "level": 38
+    },
+    {
+     "name": "of the Worthy",
+     "side": "S",
+     "level": 24
+    },
+    {
+     "name": "of the Vampire",
+     "side": "S",
+     "level": 65
+    },
+    {
+     "name": "of Siphoning",
+     "side": "S",
+     "level": 56
+    }
+   ]
+  },
+  {
+   "text": "Item Class: Shields\nRarity: Rare\nSorrow Emblem\nPhalanx Tower Shield\n--------\nBlock chance: 26%\nArmour: 210 (augmented)\n--------\nItem Level: 69\n--------\n23% increased Armour\n+177 to maximum Life\n30% reduced Attribute Requirements\n+23 to Strength\n+24% to Cold Resistance\n+27 to Stun Threshold\n32 to 40 Physical Thorns damage",
+   "mods": [
+    {
+     "name": "Armadillo's",
+     "side": "P",
+     "level": 38
+    },
+    {
+     "name": "Fecund",
+     "side": "P",
+     "level": 65
+    },
+    {
+     "name": "of the Skilled",
+     "side": "S",
+     "level": 52
+    },
+    {
+     "name": "of the Gorilla",
+     "side": "S",
+     "level": 44
+    },
+    {
+     "name": "of the Yeti",
+     "side": "S",
+     "level": 38
+    },
+    {
+     "name": "Armadillo's",
+     "side": "P",
+     "level": 38
+    },
+    {
+     "name": "Pointed",
+     "side": "P",
+     "level": 38
+    }
+   ]
+  },
+  {
+   "text": "Item Class: Helmets\nRarity: Rare\nHavoc Keep\nSkycrown Tiara\n--------\nEnergy Shield: 167 (augmented)\n--------\nSockets: S S\n--------\nItem Level: 79\n--------\n13% increased Energy Shield\n+21 to Accuracy Rating\n+178 to maximum Life\n+8 to maximum Mana\n13% increased Rarity of Items found\n+31% to Lightning Resistance\n10% increased Light Radius\n73% increased Energy Shield (crafted)",
+   "mods": [
+    {
+     "name": "Imbued",
+     "side": "P",
+     "level": 8
+    },
+    {
+     "name": "of Light",
+     "side": "S",
+     "level": 15
+    },
+    {
+     "name": "Fecund",
+     "side": "P",
+     "level": 65
+    },
+    {
+     "name": "Imbued",
+     "side": "P",
+     "level": 8
+    },
+    {
+     "name": "of Raiding",
+     "side": "S",
+     "level": 24
+    },
+    {
+     "name": "of the Maelstrom",
+     "side": "S",
+     "level": 60
+    },
+    {
+     "name": "of Light",
+     "side": "S",
+     "level": 15
+    },
+    {
+     "name": "Dauntless",
+     "side": "P",
+     "level": 54
+    }
+   ]
+  },
+  {
+   "text": "Item Class: One Hand Maces\nRarity: Rare\nCarrion Roar\nMorning Star\n--------\nPhysical Damage: 34-51\nFire Damage: 22-37 (fire)\nCritical Hit Chance: 6.50%\nAttacks per Second: 1.35\n--------\nItem Level: 68\n--------\n18% chance to Sunder Fully Broken Armour on hit (implicit)\n--------\nAdds 22 to 37 Fire Damage\n56% increased Elemental Damage with Attacks\n25% reduced Attribute Requirements\n+16 to Strength\nGain 13 Life per enemy killed",
+   "mods": [
+    {
+     "name": "Flaming",
+     "side": "P",
+     "level": 46
+    },
+    {
+     "name": "Empowering",
+     "side": "P",
+     "level": 33
+    },
+    {
+     "name": "of the Talented",
+     "side": "S",
+     "level": 40
+    },
+    {
+     "name": "of the Bear",
+     "side": "S",
+     "level": 22
+    },
+    {
+     "name": "of Triumph",
+     "side": "S",
+     "level": 22
+    }
+   ]
+  },
+  {
+   "text": "Item Class: Two Hand Maces\nRarity: Rare\nVictory Thresher\nGiant Maul\n--------\nPhysical Damage: 104-156\nElemental Damage: 5-10 (fire), 4-59 (lightning)\nCritical Hit Chance: 5.00%\nAttacks per Second: 1.00\n--------\nItem Level: 69\n--------\nAdds 5 to 10 Fire Damage\nAdds 4 to 59 Lightning Damage\n+24 to Accuracy Rating\nLeeches 8.21% of Physical Damage as Life\n10% increased Light Radius",
+   "mods": [
+    {
+     "name": "Smouldering",
+     "side": "P",
+     "level": 8
+    },
+    {
+     "name": "Crackling",
+     "side": "P",
+     "level": 33
+    },
+    {
+     "name": "of Light",
+     "side": "S",
+     "level": 15
+    },
+    {
+     "name": "of the Lamprey",
+     "side": "S",
+     "level": 54
+    },
+    {
+     "name": "of Light",
+     "side": "S",
+     "level": 15
+    }
+   ]
+  },
+  {
+   "text": "Item Class: Boots\nRarity: Rare\nFate Track\nBulwark Greaves\n--------\nArmour: 244\n--------\nRequires: Level 65, 86 Str\n--------\nItem Level: 67\n--------\n10% increased Movement Speed\n+97 to maximum Life\n+28 to maximum Mana\n+24% of Armour also applies to Elemental Damage\n4.7 Life Regeneration per second\n+105 to Stun Threshold",
+   "mods": [
+    {
+     "name": "Runner's",
+     "side": "P",
+     "level": null
+    },
+    {
+     "name": "Robust",
+     "side": "P",
+     "level": 38
+    },
+    {
+     "name": "Azure",
+     "side": "P",
+     "level": 16
+    },
+    {
+     "name": "of Sheathing",
+     "side": "S",
+     "level": 16
+    },
+    {
+     "name": "of the Starfish",
+     "side": "S",
+     "level": 17
+    },
+    {
+     "name": "of Granite Skin",
+     "side": "S",
+     "level": 36
+    }
+   ]
+  },
+  {
+   "text": "Item Class: Helmets\nRarity: Rare\nGale Crown\nHeavy Crown\n--------\nArmour: 119 (augmented)\nEnergy Shield: 37 (augmented)\n--------\nRequires: Level 33, 21 Str, 21 Int\n--------\nItem Level: 47\n--------\n23% increased Armour and Energy Shield\n+53 to maximum Life\n20% reduced Attribute Requirements\n3.9 Life Regeneration per second",
+   "mods": [
+    {
+     "name": "Infixed",
+     "side": "P",
+     "level": 2
+    },
+    {
+     "name": "Stalwart",
+     "side": "P",
+     "level": 24
+    },
+    {
+     "name": "of the Apt",
+     "side": "S",
+     "level": 32
+    },
+    {
+     "name": "of the Flatworm",
+     "side": "S",
+     "level": 11
+    }
+   ]
+  },
+  {
+   "text": "Item Class: Bucklers\nRarity: Rare\nSpirit Watch\nOrnate Buckler\n--------\nBlock chance: 24% (augmented)\nEvasion Rating: 124\n--------\nRequires: Level 54, 53 Dex\n--------\nItem Level: 58\n--------\nGrants Skill: Parry\n--------\n21% increased Block chance\n+45 to maximum Life\n30% reduced Attribute Requirements\n+28% to Cold Resistance",
+   "mods": [
+    {
+     "name": "Unrelenting",
+     "side": "P",
+     "level": 33
+    },
+    {
+     "name": "Stalwart",
+     "side": "P",
+     "level": 24
+    },
+    {
+     "name": "of the Skilled",
+     "side": "S",
+     "level": 52
+    },
+    {
+     "name": "of the Walrus",
+     "side": "S",
+     "level": 50
+    }
+   ]
+  },
+  {
+   "text": "Item Class: Body Armours\nRarity: Rare\nHate Skin\nCleric Vestments\n--------\nArmour: 210 (augmented)\nEnergy Shield: 63 (augmented)\n--------\nRequires: Level 45, 41 Str, 41 Int\n--------\nItem Level: 59\n--------\n+15 to Armour\n+6 to maximum Energy Shield\n+126 to maximum Life\n+17% to Lightning Resistance\n45% reduced Ignite Duration on you\n11 to 22 Physical Thorns damage",
+   "mods": [
+    {
+     "name": "Blessed",
+     "side": "P",
+     "level": null
+    },
+    {
+     "name": "Blessed",
+     "side": "P",
+     "level": null
+    },
+    {
+     "name": "Virile",
+     "side": "P",
+     "level": 54
+    },
+    {
+     "name": "of the Storm",
+     "side": "S",
+     "level": 25
+    },
+    {
+     "name": "of Quashing",
+     "side": "S",
+     "level": 37
+    },
+    {
+     "name": "Barbed",
+     "side": "P",
+     "level": 19
+    }
+   ]
+  },
+  {
+   "text": "Item Class: Boots\nRarity: Rare\nBlight Stride\nBound Sandals\n--------\nEnergy Shield: 68\n--------\nRequires: Level 65, 86 Int\n--------\nItem Level: 68\n--------\n+113 to maximum Life\n+27 to Intelligence\n+22% to Lightning Resistance\n42% reduced Chill Duration on you",
+   "mods": [
+    {
+     "name": "Rotund",
+     "side": "P",
+     "level": 46
+    },
+    {
+     "name": "of the Sage",
+     "side": "S",
+     "level": 55
+    },
+    {
+     "name": "of the Thunderhead",
+     "side": "S",
+     "level": 37
+    },
+    {
+     "name": "of Fluidity",
+     "side": "S",
+     "level": 36
+    }
+   ]
+  }
+ ],
+ "poe1": [
+  "Item Class: Boots\nRarity: Rare\nBeast Pace\nTrapper Boots\n--------\nQuality: +7% (augmented)\nEvasion Rating: 130 (augmented)\nEnergy Shield: 28 (augmented)\n--------\nRequirements:\nLevel: 41\nDex: 40\nInt: 40\n--------\nSockets: B-R G\n--------\nItem Level: 69\n--------\n64% increased Evasion and Energy Shield\n+14% to Item Rarity\n25% increased Movement Speed\n80% chance to Avoid being Frozen (crafted)",
+  "Item Class: Wands\nRarity: Rare\nVengeance Spire\nDemon's Horn\n--------\nPhysical Damage: 44-82 (augmented)\nCritical Strike Chance: 8.00%\nAttacks per Second: 1.40\n--------\nRequirements:\nLevel: 56\nInt: 179\n--------\nSockets: G B\n--------\nItem Level: 60\n--------\n35% increased Spell Damage (implicit)\n--------\n43% increased Physical Damage (fractured)\n+2 to Level of Socketed Chaos Gems\n53% increased Mana Regeneration Rate\n28% increased Stun Duration on Enemies\n--------\nFractured Item",
+  "Item Class: One Hand Swords\nRarity: Rare\nDragon Skewer\nGemstone Sword\n--------\nPhysical Damage: 39-83\nElemental Damage: 37-76 (augmented)\nCritical Strike Chance: 5.00%\nAttacks per Second: 1.30\nWeapon Range: 1.1 metres\n--------\nRequirements:\nLevel: 56\nStr: 96\nDex: 96\n--------\nSockets: G-R-G\n--------\nItem Level: 70\n--------\n+400 to Accuracy Rating (implicit)\n--------\n+4% Chance to Block Attack Damage while Dual Wielding\nAdds 37 to 76 Cold Damage\n+9% to Fire Resistance\nGain 4 Mana per Enemy Killed\nGain 7% of Physical Damage as Extra Cold Damage\n--------\nShaper Item",
+  "Item Class: Utility Flasks\nRarity: Unique\nRotgut\nQuicksilver Flask\n--------\nLasts 9 (augmented) Seconds\nConsumes 56 of 60 Charges on use\nCurrently has 0 Charges\n40% increased Movement Speed\n--------\nRequirements:\nLevel: 40\n--------\nItem Level: 72\n--------\n50% chance to gain a Flask Charge when you deal a Critical Strike\n89% increased Charges per use\n50% increased Duration\nConsumes Frenzy Charges on use\nGain Onslaught for 2 seconds per Frenzy Charge consumed on use\n17% increased Movement Speed during Effect",
+  "Item Class: Amulets\nRarity: Rare\nVengeance Clasp\nCoral Amulet\n--------\nRequirements:\nLevel: 8\n--------\nItem Level: 15\n--------\nRegenerate 2.3 Life per second (implicit)\n--------\n+6 to all Attributes\nAdds 1 to 2 Cold Damage to Attacks\n+1 to maximum Energy Shield\n+7% to Cold Resistance\nVeiled Suffix",
+  "Item Class: Warstaves\nRarity: Unique\nCane of Kulemak\nSerpentine Staff\n--------\nQuality: +20% (augmented)\nPhysical Damage: 67-140 (augmented)\nCritical Strike Chance: 7.80%\nAttacks per Second: 1.25\nWeapon Range: 1.3 metres\n--------\nRequirements:\nLevel: 68\nStr: 85\nInt: 85\n--------\nSockets: B-B-B-G-B-B\n--------\nItem Level: 85\n--------\n+20% Chance to Block Attack Damage (implicit)\n--------\n62% increased Unveiled Modifier magnitudes\n+3 to Level of Socketed Support Gems\n+12% to Quality of Socketed Support Gems\n153% increased Chaos Damage\nChaos Skills have 48% increased Skill Effect Duration\n21% chance to deal Double Damage\n--------\n32% increased Spell Damage (crucible)\n20% increased maximum Mana (crucible)\n25% chance to Steal Power, Frenzy, and Endurance Charges on Hit (crucible)\n100% increased Endurance, Frenzy and Power Charge Duration (crucible)\n8% more Cast Speed (crucible)"
+ ],
+ "samples": {
+  "en-alt-robe": "Item Class: Body Armours\nRarity: Rare\nPain Guardian\nSacramental Robe\n--------\nQuality: +20% (augmented)\nEnergy Shield: 600 (augmented)\nRunic Ward: 30 (augmented)\n--------\nRequires: Level 75, 84 (augmented) Int\n--------\nSockets: S S \n--------\nItem Level: 79\n--------\n+25 to maximum Runic Ward (rune)\n18% increased Armour, Evasion and Energy Shield (rune)\n--------\n{ Implicit Modifier — Energy Shield }\n20(20-25)% increased Energy Shield Recharge Rate\n--------\n{ Desecrated Prefix Modifier \"Pope's\" (Tier: 1) — Life, Energy Shield }\n42(39-42)% increased Energy Shield\n+46(42-49) to maximum Life\n{ Prefix Modifier \"Archon's\" (Tier: 2) — Energy Shield }\n+24(21-25) to maximum Energy Shield\n37(33-38)% increased Energy Shield\n{ Prefix Modifier \"Scintillating\" (Tier: 3) — Energy Shield }\n+77(74-80) to maximum Energy Shield\n{ Suffix Modifier \"of the Starfish\" (Tier: 8) — Life }\n4.7(4.1-6) Life Regeneration per second\n{ Suffix Modifier \"of the Skilled\" (Tier: 2) }\n30% reduced Attribute Requirements\n{ Crafted Suffix Modifier \"of the Essence\" }\nHits against you have 43(40-50)% reduced Critical Damage Bonus",
+  "zh-alt-amulet": "物品種類: 項鍊\n稀有度: 稀有\n末日的 護心符\n惡兆護身符\n--------\n需求: 等級 59\n--------\n物品等級: 79\n--------\n{ 附魔 }\n配置飛沙入眼\n--------\n{ 固定詞綴 }\n允許-1條後綴\n--------\n賦予技能: 等級 18 影蔽防護\n--------\n{ 前綴 \"伯爵夫人的\"(階層：1) }\n+50(47-50)精魂\n{ 前綴 \"圍城的\"(階層：2) — 護甲 }\n增加43(39-44)%護甲值\n{ 前綴 \"教授的\"(階層：3) — 傷害,法術 }\n增加32(27-32)%法術傷害\n{ 後綴 \"幻影之\"(階層：1) — 能力 }\n+33(31-33)點敏捷\n{ 後綴 \"大猩猩之\"(階層：4) — 能力 }\n+22(21-24)點力量",
+  "zh-alt-tiara": "物品種類: 頭部\n稀有度: 稀有\nDusk Visage\nKamasan Tiara\n--------\n品質: +20% (augmented)\n能量護盾: 410 (augmented)\n--------\n需求: 等級 75, 107 智慧\n--------\n插槽: S \n--------\n物品等級: 82\n--------\n+10 點敏捷 (rune)\n--------\n{ 前綴 \"無法征服的\"(階層：2) — 能量護盾,防禦 }\n能量護盾增加 89(80-91)%\n{ 前綴 \"主教的\"(階層：3) — 能量護盾,生命,防禦 }\n能量護盾增加 30(27-32)%\n+26(26-32) 最大生命\n{ 前綴 \"熾烈的\"(階層：2) — 能量護盾,防禦 }\n+55(48-60) 最大能量護盾 (desecrated)\n{ 後綴 \"流亡之\"(階層：2) — 混沌,抗性 }\n混沌抗性 +23(20-23)%\n{ 後綴 \"艾菲吉之\"(階層：1) — 元素,閃電,抗性 }\n閃電抗性 +41(41-45)%\n{ 後綴 \"雪人之\"(階層：5) — 元素,冰冷,抗性 }\n冰冷抗性 +25(21-25)%",
+  "zh-alt-wand": "物品種類: 法杖\n稀有度: 稀有\n魔像 戰具\n骸骨法杖\n--------\n物品等級: 8\n--------\n賦予技能: 等級 3 骨之爆破\n--------\n{ 前綴 \"學徒的\"(階層：8) }\n21(20-23)%更多法術傷害\n{ 前綴 \"慘痛\"(階層：4) — 物理,法術,寶石 }\n+1全部物理法術技能等級\n{ 前綴 \"施放者的\"(階層：7) }\n9(9-10)%更多法術傷害\n+17(17-20)最大魔力\n{ 後綴 \"瞳孔之\"(階層：8) — 能力 }\n+8(5-8)點智慧",
+  "zh-magic-boots": "物品種類: 鞋子\n稀有度: 魔法\n攻不可破的之哈斯特絲克瑪便鞋\n--------\n能量護盾: 159 (augmented)\n--------\n需求: 等級 80, 108 (unmet) 智慧\n--------\n物品等級: 82\n--------\n增加 94%能量護盾\n+41% 冰冷抗性",
+  "zh-normal-spear": "物品種類: 長矛\n稀有度: 中\n卓越 潛獵長矛\n--------\n物理傷害: 47 到 79\n暴擊率: 5.00%\n每秒攻擊次數: 1.55\n--------\n需求: 等級 77, 50 力量, 127 (unmet) 敏捷\n--------\n插槽: S S \n--------\n物品等級: 80\n--------\n{ 固定詞綴 — 攻擊 }\n擊中時有21(15-25)%機率造成癱瘓\n--------\n賦予技能: 長矛投擲"
+ }
+}

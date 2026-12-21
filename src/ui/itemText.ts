@@ -1,0 +1,275 @@
+import { resolveWeaponPool } from '../data/loader';
+import { getItemProfile, MAX_ITEM_LEVEL, type ItemCategoryProfile, type ResolvedMod, type WeaponBase, type WeaponDataset } from '../data/types';
+import { DEFAULT_COMMUNITY_OVERLAY } from '../data/weightOverlay';
+import { buildKinds, clashWith, type AffixKind, type Pick } from './affixes';
+import { DEFAULT_PLAN, type Plan } from './planLink';
+
+export type ItemRejection = 'poe1' | 'unique' | 'notEquipment' | 'unknownBase';
+
+/** A pasted item as a white-base goal, or why it cannot be one. `skipped` holds modifier lines no affix explains. */
+export type ItemImport = { readonly plan: Plan; readonly skipped: readonly string[] } | { readonly rejected: ItemRejection };
+
+type Source = 'plain' | 'fractured' | 'desecrated' | 'crafted';
+type Range = readonly [number, number];
+type Part = { readonly key: string; readonly ranges: readonly Range[] };
+
+/** One modifier line of the item. `block` groups the lines under one Ctrl+Alt+C header. */
+interface Line {
+  readonly raw: string;
+  readonly keys: readonly string[];
+  readonly values: readonly number[];
+  readonly source: Source;
+  readonly block: number | null;
+  readonly blockName: string | null;
+}
+
+/** One affix tier explaining some lines, one line per part of its text. */
+interface Use {
+  readonly kind: AffixKind;
+  readonly mod: ResolvedMod;
+  readonly lines: readonly number[];
+  readonly ranges: readonly (readonly Range[])[];
+  readonly cost: number;
+}
+
+const ITEM_HEADER = /^(?:Item Class|Rarity|物品種類|稀有度)\s*[:：]/m;
+const POE1_MARKERS = [
+  /^(?:Sockets|插槽)\s*[:：].*\b[RGBWA]\b/m,
+  /^(?:Shaper|Elder|Crusader|Redeemer|Hunter|Warlord|Searing Exarch|Eater of Worlds|Synthesised|Fractured) Item$/m,
+  /^(?:塑者|尊師|聖戰|救贖|狩獵|督軍)之物$/m,
+  // PoE2 writes "Requires: Level 70, ..." on one line; PoE1 lists requirements under their own header.
+  /^Requirements:$/m,
+];
+const RARITY: Readonly<Record<string, 'ok' | ItemRejection>> = {
+  Normal: 'ok', Magic: 'ok', Rare: 'ok', 中: 'ok', 普通: 'ok', 魔法: 'ok', 稀有: 'ok', Unique: 'unique', 傳奇: 'unique',
+};
+/** In-game class names the dataset splits further. */
+const CLASS_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  Shields: ['TowerShield', 'Targe', 'CrestShield'],
+  盾: ['TowerShield', 'Targe', 'CrestShield'],
+};
+const QUALITY_PREFIX = /^(?:Superior|Exceptional|精良的|卓越)\s*/;
+const TAGGED = /\s*\((fractured|desecrated|crafted|[a-z]+)\)$/;
+const FOOTER = /^(?:Corrupted|Twice Corrupted|Mirrored|Unidentified|Sanctified|Split|已汙染|雙重汙染|已複製|未鑑定|已聖化)$/;
+const UNSCALABLE = /\s*—\s*(?:Unscalable Value|無法變動的值|無法使用的值)$/;
+const NUMBER = /\((-?\d+(?:\.\d+)?)[-–](-?\d+(?:\.\d+)?)\)|(-?\d+(?:\.\d+)?)/g;
+const SKIP_COST = 100;
+/** Two affixes adding up to one line also fit one affix each on two lines, which is the likelier reading. */
+const SUM_COST = 0.1;
+/** Tiers whose ranges overlap both fit; the lower one is a goal the pasted item surely meets. */
+const TIER_COST = 1e-6;
+const EPS = 1e-6;
+
+const field = (text: string, names: string) => new RegExp(`^(?:${names})\\s*[:：]\\s*(.+)$`, 'm').exec(text)?.[1].trim();
+const canonical = (s: string) => s.toLowerCase().replace(/\s+|點/g, '');
+
+/** "+(42-64) to Evasion Rating / +(16-21) to maximum Energy Shield" → one part per stat line. */
+function compile(text: string): Part[] {
+  return text.split(' / ').map((part) => {
+    const ranges: Range[] = [];
+    const key = part.replace(NUMBER, (_, a?: string, b?: string, n?: string) => {
+      ranges.push(n !== undefined ? [+n, +n] : [Math.min(+a!, +b!), Math.max(+a!, +b!)]);
+      return '#';
+    });
+    return { key: canonical(key), ranges };
+  });
+}
+
+/** "21(20-23)%更多法術傷害" → key and the rolled values; older Chinese wording puts the number last. */
+function readLine(raw: string): { keys: string[]; values: number[] } {
+  const values: number[] = [];
+  const key = canonical(
+    raw.replace(UNSCALABLE, '').replace(/(-?\d+(?:\.\d+)?)(?:\(-?[\d.]+[-–]-?[\d.]+\))?/g, (_, n: string) => {
+      values.push(+n);
+      return '#';
+    })
+  );
+  const keys = [key];
+  const moved = /^(.+?)(增加|減少|\+)(#%?)$/.exec(key);
+  if (moved) keys.push(moved[2] + moved[3] + moved[1]);
+  return { keys, values };
+}
+
+function findBase(data: WeaponDataset, text: string, head: readonly string[], implicits: ReadonlySet<string>, ilvl: number): WeaponBase | null {
+  // A Magic name runs affixes into the base name, so "Heavy Crown Mace" must not read as a helmet. Without a
+  // known class only a whole line counts, so a "Ruby Charm" is not the jewel "Ruby".
+  const cls = field(text, 'Item Class|物品種類') ?? '';
+  const classes = CLASS_ALIASES[cls] ?? data.weaponClasses.filter((c) => [data.weaponClassMeta[c].name, data.weaponClassMeta[c].nameZh].includes(cls));
+  const bases = classes.length ? data.bases.filter((b) => classes.includes(b.itemClass)) : data.bases;
+  const names = head.filter((l) => !/[:：]/.test(l)).map((l) => l.replace(QUALITY_PREFIX, ''));
+  let found: WeaponBase[] = [];
+  for (const line of names.reverse()) {
+    let best = 0;
+    for (const b of bases) {
+      const fits = (name: string) => (classes.length ? line.includes(name) : line === name);
+      const len = Math.max(fits(b.name) ? b.name.length : 0, fits(b.nameZh) ? b.nameZh.length : 0);
+      if (len > best) [best, found] = [len, []];
+      if (len === best && len > 0) found.push(b);
+    }
+    if (found.length) break;
+  }
+  if (found.length < 2) return found[0] ?? null;
+
+  // Bases sharing a name: item level, level requirement (mods do not raise it), implicit and unchanged base values.
+  const req = Number(/(?:Requires|需求)[^\n]*?(?:Level|等級)\s*[:：]?\s*(\d+)/.exec(text)?.[1] ?? /^等級\s*[:：]\s*(\d+)/m.exec(text)?.[1] ?? NaN);
+  const plainNumbers = new Set(
+    text.split('\n').filter((l) => /^[^:：]+[:：]\s*\d/.test(l) && !/\(augmented\)/.test(l)).flatMap((l) => l.match(/\d+(?:\.\d+)?/g)!.map(Number))
+  );
+  const score = (b: WeaponBase) => {
+    const level = b.requirements?.level ?? b.dropLevel;
+    if (level > req || b.dropLevel > ilvl) return -1;
+    const p = b.properties ?? {};
+    const stats = [p.physMin, p.physMax, p.armour, p.evasion, p.energyShield].filter((v) => v !== undefined);
+    const implicit = [b.implicitEn, b.implicitZh].some((t) => t && compile(t).some((part) => implicits.has(part.key)));
+    return +(level === req) * 4 + +implicit * 2 + +(stats.length > 0 && stats.every((v) => plainNumbers.has(v)));
+  };
+  return found.reduce((a, b) => (score(b) > score(a) || (score(b) === score(a) && b.dropLevel > a.dropLevel) ? b : a));
+}
+
+/** Modifier lines after the item level, with their source; implicit, rune and enchant lines go to `implicits`. */
+function readMods(sections: readonly string[][], implicits: Set<string>): Line[] {
+  const start = sections.findIndex((s) => s.some((l) => /^(?:Item Level|物品等級)\s*[:：]/.test(l)));
+  const advanced = sections.some((s) => s.some((l) => /^\{.*\}$/.test(l)));
+  const lines: Line[] = [];
+  let block: { id: number; side: boolean; source: Source; name: string | null } | null = null;
+  let blocks = 0;
+  for (const section of sections.slice(start < 0 ? 1 : start + 1)) {
+    block = null;
+    for (const raw of section) {
+      const header = /^\{\s*(.*?)\s*\}$/.exec(raw)?.[1];
+      if (header !== undefined) {
+        const source: Source = /Desecrated|褻瀆/.test(header) ? 'desecrated' : /Crafted|工藝/.test(header) ? 'crafted' : /Fractured|破裂/.test(header) ? 'fractured' : 'plain';
+        block = { id: blocks++, side: /Prefix|Suffix|前綴|後綴/.test(header), source, name: /["“]([^"”]+)["”]/.exec(header)?.[1] ?? null };
+        continue;
+      }
+      const tag = TAGGED.exec(raw)?.[1];
+      // Reminder text, footers, and help text such as a jewel's "Place into an allocated Jewel Socket…".
+      if (/^[(（].*[)）]$/.test(raw) || FOOTER.test(raw) || (!tag && /[.。]$/.test(raw))) continue;
+      const text = raw.replace(TAGGED, '');
+      if (tag === 'implicit' || (advanced && block && !block.side)) {
+        for (const k of readLine(text).keys) implicits.add(k);
+        continue;
+      }
+      if (advanced ? !block?.side : tag ? !['fractured', 'desecrated', 'crafted'].includes(tag) : /^[^:：]{1,30}[:：]\s/.test(raw)) continue;
+      const source = (['fractured', 'desecrated', 'crafted'] as const).find((s) => s === tag) ?? block?.source ?? 'plain';
+      lines.push({ raw, ...readLine(text), source, block: block?.id ?? null, blockName: block?.name ?? null });
+    }
+  }
+  return lines;
+}
+
+const ALLOWED: Readonly<Record<AffixKind['source'], readonly Source[]>> = {
+  roll: ['plain', 'fractured', 'desecrated', 'crafted'],
+  abyss: ['desecrated'],
+  essence: ['crafted'],
+};
+
+/** Every way one affix tier can explain lines of the item: each part of its text on a different line. */
+function usesFor(kinds: readonly AffixKind[], lines: readonly Line[]): Use[][] {
+  const byLine: Use[][] = lines.map(() => []);
+  for (const kind of kinds) {
+    for (const mod of kind.tiers) {
+      for (const text of [mod.text, mod.textZh]) {
+        if (!text) continue;
+        const parts = compile(text);
+        const options = parts.map((p) =>
+          lines.flatMap((l, i) => (l.keys.includes(p.key) && l.values.length === p.ranges.length && ALLOWED[kind.source].includes(l.source) ? [i] : []))
+        );
+        const combos = options.reduce<number[][]>((acc, opts) => acc.flatMap((c) => opts.filter((i) => !c.includes(i)).map((i) => [...c, i])), [[]]);
+        for (const combo of combos) {
+          const first = lines[combo[0]];
+          if (combo.some((i) => lines[i].source !== first.source || lines[i].block !== first.block)) continue;
+          // Ctrl+Alt+C puts each affix under its own header, so a use must cover its block exactly.
+          if (first.block !== null && lines.filter((l) => l.block === first.block).length !== combo.length) continue;
+          const named = first.blockName === null || first.blockName === mod.name || first.blockName === mod.nameZh;
+          const fallback = kind.source === 'roll' && (first.source === 'desecrated' || first.source === 'crafted');
+          const use = { kind, mod, lines: combo, ranges: parts.map((p) => p.ranges), cost: 1 + (named ? 0 : 0.01) + (fallback ? 0.001 : 0) + mod.requiredLevel * TIER_COST };
+          for (const i of combo) if (!byLine[i].some((u) => u.mod === mod && u.lines.join() === combo.join())) byLine[i].push(use);
+        }
+      }
+    }
+  }
+  return byLine;
+}
+
+/**
+ * The cheapest set of affixes whose rolls add up to every line. Ctrl+C sums lines of the same stat and splits
+ * hybrid affixes apart, so this searches rather than matching line by line. A line nothing explains costs more
+ * than any affix and is reported as skipped.
+ */
+function explain(lines: readonly Line[], byLine: readonly Use[][], profile: ItemCategoryProfile) {
+  const lo = lines.map((l) => l.values.map(() => 0));
+  const hi = lines.map((l) => l.values.map(() => 0));
+  const touched = lines.map(() => 0);
+  const chosen: Use[] = [];
+  const skipped = new Set<number>();
+  let best = { cost: Infinity, chosen: [] as Use[], skipped: [] as number[] };
+  const apply = (u: Use, sign: number) =>
+    u.lines.forEach((i, p) => {
+      touched[i] += sign;
+      u.ranges[p].forEach(([a, b], j) => {
+        lo[i][j] += sign * a;
+        hi[i][j] += sign * b;
+      });
+    });
+  const over = (i: number) => lines[i].values.some((v, j) => lo[i][j] > v + EPS);
+  const short = (i: number) => touched[i] === 0 || lines[i].values.some((v, j) => hi[i][j] < v - EPS);
+
+  const search = (cost: number) => {
+    if (cost >= best.cost) return;
+    const i = lines.findIndex((_, k) => !skipped.has(k) && short(k));
+    if (i < 0) {
+      best = { cost, chosen: [...chosen], skipped: [...skipped] };
+      return;
+    }
+    for (const u of byLine[i]) {
+      if (chosen.includes(u) || u.lines.some((k) => skipped.has(k))) continue;
+      if (clashWith(u.kind, chosen.map((c) => c.kind), profile)) continue;
+      const summed = u.lines.filter((k) => touched[k] > 0).length;
+      apply(u, 1);
+      if (!u.lines.some(over)) {
+        chosen.push(u);
+        search(cost + u.cost + summed * SUM_COST);
+        chosen.pop();
+      }
+      apply(u, -1);
+    }
+    if (touched[i] === 0) {
+      skipped.add(i);
+      search(cost + SKIP_COST);
+      skipped.delete(i);
+    }
+  };
+  search(0);
+  return best;
+}
+
+/** Null when the text is not an item at all, so ordinary pastes pass through untouched. */
+export function importItem(data: WeaponDataset, text: string): ItemImport | null {
+  const clean = text.replace(/\r/g, '').trim();
+  if (!ITEM_HEADER.test(clean)) return null;
+  if (POE1_MARKERS.some((re) => re.test(clean))) return { rejected: 'poe1' };
+  const named = field(clean, 'Rarity|稀有度') ?? 'Rare';
+  const rarity = Object.hasOwn(RARITY, named) ? RARITY[named] : 'notEquipment';
+  if (rarity !== 'ok') return { rejected: rarity };
+
+  const sections = clean.split(/\n-{8}\n/).map((s) => s.split('\n').map((l) => l.trim()).filter(Boolean));
+  const head = sections[0].some((l) => /cannot use this item|無法使用這項裝備/.test(l)) ? [...sections[0], ...(sections[1] ?? [])] : sections[0];
+  const implicits = new Set<string>();
+  const lines = readMods(sections, implicits);
+  const level = Number(field(clean, 'Item Level|物品等級'));
+  const ilvl = Number.isInteger(level) && level >= 1 ? Math.min(level, MAX_ITEM_LEVEL) : DEFAULT_PLAN.ilvl;
+  const base = findBase(data, clean, head, implicits, ilvl);
+  if (!base) {
+    const cls = field(clean, 'Item Class|物品種類');
+    const known = !cls || cls in CLASS_ALIASES || Object.values(data.weaponClassMeta).some((c) => c.name === cls || c.nameZh === cls);
+    return { rejected: known ? 'unknownBase' : 'notEquipment' };
+  }
+
+  const kinds = buildKinds(resolveWeaponPool(data, base.id, ilvl, DEFAULT_COMMUNITY_OVERLAY));
+  const { chosen, skipped } = explain(lines, usesFor(kinds, lines), getItemProfile(base.itemClass));
+  const picks: Pick[] = chosen
+    .sort((a, b) => Math.min(...a.lines) - Math.min(...b.lines))
+    .map((u) => ({ key: u.kind.key, minReq: u.mod.requiredLevel }));
+  return { plan: { ...DEFAULT_PLAN, base, ilvl, picks }, skipped: skipped.sort((a, b) => a - b).map((i) => lines[i].raw) };
+}
