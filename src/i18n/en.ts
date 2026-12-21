@@ -154,8 +154,6 @@ export const en: Messages = {
     `From this Magic item, takes *${uses}* currency ${noun(uses, 'use')} on average, saving *${saved}* over a white base, plus *${bases}* backup white ${noun(bases, 'base')}`,
   solvedMagicDiscard: (uses, bases) =>
     `!Not worth keeping (saves 0 uses)! Start from a white base instead for *${uses}* currency ${noun(uses, 'use')} and *${bases}* white ${noun(bases, 'base')} on average`,
-  solvedMagicSalvage: (uses, brickPct) =>
-    `Using only this Magic item takes *${uses}* currency ${noun(uses, 'use')} on average${brickPct ? ` (!${brickPct} chance to brick!)` : ''}`,
 
   pickClass: 'Pick a type',
   classGroups: 'Item categories',
@@ -209,15 +207,16 @@ export const en: Messages = {
   askHeldMod: (side) => `Which ${SIDE[side]} does it have?`,
   yourTargets: 'Your targets',
   otherAffixes: 'Other modifiers',
-  onFail: 'If it fails',
-  onFailWhite: 'Use a new white base',
-  onFailKeep: 'Keep to this item',
   wantMods: 'Craft into',
+  addMods: 'Still to add',
+  onItem: (tier) => `On item: T${tier}`,
+  onItemReplace: (tier, want) => `On item: T${tier}, replace with T${want}${want > 1 ? ' or better' : ''}`,
+  replaceWith: (want) => `Replace with T${want}${want > 1 ? ' or better' : ''}`,
+  askMoreMods: 'This item already has everything you want. Pick what else to add.',
   exactTier: 'Modifier tier on item',
-  magicRole: { hit: 'Target hit', blocker: 'Blocks a target', junk: 'Junk modifier' },
+  magicRole: { blocker: 'Blocks a target', junk: 'Junk modifier' },
   magicBase: 'Starting Magic item',
   askMagicMod: (side) => `Add the Magic item's ${SIDE[side]} to get a route.`,
-  salvageBricked: 'Item bricked',
 
   legend: { act: 'Black: do', good: 'Green: good', plain: 'White: no gain', alt: 'Orange: worse', brick: 'Red: new base' },
   askItem: 'What do you want to craft?',

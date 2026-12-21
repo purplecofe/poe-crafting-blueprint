@@ -25,7 +25,6 @@ export interface Pick {
 export interface MagicPlan {
   readonly prefixId: string | null;
   readonly suffixId: string | null;
-  readonly salvage: boolean;
 }
 
 /** An item with no modifiers is a white base, not a Magic item waiting to be filled in. */
@@ -118,6 +117,15 @@ export function clashWith(kind: AffixKind, chosen: readonly AffixKind[], profile
   return null;
 }
 
+export interface Held {
+  readonly kind: AffixKind;
+  readonly mod: ResolvedMod;
+}
+
+/** Whether a modifier already on the item can be a target of its own, next to the ones the player picked. */
+export const canKeep = (held: Held, picked: readonly AffixKind[], profile: ItemCategoryProfile) =>
+  clashWith(held.kind, picked, profile) === null;
+
 export function toTarget(kind: AffixKind, minReq: number): CraftingTargetSpec {
   return {
     id: kind.key,
@@ -191,5 +199,5 @@ export function carryMagic(
     }
   }
 
-  return { magic: { prefixId, suffixId, salvage: magic.salvage }, dropped };
+  return { magic: { prefixId, suffixId }, dropped };
 }

@@ -155,8 +155,6 @@ export const zh = {
     `從這件藍裝平均 *${uses}* 手做成，比白底省 *${saved}* 手，做壞平均補 *${bases}* ${unit}白底`,
   solvedMagicDiscard: (uses: string, bases: string, unit: string) =>
     `!這件藍裝不值得留（省 0 手）!，直接換白底平均 *${uses}* 手做成，用掉 *${bases}* ${unit}白底`,
-  solvedMagicSalvage: (uses: string, brickPct: string | null) =>
-    `只做這件藍裝，平均 *${uses}* 手做成${brickPct ? `，!有 ${brickPct} 機率報廢!` : ''}`,
 
   pickClass: '選一種',
   classGroups: '裝備大類',
@@ -210,15 +208,16 @@ export const zh = {
   askHeldMod: (side: AffixSide) => `這件藍裝的${SIDE[side]}是？`,
   yourTargets: '你的目標',
   otherAffixes: '其他詞',
-  onFail: '做壞了',
-  onFailWhite: '換白底重來',
-  onFailKeep: '只做這一件',
   wantMods: '要做成',
+  addMods: '還想加上',
+  onItem: (tier: number) => `手上 T${tier}`,
+  onItemReplace: (tier: number, want: number) => `手上 T${tier}，要換成 T${want}${want > 1 ? ' 以上' : ''}`,
+  replaceWith: (want: number) => `要換成 T${want}${want > 1 ? ' 以上' : ''}`,
+  askMoreMods: '想要的詞這件都有了，再選還想加上的詞。',
   exactTier: '藍裝詞綴階級',
-  magicRole: { hit: '已達目標', blocker: '卡住目標同類詞', junk: '一般雜詞' },
+  magicRole: { blocker: '卡住目標同類詞', junk: '一般雜詞' },
   magicBase: '起手藍裝',
   askMagicMod: (side: AffixSide) => `再填上這件藍裝的${SIDE[side]}就能算。`,
-  salvageBricked: '這件報廢',
 
   legend: { act: '黑色 操作', good: '綠色 好結果', plain: '白色 沒進展', alt: '橙色 變差', brick: '紅色 換底' },
   askItem: '想做哪件裝備？',

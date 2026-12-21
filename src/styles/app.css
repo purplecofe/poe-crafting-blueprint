@@ -179,6 +179,7 @@ input::placeholder { color: #aaa8a2; opacity: 1; }
 .magic-picker li button:not(:disabled):hover { background: #143f5c; }
 .magic-picker li button:disabled { color: #8b8984; }
 .role { display: inline-block; margin-top: 6px; padding: 2px 8px; border-radius: 7px; font-size: 13px; }
+.picked .role { display: block; width: fit-content; }
 .role.hit { background: #1c7a49; color: #fff; }
 .role.blocker { background: #a9560a; color: #fff; }
 .role.junk { background: #2a2a2d; color: #c39b78; }

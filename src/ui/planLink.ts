@@ -59,7 +59,6 @@ export function planToHash(plan: Plan, kinds: readonly AffixKind[]): string {
     const pId = validRoll('P', plan.magic.prefixId) ? plan.magic.prefixId : '';
     const sId = validRoll('S', plan.magic.suffixId) ? plan.magic.suffixId : '';
     q.set('blue', `${pId},${sId}`);
-    if (plan.magic.salvage) q.set('salvage', '1');
   }
   return `#${q.toString().replace(/%2F/g, '/').replace(/%2C/g, ',').replace(/%3A/g, ':')}`;
 }
@@ -105,7 +104,7 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
       sMod = undefined;
       magicLost++;
     }
-    magic = { prefixId: pMod?.id ?? null, suffixId: sMod?.id ?? null, salvage: q.get('salvage') === '1' };
+    magic = { prefixId: pMod?.id ?? null, suffixId: sMod?.id ?? null };
   }
 
   const off = new Set(q.get('off')?.split(','));
