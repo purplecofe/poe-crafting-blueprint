@@ -295,9 +295,8 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   const classBases = data.bases
     .filter((b) => b.itemClass === itemClass)
     .sort((a, b) => requiredLevelOf(b) - requiredLevelOf(a) || b.dropLevel - a.dropLevel || a.name.localeCompare(b.name));
-  const nonRuneBases = classBases.filter((b) => !b.isRuneforged && !/^Rune(forged|mastered) /.test(b.name));
   const presentArchetypes = classProfile?.hasDefenceFilter
-    ? DEFENCE_ORDER.filter((a) => nonRuneBases.some((b) => b.defenceArchetype === a))
+    ? DEFENCE_ORDER.filter((a) => classBases.some((b) => b.defenceArchetype === a))
     : [];
 
   // The full list and the short one shown first; which bases are short-listed depends on the class.
@@ -305,20 +304,16 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   let briefBases: readonly WeaponBase[];
   if (classProfile?.hasDefenceFilter && defFilter !== 'all') {
     fullBases = classBases.filter((b) => b.defenceArchetype === defFilter);
-    briefBases = nonRuneBases.filter((b) => b.defenceArchetype === defFilter);
+    briefBases = fullBases;
   } else if (classProfile?.hasDefenceFilter) {
-    briefBases = presentArchetypes.flatMap((arch) => nonRuneBases.filter((b) => b.defenceArchetype === arch).slice(0, 2));
+    briefBases = presentArchetypes.flatMap((arch) => classBases.filter((b) => b.defenceArchetype === arch).slice(0, 2));
   } else {
     const limit = itemClass === 'Amulet' || itemClass === 'Ring' ? 12 : 9;
-    briefBases = nonRuneBases.length <= 15 ? nonRuneBases : nonRuneBases.slice(0, limit);
+    briefBases = classBases.length <= 15 ? classBases : classBases.slice(0, limit);
   }
   const shownBases = allBases ? fullBases : briefBases;
   const unit = classProfile?.unitZh ?? '';
-  const [moreLabel, lessLabel] =
-    fullBases === classBases
-      ? [m.showAllBases(fullBases.length, unit), m.showTopBases]
-      : [m.showRuneforged(fullBases.length, unit), m.hideRuneforged];
-  const toggleBaseLabel = classProfile && fullBases.length > briefBases.length ? (allBases ? lessLabel : moreLabel) : null;
+  const toggleBaseLabel = classProfile && fullBases.length > briefBases.length ? (allBases ? m.showTopBases : m.showAllBases(fullBases.length, unit)) : null;
 
   const macroClasses = data.weaponClasses.filter(
     (c) => getItemProfile(c).macro === macro && data.bases.some((b) => b.itemClass === c)

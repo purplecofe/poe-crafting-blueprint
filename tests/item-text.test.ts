@@ -128,9 +128,9 @@ describe('pasted item import', () => {
     const shapes = (k: AffixKind) => k.tiers.flatMap((m) => [m.text, m.textZh ?? '']).flatMap((t) => t.split(' / ')).map((t) => t.replace(/\([^)]*\)|-?\d+(?:\.\d+)?|\s/g, ''));
 
     const shared = data.bases.filter((b) => data.bases.some((o) => o !== b && o.name === b.name));
-    const firstOfClass = data.weaponClasses.flatMap((c) => data.bases.filter((b) => b.itemClass === c && !b.isRuneforged).slice(0, 1));
+    const firstOfClass = data.weaponClasses.flatMap((c) => data.bases.filter((b) => b.itemClass === c).slice(0, 1));
     expect(new Set(firstOfClass.map((b) => b.itemClass)).size).toBe(32);
-    expect(new Set(shared.map((b) => b.name)).size).toBe(13);
+    expect(new Set(shared.map((b) => b.name)).size).toBe(9);
 
     [...firstOfClass, ...shared].forEach((base, i) => {
       const zh = i % 2 === 1;
