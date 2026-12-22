@@ -5,13 +5,23 @@
   var explained = false;
 
   // React replaces #boot as soon as it draws.
-  function say(message) {
+  function say(state) {
     var boot = document.getElementById('boot');
-    if (boot) boot.textContent = boot.getAttribute(message);
+    if (!boot) return;
+    boot.setAttribute('data-state', state);
+    boot.querySelector('.status-title').textContent = boot.getAttribute('data-' + state);
+    boot.querySelector('.status-note').textContent = boot.getAttribute('data-' + state + '-note');
+    boot.querySelector('button').onclick = function () {
+      // Without the mark, a page that fails again fetches its files anew.
+      try {
+        sessionStorage.removeItem(KEY);
+      } catch (e) {}
+      location.reload();
+    };
   }
   function explain() {
     explained = true;
-    say('data-failed');
+    say('failed');
   }
 
   // A browser can hold a wrong reply for a script, which a normal reload keeps. Fetch the files anew, then reload once.
@@ -50,6 +60,6 @@
   );
   // Slow is not failed: the files may still be arriving.
   setTimeout(function () {
-    if (!explained) say('data-slow');
+    if (!explained) say('slow');
   }, 20000);
 })();

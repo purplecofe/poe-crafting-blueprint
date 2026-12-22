@@ -28,6 +28,7 @@ import type { WorkerRequest, WorkerResponse } from './solver/solver.worker';
 import { accepted, canKeep, carryMagic, carryPicks, clashWith, defaultMinReq, findHeld, heldMagic, kindsFor, toTarget, type AffixKind, type MagicPlan, type Pick } from './ui/affixes';
 import { useCanvas, useNarrow } from './ui/canvas';
 import { AffixPicker, BaseCard, Branch, HeldMod, Img, MagicAffixPicker, Picked, Rich, SideTag, Step, times, type MagicAffixRole } from './ui/nodes';
+import { StatusScreen } from './ui/status';
 import { importItem } from './ui/itemText';
 import { planFromHash, planToHash, type PlanNote } from './ui/planLink';
 import { TopBar } from './ui/topbar';
@@ -61,7 +62,7 @@ const SOLVE_TIMEOUT_MS = 30_000;
 
 type Open = 'class' | 'base' | 'P' | 'S' | 'limits' | null;
 /** Set in vite.config.ts. */
-declare const __DATA_VERSION__: string;
+declare const __DATA_URL__: string;
 
 /** A route refers to targets by index, so keep the affixes it was solved for while a newer one is computed. */
 type Solved = { readonly map: RouteMap; readonly targets: readonly AffixKind[] };
@@ -806,7 +807,7 @@ export function App() {
   useEffect(() => {
     const abort = new AbortController();
     const timer = setTimeout(() => setSlow(true), SLOW_LOAD_MS);
-    fetch(`/data/poe2-weapons.json?v=${__DATA_VERSION__}`, { signal: abort.signal })
+    fetch(__DATA_URL__, { signal: abort.signal })
       .then((r) => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return r.json();
@@ -821,13 +822,19 @@ export function App() {
     };
   }, []);
 
-  if (error) return <p className="fatal" role="alert">{m.loadFailed(m.error(error, String))}</p>;
+  if (error) {
+    return (
+      <StatusScreen state="failed" title={m.loadFailed} note={m.reloadBecause(m.error(error, String))}>
+        <button onClick={() => location.reload()}>{m.reload}</button>
+        <a href={pathFor(locale)}>{m.startOver}</a>
+      </StatusScreen>
+    );
+  }
   if (!data) {
     return (
-      <div className="fatal">
-        <p role="status">{slow ? m.loadingSlow : m.loading}</p>
-        {slow && <button onClick={() => location.reload()}>{m.reload}</button>}
-      </div>
+      <StatusScreen state={slow ? 'slow' : 'loading'} title={slow ? m.loadingSlow : m.loading} note={slow ? m.loadingSlowNote : ''}>
+        <button onClick={() => location.reload()}>{m.reload}</button>
+      </StatusScreen>
     );
   }
   return (

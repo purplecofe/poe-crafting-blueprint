@@ -131,7 +131,7 @@ input::placeholder { color: #aaa8a2; opacity: 1; }
 .panel button[aria-pressed=true]:not(.chip) { background: #143f5c; }
 .panel.classes .tools, .panel.bases .tools { grid-column: 1 / -1; margin-bottom: 6px; }
 .classes { width: 600px; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
-.classes button { text-align: center; padding: 8px 4px; overflow-wrap: anywhere; }
+.classes button:not(.chip) { text-align: center; padding: 8px 4px; overflow-wrap: anywhere; }
 .classes img { display: block; height: 92px; width: 100%; object-fit: contain; filter: brightness(1.3); margin-bottom: 4px; }
 .bases { width: 840px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .basecard { display: flex; gap: 12px; padding: 10px; align-items: center; font-weight: 400; font-size: 15px; line-height: 1.45; }
@@ -213,8 +213,6 @@ button.out:hover { filter: brightness(1.15); }
   #bar .s span { display: none; }
   #bar .s { padding: 6px 7px; }
 }
-.fatal { padding: 40px; }
-.fatal :is(button, a) { display: inline-block; margin: 16px 12px 0 0; padding: 8px 16px; border-radius: 10px; background: #050505; color: inherit; text-decoration: none; }
 
 /* FAQ page */
 html:has(#faq) { scroll-padding-top: 72px; }
