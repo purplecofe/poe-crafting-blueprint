@@ -1,0 +1,48 @@
+<svg class="status-art" viewBox="20 16 955 305" aria-hidden="true">
+  <g data-for="loading">
+    <g class="faint">
+      <path d="M960 110L880 84L300 90V130L880 136Z"/>
+      <rect x="262" y="30" width="38" height="160" rx="6"/>
+      <rect x="110" y="94" width="152" height="32"/>
+      <circle cx="72" cy="110" r="38"/>
+    </g>
+    <g class="ink draw">
+      <circle cx="72" cy="110" r="38" pathLength="1"/>
+      <rect x="110" y="94" width="152" height="32" pathLength="1"/>
+      <rect x="262" y="30" width="38" height="160" rx="6" pathLength="1"/>
+      <path d="M960 110L880 84L300 90V130L880 136Z" pathLength="1"/>
+      <path d="M300 110H930" pathLength="1"/>
+    </g>
+  </g>
+  <g data-for="slow">
+    <path class="dash" d="M600 87L880 84L960 110L880 136L600 133"/>
+    <g class="ink">
+      <path d="M600 87L300 90V130L600 133M300 110H600"/>
+      <rect x="262" y="30" width="38" height="160" rx="6"/>
+      <rect x="110" y="94" width="152" height="32"/>
+      <circle cx="72" cy="110" r="38"/>
+    </g>
+  </g>
+  <g data-for="failed">
+    <g class="ink">
+      <path d="M600 87L300 90V130L590 133L612 118L584 108Z"/>
+      <path d="M940 160L858 142L668 128L686 148L662 156L682 176L864 192Z"/>
+      <rect x="262" y="30" width="38" height="160" rx="6"/>
+      <rect x="110" y="94" width="152" height="32"/>
+      <circle cx="72" cy="110" r="38"/>
+    </g>
+    <path class="gap" d="M612 87L672 124M604 136L664 174"/>
+  </g>
+  <g data-for="missing">
+    <g class="dash">
+      <path d="M960 110L880 84L300 90V130L880 136Z"/>
+      <rect x="262" y="30" width="38" height="160" rx="6"/>
+      <rect x="110" y="94" width="152" height="32"/>
+      <circle cx="72" cy="110" r="38"/>
+    </g>
+    <path class="size" d="M34 263H370M624 263H960"/>
+    <text x="497" y="308" text-anchor="middle">404</text>
+  </g>
+  <path class="size" d="M34 236V290M960 236V290M50 253L34 263L50 273M944 253L960 263L944 273"/>
+  <path class="size whole" d="M34 263H960"/>
+</svg>

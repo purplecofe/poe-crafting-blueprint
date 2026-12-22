@@ -33,7 +33,15 @@
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&display=swap" media="print" onload="this.media='all'" />
   </head>
   <body>
-    <div id="root"><p id="boot" class="fatal" role="status" data-slow="載入得比平常久，請再等一下。如果一直沒有畫面，請重新整理或更新瀏覽器。" data-failed="網頁載入失敗。請按 Ctrl+F5（Mac 按 ⌘⇧R）重新整理；如果還是不行，請更新瀏覽器，或關閉擋廣告等擴充功能再試。">載入中…</p></div>
+    <div id="root">
+      <div id="boot" class="status" data-state="loading" data-slow="載入得比平常久" data-slow-note="請再等一下。如果一直沒有畫面，請重新整理或更新瀏覽器。" data-failed="網頁載入失敗" data-failed-note="請按 Ctrl+F5（Mac 按 ⌘⇧R）重新整理；如果還是不行，請更新瀏覽器，或關閉擋廣告等擴充功能再試。">
+        <div><!--blueprint--></div>
+        <div class="status-text">
+          <div role="status"><p class="status-title">載入中…</p><p class="status-note"></p></div>
+          <div class="status-acts"><button type="button">重新整理</button></div>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

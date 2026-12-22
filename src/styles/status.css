@@ -1,0 +1,41 @@
+/* Loading, error and 404 screens. vite.config.ts inlines this file into every page, because these screens also have to
+   work when nothing under `/assets/` loads. `data-state` picks the drawing in ui/blueprint.svg. */
+body { margin: 0; }
+.status { box-sizing: border-box; min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 52px; padding: 40px 56px; background: linear-gradient(#ffffff0f 1px, transparent 1px) 0 0 / 32px 32px, linear-gradient(90deg, #ffffff0f 1px, transparent 1px) 0 0 / 32px 32px, #123a58; color: #f3f1ec; font: 400 17px/1.6 'Noto Sans TC', 'Microsoft JhengHei', sans-serif; }
+.status > * { width: 100%; max-width: 960px; }
+.status-art { display: block; fill: none; stroke-width: 3; stroke-linejoin: round; }
+.status-art [data-for] { display: none; }
+.status[data-state=loading] [data-for=loading], .status[data-state=slow] [data-for=slow],
+.status[data-state=failed] [data-for=failed], .status[data-state=missing] [data-for=missing] { display: inline; }
+.status-art .ink { stroke: #cfe9fa; }
+.status-art .faint { stroke: #3f6b89; stroke-width: 2; }
+.status-art .dash { stroke: #8fbad6; stroke-width: 2.5; stroke-dasharray: 11 9; }
+.status-art .gap { stroke: #ff9a6b; stroke-dasharray: 7 7; }
+.status-art .size { stroke: #8fbad6; stroke-width: 2.5; }
+.status[data-state=missing] .size { stroke: #f5b91e; }
+.status[data-state=missing] .whole { display: none; }
+.status-art text { fill: #f5b91e; font-size: 128px; font-weight: 900; letter-spacing: -3px; }
+.status-art .draw > * { stroke-dasharray: 1 1.1; animation: status-draw 3.6s ease-in-out infinite both; }
+.status-art .draw > :nth-child(2) { animation-delay: .15s; }
+.status-art .draw > :nth-child(3) { animation-delay: .3s; }
+.status-art .draw > :nth-child(4) { animation-delay: .6s; }
+.status-art .draw > :nth-child(5) { animation-delay: 1s; }
+@keyframes status-draw { from { stroke-dashoffset: 1.05; } 45%, 85% { stroke-dashoffset: 0; opacity: 1; } to { stroke-dashoffset: 0; opacity: 0; } }
+.status-text { display: flex; flex-wrap: wrap; gap: 20px 48px; align-items: flex-start; justify-content: space-between; }
+.status-text > :first-child { flex: 1 1 320px; max-width: 620px; overflow-wrap: anywhere; }
+.status-title { margin: 0; font-size: 44px; line-height: 1.2; font-weight: 900; text-wrap: balance; }
+.status-note { margin: 12px 0 0; color: #e2f0f9; text-wrap: pretty; }
+.status-note:empty { display: none; }
+.status-note a { color: inherit; text-underline-offset: 4px; }
+.status-acts { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 4px; }
+.status[data-state=loading] .status-acts { display: none; }
+.status-acts > * { box-sizing: border-box; min-height: 48px; display: flex; align-items: center; padding: 10px 22px; border: 0; border-radius: 10px; background: #0a2539; color: #f3f1ec; font: inherit; font-weight: 700; text-decoration: none; cursor: pointer; }
+.status-acts > :hover { background: #061a29; }
+.status-acts > :first-child { background: #f5b91e; color: #111; }
+.status-acts > :first-child:hover { background: #ffd050; }
+.status :focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+@media (max-width: 760px) {
+  .status { justify-content: flex-start; gap: 44px; padding: 72px 20px 28px; }
+  .status-title { font-size: 30px; }
+}
+@media (prefers-reduced-motion: reduce) { .status-art .draw > * { animation: none; } }
