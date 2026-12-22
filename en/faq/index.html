@@ -33,7 +33,15 @@
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&display=swap" media="print" onload="this.media='all'" />
   </head>
   <body>
-    <div id="root"><p id="boot" class="fatal" role="status" data-slow="This is taking longer than usual. If nothing appears, reload the page or update your browser." data-failed="The page did not load. Press Ctrl+F5 (⌘⇧R on a Mac) to reload it. If that does not help, update your browser or turn off extensions such as ad blockers.">Loading…</p></div>
+    <div id="root">
+      <div id="boot" class="status" data-state="loading" data-slow="This is taking longer than usual" data-slow-note="If nothing appears, reload the page or update your browser." data-failed="The page did not load" data-failed-note="Press Ctrl+F5 (⌘⇧R on a Mac) to reload it. If that does not help, update your browser or turn off extensions such as ad blockers.">
+        <div><!--blueprint--></div>
+        <div class="status-text">
+          <div role="status"><p class="status-title">Loading…</p><p class="status-note"></p></div>
+          <div class="status-acts"><button type="button">Reload</button></div>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/faq.tsx"></script>
   </body>
 </html>

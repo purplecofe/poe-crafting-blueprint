@@ -213,8 +213,6 @@ button.out:hover { filter: brightness(1.15); }
   #bar .s span { display: none; }
   #bar .s { padding: 6px 7px; }
 }
-.fatal { padding: 40px; }
-.fatal :is(button, a) { display: inline-block; margin: 16px 12px 0 0; padding: 8px 16px; border-radius: 10px; background: #050505; color: inherit; text-decoration: none; }
 
 /* FAQ page */
 html:has(#faq) { scroll-padding-top: 72px; }
