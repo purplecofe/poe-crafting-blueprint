@@ -19,6 +19,7 @@ An interactive **Path of Exile 2** crafting route planner powered by an in-brows
 - **Interactive Route Mind Map**: Visualizes every crafting state, branching outcome, hit probability, expected steps, and an aggregated currency shopping list. Automatically adapts to a scrolling outline on mobile viewports (`<= 760px`).
 - **Follow-Along Mode**: Click through outcomes as you craft in-game to track your current state along the optimal policy.
 - **Shareable Plan Links**: Encodes your base, item level, target affixes, and method limits in the URL hash for instant sharing or bookmarking.
+- **Help and FAQ Page**: `/faq/` and `/en/faq/` explain the planner, its accuracy, and what is not supported yet.
 - **100% Client-Side**: Runs entirely in the browser via a Web Worker — no backend, accounts, or API keys required.
 
 ## How It Works

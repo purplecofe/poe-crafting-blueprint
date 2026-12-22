@@ -202,8 +202,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   useEffect(() => {
     if (narrow) return;
     const onPaste = (e: ClipboardEvent) => {
-      if (e.target instanceof Element && e.target.closest('input:not([type=range]), textarea, [contenteditable], dialog')) return;
-      if (document.querySelector('dialog[open]')) return;
+      if (e.target instanceof Element && e.target.closest('input:not([type=range]), textarea, [contenteditable]')) return;
       const result = importItem(data, e.clipboardData?.getData('text/plain') ?? '');
       if (!result) return;
       e.preventDefault();

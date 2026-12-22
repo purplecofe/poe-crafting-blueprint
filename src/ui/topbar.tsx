@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState, type MouseEvent, type RefObject } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useWords } from '../i18n';
-import { HTML_LANG, type Locale } from '../i18n/locale';
+import { faqPathFor, HTML_LANG, type Locale } from '../i18n/locale';
 import { Img } from './nodes';
+import { rememberPlan } from './planLink';
 
 const HAS_POPOVER = 'popover' in HTMLElement.prototype;
-const REPO_URL = 'https://github.com/purplecofe/poe-crafting-blueprint';
 
 /** Offer the other language by its own name, so the button is readable to whoever needs it. */
 const OTHER: Readonly<Record<Locale, readonly [Locale, string]>> = { zh: ['en', 'English'], en: ['zh', '中文'] };
@@ -22,8 +22,6 @@ export function TopBar({ item, link, narrow, canUndo, onItem, onReset, onUndo, o
   onLocale: (locale: Locale) => void;
 }) {
   const { locale, m } = useWords();
-  const [other, otherName] = OTHER[locale];
-  const help = useRef<HTMLDialogElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState<{ link: string; ok: boolean } | null>(null);
   useEffect(() => {
@@ -47,14 +45,7 @@ export function TopBar({ item, link, narrow, canUndo, onItem, onReset, onUndo, o
     <>
       {canUndo && <button onClick={onUndo}>{m.undo}</button>}
       {(item || !canUndo) && <button disabled={!item} onClick={onReset}>{m.startOver}</button>}
-      <button
-        onClick={() => {
-          if (HAS_POPOVER) menu.current?.hidePopover();
-          help.current?.showModal();
-        }}
-      >
-        {m.help}
-      </button>
+      <a className="btn" href={faqPathFor(locale)} onClick={() => rememberPlan(new URL(link).hash)}>{m.help}</a>
     </>
   );
 
@@ -70,7 +61,7 @@ export function TopBar({ item, link, narrow, canUndo, onItem, onReset, onUndo, o
       )}
       <div className="acts">
         <button className="copy" disabled={!item} onClick={copy}>{shown?.ok ? m.copied : m.copyLink}</button>
-        <button className="lang" lang={HTML_LANG[other]} onClick={() => onLocale(other)}>{otherName}</button>
+        <LanguageButton onLocale={onLocale} />
         {narrow && HAS_POPOVER ? (
           <>
             <button popoverTarget="top-menu">{m.menu}</button>
@@ -83,50 +74,11 @@ export function TopBar({ item, link, narrow, canUndo, onItem, onReset, onUndo, o
       <p role="status" className={shown && !shown.ok ? 'toast' : 'sr'}>
         {shown && (shown.ok ? m.linkCopied : m.copyBlocked)}
       </p>
-      <Help dialog={help} narrow={narrow} />
     </header>
   );
 }
 
-function Help({ dialog, narrow }: { dialog: RefObject<HTMLDialogElement | null>; narrow: boolean }) {
-  const { m } = useWords();
-  // Safari has no `closedby`, so close on backdrop clicks by hand there.
-  const backdrop = (e: MouseEvent<HTMLDialogElement>) => {
-    if ('closedBy' in HTMLDialogElement.prototype || e.target !== e.currentTarget) return;
-    const r = e.currentTarget.getBoundingClientRect();
-    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) e.currentTarget.close();
-  };
-  return (
-    <dialog id="help" ref={dialog} closedby="any" aria-labelledby="help-title" onClick={backdrop}>
-      <form method="dialog">
-        <h2 id="help-title">{m.help}</h2>
-        <button>{m.close}</button>
-      </form>
-      <h3>{m.helpHow}</h3>
-      <p>{m.helpHowText}</p>
-      {!narrow && <p>{m.helpCanvas}</p>}
-      <h3>{m.helpColours}</h3>
-      <ul>
-        {Object.entries(m.helpColourList).map(([tone, [colour, meaning]]) => (
-          <li key={tone}><i className={tone}>{colour}</i>{meaning}</li>
-        ))}
-      </ul>
-      <h3>{m.helpOdds}</h3>
-      <p>{m.disclaimer}</p>
-      <p>{m.helpDisclaimer}</p>
-      <h3>{m.helpSharing}</h3>
-      <p>{m.helpSharingText}</p>
-      <h3>{m.helpReport}</h3>
-      <p>
-        {m.helpReportText[0]}
-        <a href={`${REPO_URL}/issues`} target="_blank" rel="noreferrer">GitHub Issues</a>
-        {m.helpReportText[1]}
-      </p>
-      <p>
-        {m.helpSource[0]}
-        <a href={REPO_URL} target="_blank" rel="noreferrer">GitHub</a>
-        {m.helpSource[1]}
-      </p>
-    </dialog>
-  );
+export function LanguageButton({ onLocale }: { onLocale: (locale: Locale) => void }) {
+  const [other, name] = OTHER[useWords().locale];
+  return <button className="lang" lang={HTML_LANG[other]} onClick={() => onLocale(other)}>{name}</button>;
 }

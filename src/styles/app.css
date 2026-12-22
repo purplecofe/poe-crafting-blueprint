@@ -11,28 +11,21 @@ small { display: block; font-weight: 400; font-size: 14px; color: #b8b5ae; }
 #top .site { display: flex; align-items: center; gap: 6px; font-weight: 900; font-size: 17px; white-space: nowrap; min-width: 0; }
 #top .site img { width: 36px; height: 36px; flex: none; }
 #top .site span { overflow: hidden; text-overflow: ellipsis; }
-#top button { padding: 6px 12px; min-height: 40px; border-radius: 10px; white-space: nowrap; }
-#top button:not(:disabled):hover { background: #2a2a2c; }
+#top :is(button, .btn) { padding: 6px 12px; min-height: 40px; border-radius: 10px; white-space: nowrap; }
+#top :is(button:not(:disabled), .btn):hover { background: #2a2a2c; }
 #top button:disabled { color: #8b8983; }
 #top .item { display: flex; align-items: center; gap: 8px; min-width: 0; }
 #top .item img { width: 30px; height: 30px; object-fit: contain; }
 #top .item span { overflow: hidden; text-overflow: ellipsis; }
 #top .item small { color: #f5b91e; }
+#top a { color: inherit; text-decoration: none; }
+#top .btn { display: flex; align-items: center; }
 #top .acts { margin-left: auto; display: flex; gap: 2px; flex: none; }
 #top .copy { min-width: 84px; text-align: center; }
 #top .toast { position: fixed; top: 56px; right: 12px; max-width: calc(100vw - 24px); padding: 10px 16px; border-radius: 10px; background: #b4251d; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 #top-menu { position: fixed; inset: 52px 8px auto auto; border: 1px solid #55565a; border-radius: 12px; padding: 6px; background: #050505; color: inherit; box-shadow: 0 10px 30px #000a; }
-#top-menu button { display: block; width: 100%; min-width: 140px; min-height: 44px; }
-#help { margin: auto; width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow-y: auto; overscroll-behavior: contain; border: 0; border-radius: 14px; padding: 20px 24px 24px; background: #050505; color: inherit; font-weight: 400; font-size: 16px; }
-#help::backdrop { background: #000a; }
-#help form { display: flex; justify-content: space-between; align-items: center; }
-#help h2 { font-size: 24px; font-weight: 900; }
-#help h3 { font-size: 17px; font-weight: 900; margin: 18px 0 4px; }
-#help ul { list-style: none; padding: 0; display: grid; gap: 6px; }
-#help i { display: inline-block; font-style: normal; font-weight: 900; font-size: 14px; padding: 2px 10px; margin-right: 10px; border-radius: 8px; }
-#help .act { box-shadow: inset 0 0 0 1px #77797d; }
-#help a { color: #63c4f2; }
+#top-menu :is(button, .btn) { display: flex; align-items: center; width: 100%; min-width: 140px; min-height: 44px; }
 
 #view { position: fixed; inset: 0; scroll-padding: 60px 12px 84px; overflow: hidden; cursor: grab; touch-action: none; user-select: none; }
 #view:active { cursor: grabbing; }
@@ -222,12 +215,38 @@ button.out:hover { filter: brightness(1.15); }
 }
 .fatal { padding: 40px; }
 
+/* FAQ page */
+html:has(#faq) { scroll-padding-top: 72px; }
+#faq { max-width: 1120px; margin: 0 auto; padding: 104px 24px 80px; display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 72px; align-items: start; font-weight: 400; line-height: 1.6; }
+#faq ul { list-style: none; padding: 0; }
+#faq nav { position: sticky; top: 72px; max-height: calc(100dvh - 88px); overflow-y: auto; font-size: 15px; }
+#faq nav > ul { display: grid; gap: 18px; }
+#faq nav a { display: block; padding: 4px 0; color: #d8d5cd; text-decoration: none; }
+#faq nav > ul > li > a { font-size: 17px; font-weight: 900; color: #f3f1ec; }
+#faq nav a:hover { color: #fff; text-decoration: underline; }
+#faq main { display: grid; gap: 56px; min-width: 0; }
+#faq h1 { font-size: 40px; line-height: 1.2; font-weight: 900; }
+#faq h2 { font-size: 28px; line-height: 1.35; font-weight: 900; }
+#faq h3 { font-size: 19px; font-weight: 700; color: #f5b91e; }
+#faq section { display: grid; gap: 28px; }
+#faq article { display: grid; gap: 8px; max-width: 680px; }
+#faq :is(p, td) { color: #dcd9d1; text-wrap: pretty; }
+#faq p a { color: #63c4f2; }
+#faq .colours { display: grid; gap: 6px; }
+#faq i { display: inline-block; min-width: 58px; padding: 2px 10px; margin-right: 10px; border-radius: 8px; font-style: normal; font-weight: 900; font-size: 14px; text-align: center; }
+#faq .act { background: #050505; box-shadow: inset 0 0 0 1px #77797d; }
+#faq table { width: 100%; border-spacing: 0; border-radius: 12px; overflow: clip; background: #050505; font-size: 16px; }
+#faq :is(th, td) { padding: 14px 16px; text-align: left; vertical-align: top; }
+#faq thead th { padding-block: 10px; font-size: 15px; color: #b8b5ae; background: #2a2a2d; }
+#faq thead th:first-child { width: 26%; }
+#faq tbody :is(th, td) { border-top: 1px solid #38393c; }
+
 /* Phones read the same map as an indented outline that scrolls normally. */
 @media (max-width: 760px) {
   html, body { font-size: 16px; }
   html { scroll-padding-top: 48px; }
   #top { position: sticky; padding: 0 8px; gap: 8px; }
-  #top button { min-height: 44px; padding-inline: 8px; }
+  #top :is(button, .btn) { min-height: 44px; padding-inline: 8px; }
   #top .site { font-size: 16px; }
   #top .copy { min-width: 0; }
   #view { position: static; overflow: visible; touch-action: auto; cursor: auto; user-select: auto; }
@@ -270,5 +289,19 @@ button.out:hover { filter: brightness(1.15); }
   .out .to { width: 30px; height: 30px; }
   .situation, .step { scroll-margin-top: 12px; }
   #bar { left: 8px; right: 8px; transform: none; }
+  #faq { grid-template-columns: minmax(0, 1fr); gap: 40px; padding: 28px 16px 64px; }
+  #faq nav { position: static; max-height: none; }
+  #faq nav > ul { gap: 0; }
+  #faq nav ul ul { display: none; }
+  #faq main { display: contents; }
+  #faq nav a { padding: 10px 0; }
+  #faq h1 { order: -1; font-size: 30px; }
+  #faq h2 { font-size: 24px; }
+  #faq thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  #faq :is(table, tbody, tr, tbody th, td) { display: block; }
+  #faq tbody :is(th, td) { border: 0; padding: 0; }
+  #faq tr { padding: 14px 16px; border-top: 1px solid #38393c; }
+  #faq td { margin-top: 6px; }
+  #faq td::before { content: attr(data-label); display: block; font-size: 14px; color: #b8b5ae; }
 }
 @media (prefers-reduced-motion: reduce) { #world.glide, .hero header { transition: none; } }

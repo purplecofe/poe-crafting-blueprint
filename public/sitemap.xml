@@ -16,4 +16,20 @@
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
   </url>
+  <url>
+    <loc>https://poeblueprint.com/faq/</loc>
+    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://poeblueprint.com/faq/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://poeblueprint.com/en/faq/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://poeblueprint.com/en/faq/" />
+    <changefreq>monthly</changefreq>
+    <priority>0.5</priority>
+  </url>
+  <url>
+    <loc>https://poeblueprint.com/en/faq/</loc>
+    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://poeblueprint.com/faq/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://poeblueprint.com/en/faq/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://poeblueprint.com/en/faq/" />
+    <changefreq>monthly</changefreq>
+    <priority>0.5</priority>
+  </url>
 </urlset>
