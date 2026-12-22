@@ -35,7 +35,7 @@ It runs in about ten seconds and does not modify any files or run the 50k-trial 
 
 - **Verified:** All 11 generated goal configurations spanning two weapon classes (`Bows`, `TwoHandSwords`) and a jewel (two modifiers a side), item levels `65`/`75`/`82`, orb tiers `normal`/`greater`/`perfect`, and mechanism subsets (all enabled, no fracture, no desecration, essences as the only optional method), Magic starts holding two targets, a target and junk, or a blocker and a target, and an abyss target from a white base and from a Magic item. Each is solved with restart penalty `0` and `25`, because `V` and `stepV` are identical without one.
 - **Not verified:** Exhaustive exploration of every possible 4–6 affix goal, whether odds are right rather than only summing to `1` (for example the abyss unveil hit chance or which modifiers a Fracturing Orb can lock), essence-only target combinations (use `tests/route-map.test.ts` and `tests/solver-and-mc.test.ts` for those), and UI rendering (use `verify-poe-crafting-rea`).
-- **Tolerances:** Probability sum tolerance is `1e-6`. Bellman optimality tolerance is `max(1e-2, 1e-3 * |objective + restartPenalty|)` to accommodate BiCGSTAB/GMRES floating-point residuals. `stepV` uses the same formula on `expectedSteps`.
+- **Tolerances:** Probability sum tolerance is `1e-6`. Bellman optimality tolerance is `max(1e-2, 1e-3 * |objective + restartPenalty|)` because the solver stops once its policy is proven within 0.1% of the best. `stepV` uses the same formula on `expectedSteps`.
 
 ## Telling a Real Bug from a Modeling Error
 
