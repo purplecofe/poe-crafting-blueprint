@@ -1,0 +1,24 @@
+{"id":"idle page","round":0,"states":0,"transitions":0,"peakWorkingSetMB":64,"peakCommitMB":28}
+{"id":"t0.5M","round":0,"states":4834,"transitions":500150,"peakWorkingSetMB":219,"peakCommitMB":181}
+{"id":"t4.5M","round":0,"states":31307,"transitions":4541574,"peakWorkingSetMB":646,"peakCommitMB":613}
+{"id":"maxStates-fewest-t","round":0,"states":60395,"transitions":2007339,"peakWorkingSetMB":733,"peakCommitMB":707}
+{"id":"maxStates-most-t","round":0,"states":60395,"transitions":10586770,"peakWorkingSetMB":1160,"peakCommitMB":1132}
+{"id":"slowest","round":0,"states":54138,"transitions":1783681,"peakWorkingSetMB":448,"peakCommitMB":415}
+{"id":"slowest-2nd","round":0,"states":37224,"transitions":6264157,"peakWorkingSetMB":816,"peakCommitMB":785}
+{"id":"synthetic-5jams","round":0,"states":77153,"transitions":11586380,"peakWorkingSetMB":1392,"peakCommitMB":1368}
+{"id":"idle page","round":1,"states":0,"transitions":0,"peakWorkingSetMB":67,"peakCommitMB":31}
+{"id":"t0.5M","round":1,"states":4834,"transitions":500150,"peakWorkingSetMB":219,"peakCommitMB":180}
+{"id":"t4.5M","round":1,"states":31307,"transitions":4541574,"peakWorkingSetMB":641,"peakCommitMB":607}
+{"id":"maxStates-fewest-t","round":1,"states":60395,"transitions":2007339,"peakWorkingSetMB":703,"peakCommitMB":676}
+{"id":"maxStates-most-t","round":1,"states":60395,"transitions":10586770,"peakWorkingSetMB":1155,"peakCommitMB":1128}
+{"id":"slowest","round":1,"states":54138,"transitions":1783681,"peakWorkingSetMB":452,"peakCommitMB":420}
+{"id":"slowest-2nd","round":1,"states":37224,"transitions":6264157,"peakWorkingSetMB":839,"peakCommitMB":813}
+{"id":"synthetic-5jams","round":1,"states":77153,"transitions":11586380,"peakWorkingSetMB":1383,"peakCommitMB":1358}
+{"id":"idle page","round":2,"states":0,"transitions":0,"peakWorkingSetMB":64,"peakCommitMB":28}
+{"id":"t0.5M","round":2,"states":4834,"transitions":500150,"peakWorkingSetMB":220,"peakCommitMB":181}
+{"id":"t4.5M","round":2,"states":31307,"transitions":4541574,"peakWorkingSetMB":645,"peakCommitMB":611}
+{"id":"maxStates-fewest-t","round":2,"states":60395,"transitions":2007339,"peakWorkingSetMB":690,"peakCommitMB":663}
+{"id":"maxStates-most-t","round":2,"states":60395,"transitions":10586770,"peakWorkingSetMB":1162,"peakCommitMB":1132}
+{"id":"slowest","round":2,"states":54138,"transitions":1783681,"peakWorkingSetMB":448,"peakCommitMB":415}
+{"id":"slowest-2nd","round":2,"states":37224,"transitions":6264157,"peakWorkingSetMB":831,"peakCommitMB":800}
+{"id":"synthetic-5jams","round":2,"states":77153,"transitions":11586380,"peakWorkingSetMB":1351,"peakCommitMB":1325}
