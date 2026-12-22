@@ -127,6 +127,17 @@ const methods: Readonly<Record<Method, string>> = {
 const orbTiers: Readonly<Record<CurrencyTier, string>> = { normal: '一般', greater: '高階', perfect: '完美' };
 const sources: Readonly<Record<AffixSource, string>> = { roll: '一般', essence: '完美精髓', abyss: '深淵' };
 
+/** One paragraph of an answer: plain text, text around a link, or the colour legend. */
+export type FaqPart =
+  | string
+  | { readonly before: string; readonly link: 'issues' | 'source'; readonly after: string }
+  | { readonly show: 'colours' };
+export interface FaqItem {
+  readonly q: string;
+  readonly a: readonly FaqPart[];
+}
+export const faq = (q: string, ...a: readonly FaqPart[]): FaqItem => ({ q, a });
+
 export const zh = {
   /** Same as <title> in index.html. */
   title: '流亡藍圖｜PoE2 做裝路線規劃器',
@@ -277,10 +288,7 @@ export const zh = {
   help: '說明',
   close: '關閉',
 
-  helpHow: '怎麼用',
-  helpHowText: '選裝備種類、底子和想要的詞綴，就會算出平均手數最少的做法。按「跟著做」可以照著遊戲裡的結果一步一步走。',
-  helpCanvas: '拖曳可以移動畫面，滾輪可以縮放。',
-  helpColours: '顏色',
+  /** Colour names and meanings for the legend in the FAQ. */
   helpColourList: {
     act: ['黑色', '要做的操作'],
     good: ['綠色', '好結果'],
@@ -288,13 +296,143 @@ export const zh = {
     alt: ['橙色', '變差'],
     brick: ['紅色', '換一個新底子重來'],
   },
-  helpOdds: '數字準不準',
-  helpDisclaimer: '這裡的流程僅供參考、提供做裝思路，不代表一定是百分之百正確或唯一正確的做裝流程。',
-  helpSharing: '保存和分享',
-  helpSharingText: '你的選擇都存在網址裡。把連結加到書籤或傳給別人，打開就是同一份做法。',
-  helpReport: '回報問題',
-  /** Text around the link to GitHub Issues. */
-  helpReportText: ['詞綴翻譯、權重或做裝規則有錯，請到 ', ' 回報，並附上「複製連結」的網址，方便重現同一份做法。'],
-  /** Text around the link to the repository. */
-  helpSource: ['原始碼在 ', '。'],
+
+  faq: {
+    /** Same as <title> and the description in faq/index.html. */
+    title: '使用說明與常見問題｜流亡藍圖',
+    description: '流亡藍圖怎麼用、做法怎麼看、機率準不準，以及哪些功能還沒做。',
+    heading: '使用說明與常見問題',
+    contents: '目錄',
+    planner: '回到做裝',
+    start: {
+      title: '開始使用',
+      items: {
+        how: faq('怎麼開始？', '選裝備種類、底子和想要的詞綴，就會算出平均手數最少的做法。'),
+        paste: faq(
+          '可以直接貼上遊戲裡的裝備嗎？',
+          '可以。在遊戲裡對裝備按 Ctrl+C，回到做裝的頁面按 Ctrl+V，就會讀出底子、物品等級和詞綴，當成你要做的目標。',
+          '只有電腦版能貼。傳奇裝備和流亡黯道 1 的裝備不能用。'
+        ),
+        blue: faq(
+          '手上已經有藍裝，能接著做嗎？',
+          '可以。點開「這件現在有的詞」，填上藍裝的前綴和後綴，做法就會從這件開始算，並告訴你比白底省幾手。不值得留的話也會直說。'
+        ),
+        limits: faq(
+          '不想用某些通貨怎麼辦？',
+          '點「做法」，可以關掉精髓、預兆、破裂石和深淵揭示，也可以限制通貨最高用到一般、高階或完美。改完會重新算。'
+        ),
+        follow: faq(
+          '「跟著做」是什麼？',
+          '邊做邊看的模式。在遊戲裡點完一手，就在這裡點你得到的結果，畫面會帶你到下一步。點錯可以按「上一步」。'
+        ),
+        move: faq('畫面怎麼移動？', '拖曳可以移動畫面，滾輪可以縮放，「看全圖」會把整張圖縮進畫面。手機上是一般的清單，直接往下滑。'),
+      },
+    },
+    read: {
+      title: '看懂做法',
+      items: {
+        colours: faq('顏色代表什麼？', { show: 'colours' }),
+        average: faq(
+          '「平均 18 手」是什麼意思？',
+          '用一次通貨算一手，開預兆再用通貨也算一手。平均 18 手，是同樣的目標做很多次的平均，你這次可能更快，也可能更久。'
+        ),
+        shopping: faq('平均備料要照著買嗎？', '那是平均會用掉的數量，不是保證夠用的數量。運氣差的時候會超過，建議多備一些。'),
+        brick: faq('為什麼一直叫我換底？', '因為繼續補救這件，平均要花的手數比拿新底子重做還多。做法只看手數，所以會很果斷。'),
+      },
+    },
+    accuracy: {
+      title: '準確度',
+      items: {
+        odds: faq('機率準嗎？', '機率用社群估算的權重計算，不是官方數字，適合拿來比較做法，不適合當成精確的成功率。'),
+        only: faq('這是唯一正確的做法嗎？', '不是。這裡的流程僅供參考、提供做裝思路，不代表一定是百分之百正確或唯一正確的做裝流程。'),
+        checked: faq(
+          '算出來的結果有檢查過嗎？',
+          '有。我們另外寫了一套模擬程式，把測試用的目標各做五萬次，和算出來的平均比對。這能抓出計算錯誤，但權重不準時兩邊會一起不準。'
+        ),
+      },
+    },
+    missing: {
+      title: '還沒做和限制',
+      columns: { what: '項目', why: '原因', instead: '現在可以怎麼做' },
+      rows: {
+        forgemarks: {
+          what: '熔爐標記（腥紅鐵錠、鮮紅皮革等）',
+          why: '完全不支援。這是本季新機制，標記和重鑄的規則都還沒寫進來。',
+          instead: '做法裡不會出現，也不會算進手數，要用只能自己判斷。',
+        },
+        bloodvials: {
+          what: '鮮血標記（各種血瓶）',
+          why: '完全不支援。這是本季新機制，規則和血瓶專屬的詞都還沒加進來。',
+          instead: '和熔爐標記一樣，只能自己判斷。',
+        },
+        modifierRunes: {
+          what: '會改變詞綴的符文（克洛爾的狩獵等）',
+          why: '完全不支援。這類符文會讓裝備多出能骰的詞、多一條後綴，或把詞轉成別的屬性，做法和機率都會跟著變。',
+          instead: '不需要這些效果，就等詞綴做完再鑲。已經鑲了的裝備，這裡算的不準。',
+        },
+        sockets: {
+          what: '一般符文、靈魂核心、品質',
+          why: '只是另外加數值，不佔前綴和後綴，也不會換掉詞綴，所以不影響做法。',
+          instead: '自己另外加就好。',
+        },
+        corruption: {
+          what: '汙染（瓦爾寶珠）',
+          why: '結果難以預料，而且汙染後就不能再用通貨改，只適合放在最後。',
+          instead: '詞綴做完，再決定要不要賭。',
+        },
+        values: {
+          what: '詞綴的數值（神聖石）',
+          why: '這裡只看詞綴的階級，不看同一階裡數值高低。',
+          instead: '詞綴做完，再用神聖石重骰數值。',
+        },
+        alloys: {
+          what: '合金、汙染類精髓',
+          why: '還不支援，它們給的詞都還沒加進資料。',
+          instead: '先用完美精髓能給的詞來規劃。',
+        },
+        infinite: {
+          what: '無限精髓',
+          why: '給的是力量、敏捷或智慧其中一種，不能保證是你要的那種。',
+          instead: '其他一般精髓都能用。',
+        },
+        otherCurrency: {
+          what: '點金石、部分預兆',
+          why: '像大幅提升之兆會一次補兩條詞，點金石一次出四條，這些規則還沒寫進來。',
+          instead: '目前的做法會用其他通貨代替。',
+        },
+        liquids: {
+          what: '珠寶用的液態蔑視等材料',
+          why: '能給珠寶專屬的詞，甚至多開一條詞綴位置，這些還沒加進資料。',
+          instead: '珠寶目前以前後綴各兩條來算。',
+        },
+        slotBases: {
+          what: '幽暗、黃昏的項鍊和戒指',
+          why: '這些底材會讓前綴和後綴的上限各差一條，但這裡一律用各三條來算，結果會不準。',
+          instead: '先換別的底材來算。',
+        },
+        rare: {
+          what: '從黃裝開始',
+          why: '黃裝最多有六條詞，起點的組合比藍裝多很多，還沒做。',
+          instead: '貼上黃裝，看同樣的詞從白底重做要幾手。',
+        },
+        manyTargets: {
+          what: '目標很多的裝備',
+          why: '全部在你的瀏覽器裡算，超過 12 萬種裝備狀態就會停下來。',
+          instead: '拿掉一兩條目標再試。',
+        },
+      },
+    },
+    share: {
+      title: '保存和回報',
+      items: {
+        save: faq('怎麼保存或分享做法？', '你的選擇都存在網址裡。按「複製連結」，加到書籤或傳給別人，打開就是同一份做法。'),
+        report: faq('發現錯誤要去哪裡說？', {
+          before: '詞綴翻譯、權重或做裝規則有錯，請到 ',
+          link: 'issues',
+          after: ' 回報，並附上「複製連結」的網址，方便重現同一份做法。',
+        }),
+        source: faq('看得到原始碼嗎？', { before: '可以，原始碼在 ', link: 'source', after: '。' }),
+      },
+    },
+  },
 };

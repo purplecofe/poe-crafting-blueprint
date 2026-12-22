@@ -14,7 +14,7 @@ export default defineConfig({
   },
   build: {
     target: 'es2022',
-    // One static page per language; both load the same app.
-    rollupOptions: { input: ['index.html', 'en/index.html'] },
+    // The planner and the FAQ each have one static page per language.
+    rollupOptions: { input: ['index.html', 'en/index.html', 'faq/index.html', 'en/faq/index.html'] },
   },
 });

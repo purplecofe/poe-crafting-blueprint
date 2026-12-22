@@ -3,7 +3,7 @@ import type { ErrorDetail } from '../errors';
 import type { LowJunk, OutcomeText, RouteSlot, StepId } from '../solver/routeMap';
 import type { AffixSource } from '../ui/affixes';
 import type { Messages } from './index';
-import type { Method, TargetName } from './zh';
+import { faq, type Method, type TargetName } from './zh';
 
 const SIDE: Readonly<Record<AffixSide, string>> = { P: 'prefix', S: 'suffix' };
 const and = new Intl.ListFormat('en', { type: 'conjunction' });
@@ -275,11 +275,6 @@ export const en: Messages = {
   help: 'Help',
   close: 'Close',
 
-  helpHow: 'How it works',
-  helpHowText:
-    'Pick an item type, a base and the modifiers you want to get the route with the fewest average currency uses. Press "Follow along" to walk through it with the results you get in game.',
-  helpCanvas: 'Drag to move around and scroll to zoom.',
-  helpColours: 'Colours',
   helpColourList: {
     act: ['Black', 'What to do'],
     good: ['Green', 'A good result'],
@@ -287,14 +282,142 @@ export const en: Messages = {
     alt: ['Orange', 'A step back'],
     brick: ['Red', 'Start over with a new base'],
   },
-  helpOdds: 'How accurate is it?',
-  helpDisclaimer: 'Treat the route as a guide. It may contain mistakes, and it is not the only way to craft an item.',
-  helpSharing: 'Save and share',
-  helpSharingText: 'Your choices are stored in the URL. Bookmark the link or send it to someone to open the same route.',
-  helpReport: 'Report a problem',
-  helpReportText: [
-    'If a translation, weight or crafting rule is wrong, report it on ',
-    '. Include the URL from "Copy link" so others can open the same route.',
-  ],
-  helpSource: ['The source code is on ', '.'],
+
+  faq: {
+    title: 'Help and FAQ | PoE Blueprint',
+    description: 'How to use PoE Blueprint, how to read a route, how accurate the odds are, and what is still missing.',
+    heading: 'Help and FAQ',
+    contents: 'Contents',
+    planner: 'Back to planner',
+    start: {
+      title: 'Getting started',
+      items: {
+        how: faq('How do I start?', 'Pick an item type, a base and the modifiers you want to get the route with the fewest average currency uses.'),
+        paste: faq(
+          'Can I paste an item from the game?',
+          'Yes. Press Ctrl+C on the item in game, then Ctrl+V on the planner page. Its base, item level and modifiers become your target.',
+          'Pasting works on desktop only. Unique items and Path of Exile 1 items are not accepted.'
+        ),
+        blue: faq(
+          'Can I continue from a Magic item I already have?',
+          'Yes. Open "Already on this item" and pick its prefix and suffix. The route then starts from that item and shows how many uses it saves over a white base. If it is not worth keeping, the planner says so.'
+        ),
+        limits: faq(
+          'What if I do not want to use some currency?',
+          'Open "Methods" to turn off Essences, Omens, the Fracturing Orb or Desecration, or to limit orbs to Normal, Greater or Perfect. The route updates after each change.'
+        ),
+        follow: faq(
+          'What does "Follow along" do?',
+          'It guides you while you craft. After each use in game, pick the result you got and the view moves to the next step. Press "Back" if you picked the wrong one.'
+        ),
+        move: faq('How do I move around?', 'Drag to move and scroll to zoom. "Fit all" shows the whole map. On phones the route is a normal list, so just scroll down.'),
+      },
+    },
+    read: {
+      title: 'Reading a route',
+      items: {
+        colours: faq('What do the colours mean?', { show: 'colours' }),
+        average: faq(
+          'What does "18 uses on average" mean?',
+          'Using one currency item counts as one use, and so does activating an Omen together with the currency it affects. 18 is the average over many attempts at the same target. Yours may take fewer or more.'
+        ),
+        shopping: faq('Should I buy exactly the average materials?', 'No. It is what you use on average, not an amount that is sure to be enough. Bad luck takes more, so bring some extra.'),
+        brick: faq('Why does it keep telling me to start a new base?', 'Because saving this item takes more uses on average than starting over. The route only counts uses, so it gives up early.'),
+      },
+    },
+    accuracy: {
+      title: 'Accuracy',
+      items: {
+        odds: faq('How accurate are the odds?', 'They use community weight estimates, not official numbers. Use them to compare routes, not as exact success rates.'),
+        only: faq('Is this the only right way to craft the item?', 'No. Treat the route as a guide. It may contain mistakes, and it is not the only way to craft an item.'),
+        checked: faq(
+          'Have the results been checked?',
+          'Yes. A separate simulation crafts each of our test targets 50,000 times, and we compare its average with the calculated one. That catches calculation errors, but if the weights are off, both are off.'
+        ),
+      },
+    },
+    missing: {
+      title: 'Missing features and limits',
+      columns: { what: 'Item', why: 'Reason', instead: 'What you can do now' },
+      rows: {
+        forgemarks: {
+          what: 'Forgemarks (Crimson Iron, Scarlet Hide and similar)',
+          why: 'Not supported at all. This is new this league, and neither the marks nor reforging are built in.',
+          instead: 'Routes never include them or count them, so you have to judge for yourself.',
+        },
+        bloodvials: {
+          what: 'Bloodmarks (Bloodvials)',
+          why: 'Not supported at all. This is new this league, and neither the rules nor the special modifiers are built in.',
+          instead: 'As with Forgemarks, you have to judge for yourself.',
+        },
+        modifierRunes: {
+          what: "Runes that change modifiers (Kolr's Hunt and similar)",
+          why: 'Not supported at all. These Runes let an item roll extra modifiers, add a suffix slot or convert modifiers to another type, so both the route and the odds change.',
+          instead: 'If you do not need these effects, socket the Rune after the modifiers are done. Results are wrong for items that already have one.',
+        },
+        sockets: {
+          what: 'Ordinary Runes, Soul Cores and quality',
+          why: 'They only add stats on top. They take no prefix or suffix and replace no modifiers, so they do not affect the route.',
+          instead: 'Add them separately.',
+        },
+        corruption: {
+          what: 'Corruption (Vaal Orb)',
+          why: 'The result is unpredictable and currency no longer works afterwards, so it only makes sense as the last step.',
+          instead: 'Finish the modifiers first, then decide whether to gamble.',
+        },
+        values: {
+          what: 'Modifier values (Divine Orb)',
+          why: 'The planner looks at modifier tiers, not at how high the value rolls within a tier.',
+          instead: 'Finish the modifiers, then reroll the values with Divine Orbs.',
+        },
+        alloys: {
+          what: 'Alloys and corrupted essences',
+          why: 'Not supported yet. The modifiers they give are not in the data.',
+          instead: 'Plan with the modifiers Perfect Essences can give.',
+        },
+        infinite: {
+          what: 'Essence of the Infinite',
+          why: 'It gives Strength, Dexterity or Intelligence, so the one you want is not guaranteed.',
+          instead: 'All other regular essences work.',
+        },
+        otherCurrency: {
+          what: 'Orb of Alchemy and some Omens',
+          why: 'Omen of Greater Exaltation adds two modifiers at once and an Orb of Alchemy gives four. These rules are not built in yet.',
+          instead: 'Routes use other currency instead.',
+        },
+        liquids: {
+          what: 'Potent Liquid Contempt and similar, for jewels',
+          why: 'They give jewels special modifiers or even an extra modifier slot, which are not in the data yet.',
+          instead: 'Jewels are planned with two prefixes and two suffixes.',
+        },
+        slotBases: {
+          what: 'Dusk and Gloam amulets and rings',
+          why: 'These bases shift the prefix and suffix limits by one, but the planner always assumes three of each, so the result is wrong.',
+          instead: 'Plan with a different base.',
+        },
+        rare: {
+          what: 'Starting from a Rare item',
+          why: 'A Rare item has up to six modifiers, so there are far more starting points than with a Magic item. Not built yet.',
+          instead: 'Paste the Rare item to see how many uses the same modifiers take from a white base.',
+        },
+        manyTargets: {
+          what: 'Items with many targets',
+          why: 'Everything runs in your browser, and it stops at 120,000 item states.',
+          instead: 'Remove one or two targets and try again.',
+        },
+      },
+    },
+    share: {
+      title: 'Saving and reporting',
+      items: {
+        save: faq('How do I save or share a route?', 'Your choices are stored in the URL. Press "Copy link", then bookmark it or send it to someone to open the same route.'),
+        report: faq('Where do I report a mistake?', {
+          before: 'If a translation, weight or crafting rule is wrong, report it on ',
+          link: 'issues',
+          after: '. Include the URL from "Copy link" so others can open the same route.',
+        }),
+        source: faq('Can I see the source code?', { before: 'Yes, it is on ', link: 'source', after: '.' }),
+      },
+    },
+  },
 };

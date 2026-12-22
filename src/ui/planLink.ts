@@ -60,6 +60,23 @@ export function planToHash(plan: Plan, kinds: readonly AffixKind[]): string {
   return `#${q.toString().replace(/%2F/g, '/').replace(/%2C/g, ',').replace(/%3A/g, ':')}`;
 }
 
+const RETURN_KEY = 'plan';
+
+/** Keep the plan's fragment while the player reads the FAQ in the same tab. Storage throws when site data is blocked. */
+export function rememberPlan(hash: string): void {
+  try {
+    sessionStorage.setItem(RETURN_KEY, hash);
+  } catch {}
+}
+
+export function rememberedPlan(): string {
+  try {
+    return sessionStorage.getItem(RETURN_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
 /** What a paste did, or why the plan is not what the player asked for. */
 export type PlanNote =
   | { readonly code: 'baseGone' }
