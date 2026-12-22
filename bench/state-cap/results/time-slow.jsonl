@@ -1,0 +1,27 @@
+{"env":{"cpu":"AMD Ryzen 7 9800X3D 8-Core Processor           ","logical":8,"ramGB":62,"chrome":"Chrome/159.0.8154.110","node":"v26.15.1","slow":4,"spinMs":[15426,5912,4273,4162,4053],"date":"2026-12-22T12:29:09.416Z"}}
+{"id":"t0.5M","knownStates":4834,"knownTransitions":500150,"round":0,"how":"solve","total":2365.2999999970198,"expectedSteps":38.77631578947368}
+{"id":"t4.5M","knownStates":31307,"knownTransitions":4541574,"round":0,"how":"solve","total":28239.800000000745,"expectedSteps":83.64145296275123}
+{"id":"maxStates-fewest-t","knownStates":60395,"knownTransitions":2007339,"round":0,"how":"solve","total":36260.599999997765,"expectedSteps":9129.753533289395}
+{"id":"maxStates-most-t","knownStates":60395,"knownTransitions":10586770,"round":0,"how":"solve","total":23107.60000000149,"expectedSteps":282.15707355480396}
+{"id":"slowest","knownStates":54138,"knownTransitions":1783681,"round":0,"how":"solve","total":13050.400000002235,"expectedSteps":26306.345968944268}
+{"id":"slowest","knownStates":54138,"knownTransitions":1783681,"round":1,"how":"solve","total":12457.699999999255,"expectedSteps":26306.345968944268}
+{"id":"maxStates-most-t","knownStates":60395,"knownTransitions":10586770,"round":1,"how":"solve","total":24905.79999999702,"expectedSteps":282.15707355480396}
+{"id":"maxStates-fewest-t","knownStates":60395,"knownTransitions":2007339,"round":1,"how":"solve","total":28494.199999999255,"expectedSteps":9129.753533289395}
+{"id":"t4.5M","knownStates":31307,"knownTransitions":4541574,"round":1,"how":"solve","total":10748.60000000149,"expectedSteps":83.64145296275123}
+{"id":"t0.5M","knownStates":4834,"knownTransitions":500150,"round":1,"how":"solve","total":2359,"expectedSteps":38.77631578947368}
+{"id":"t0.5M","knownStates":4834,"knownTransitions":500150,"round":2,"how":"solve","total":2328.5,"expectedSteps":38.77631578947368}
+{"id":"t4.5M","knownStates":31307,"knownTransitions":4541574,"round":2,"how":"solve","total":10705.300000000745,"expectedSteps":83.64145296275123}
+{"id":"maxStates-fewest-t","knownStates":60395,"knownTransitions":2007339,"round":2,"how":"solve","total":26679,"expectedSteps":9129.753533289395}
+{"id":"maxStates-most-t","knownStates":60395,"knownTransitions":10586770,"round":2,"how":"solve","total":21403.800000000745,"expectedSteps":282.15707355480396}
+{"id":"slowest","knownStates":54138,"knownTransitions":1783681,"round":2,"how":"solve","total":14227.800000000745,"expectedSteps":26306.345968944268}
+{"id":"slowest","knownStates":54138,"knownTransitions":1783681,"round":3,"how":"solve","total":13066.699999999255,"expectedSteps":26306.345968944268}
+{"id":"maxStates-most-t","knownStates":60395,"knownTransitions":10586770,"round":3,"how":"solve","total":21959.400000002235,"expectedSteps":282.15707355480396}
+{"id":"maxStates-fewest-t","knownStates":60395,"knownTransitions":2007339,"round":3,"how":"solve","total":26756.10000000149,"expectedSteps":9129.753533289395}
+{"id":"t4.5M","knownStates":31307,"knownTransitions":4541574,"round":3,"how":"solve","total":11326.5,"expectedSteps":83.64145296275123}
+{"id":"t0.5M","knownStates":4834,"knownTransitions":500150,"round":3,"how":"solve","total":2890.300000000745,"expectedSteps":38.77631578947368}
+{"id":"t0.5M","knownStates":4834,"knownTransitions":500150,"round":4,"how":"solve","total":1829.4000000022352,"expectedSteps":38.77631578947368}
+{"id":"t4.5M","knownStates":31307,"knownTransitions":4541574,"round":4,"how":"solve","total":10711,"expectedSteps":83.64145296275123}
+{"id":"maxStates-fewest-t","knownStates":60395,"knownTransitions":2007339,"round":4,"how":"solve","total":26763.89999999851,"expectedSteps":9129.753533289395}
+{"id":"maxStates-most-t","knownStates":60395,"knownTransitions":10586770,"round":4,"how":"solve","total":21923.400000002235,"expectedSteps":282.15707355480396}
+{"id":"slowest","knownStates":54138,"knownTransitions":1783681,"round":4,"how":"solve","total":13068.800000000745,"expectedSteps":26306.345968944268}
+{"spinAfter":3651}

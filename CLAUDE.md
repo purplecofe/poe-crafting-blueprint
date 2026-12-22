@@ -11,7 +11,7 @@ npm run dev          # Vite dev server
 npm run typecheck    # fast; strict, with noUnusedLocals/noUnusedParameters
 npm test             # full suite, ~45 s (50k-trial Monte Carlo backtests)
 npm run build        # typecheck + vite build
-npm run check:loading  # after a build: the loading screen does not flash (needs Chrome, ~40 s)
+npm run check:loading  # after a build: the loading screen does not flash, the canvas opens in place (needs Chrome, ~40 s)
 npm run sync-data    # regenerate public/data/poe2-weapons.json (network)
 
 npx vitest run tests/data-and-rules.test.ts            # rules only, under a second
@@ -26,7 +26,7 @@ Set `ROUTE_DUMP=1` (Chinese) or `ROUTE_DUMP=en` when running `tests/route-map.te
 
 1. `data/loader.ts` `resolveWeaponPool`: dataset + base + ilvl + weight overlay → rollable mods.
 2. `rules/transitionEngine.ts` `resolveGoalContext`: targets, blockers, roll distributions.
-3. `solver/mdpGraph.ts` `buildMdpGraph`: BFS over `enumerateActionsC`, capped at 120,000 states.
+3. `solver/mdpGraph.ts` `buildMdpGraph`: BFS over `enumerateActionsC`, capped at 80,000 states.
 4. `solver/howardSolver.ts` `solveMdp`: policy iteration until the policy is proven within 0.1% of the best (`gap`). `converged` is false if that fails.
 5. `solver/routeMap.ts` `extractRouteMap`: policy → the steps, situations and outcomes the UI renders.
 
@@ -64,5 +64,5 @@ Action names are strings: `CHAOS`, `CHAOS_PERFECT` (orb tier suffix), `ESSENCE_R
 - `/` is the Chinese page and `/en/` the English one (`en/index.html`); keep their meta tags in step. The FAQ (`src/faq.tsx`, `ui/faq.tsx`) has its own pair, `/faq/` and `/en/faq/`; update its text when a feature it calls missing is added. `i18n/locale.ts` picks the language: saved choice, then `/en/`, then the browser. Copied links always use `/`, so they open in the recipient's language.
 - Loading, error and 404 screens share `ui/blueprint.svg` and `styles/status.css`. `vite.config.ts` inlines both into every page, because they must work when nothing under `/assets/` loads. The `#boot` markup in the HTML files must match `ui/status.tsx`; `bootGuard.js` fills in its texts. The loading state stays hidden for its first 400 ms, so that a fast load never flashes it; error states show at once. Run `npm run check:loading` after changing any of this.
 - Route text uses `[currency] {modifier} !warning!` markup, parsed in `ui/nodes.tsx`.
-- `ui/canvas.ts` draws wires from the DOM shape `.row > .n-wrap > .n` and `.row > .kids`; keep that structure. At 760px and below the same DOM becomes a plain scrolling outline.
+- `ui/canvas.ts` draws wires from the DOM shape `.row > .n-wrap > .n` and `.row > .kids`; keep that structure. The first camera placement runs in a layout effect without the glide; later or animated, the page visibly jumps in from the left (`npm run check:loading`). At 760px and below the same DOM becomes a plain scrolling outline.
 - Icons load from the RePoE and poe2db CDNs via `data/assets.ts`.
