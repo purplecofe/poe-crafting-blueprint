@@ -95,6 +95,7 @@ function error(e: ErrorDetail, name: TargetName): string {
     case 'unreachable': return 'The allowed methods cannot make this combination. Allow more methods or change a modifier.';
     case 'badProbabilities': return `Transition odds add up to ${e.sum} instead of 1.`;
     case 'notSolvedYet': return 'Solve a route before running the Monte Carlo check.';
+    case 'solveTimedOut': return `Solving took more than ${e.seconds} seconds and was stopped. Pick fewer modifiers or simplify your limits.`;
     case 'workerCrashed': return 'The solver stopped responding. Reload the page and try again.';
     case 'unexpected': return e.message;
   }

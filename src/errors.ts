@@ -15,6 +15,7 @@ export type ErrorDetail =
   | { readonly code: 'unreachable' }
   | { readonly code: 'badProbabilities'; readonly sum: number }
   | { readonly code: 'notSolvedYet' }
+  | { readonly code: 'solveTimedOut'; readonly seconds: number }
   | { readonly code: 'workerCrashed' }
   | { readonly code: 'unexpected'; readonly message: string };
 

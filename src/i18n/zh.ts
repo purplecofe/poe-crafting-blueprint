@@ -97,6 +97,7 @@ function error(e: ErrorDetail, name: TargetName): string {
     case 'unreachable': return '這組詞綴在目前允許的做法下做不出來，請放寬做法或換一條詞綴。';
     case 'badProbabilities': return `轉移機率總和異常: ${e.sum}`;
     case 'notSolvedYet': return '請先推導最佳路線，再執行 Monte Carlo 驗證。';
+    case 'solveTimedOut': return `計算超過 ${e.seconds} 秒上限，請減少目標數量或簡化條件。`;
     case 'workerCrashed': return '計算程式沒有回應，請重新整理頁面再試。';
     case 'unexpected': return e.message;
   }
