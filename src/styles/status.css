@@ -1,5 +1,6 @@
 /* Loading, error and 404 screens. vite.config.ts inlines this file into every page, because these screens also have to
    work when nothing under `/assets/` loads. `data-state` picks the drawing in ui/blueprint.svg. */
+html { background: #1d1e20; }
 body { margin: 0; }
 .status { box-sizing: border-box; min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 52px; padding: 40px 56px; background: linear-gradient(#ffffff0f 1px, transparent 1px) 0 0 / 32px 32px, linear-gradient(90deg, #ffffff0f 1px, transparent 1px) 0 0 / 32px 32px, #123a58; color: #f3f1ec; font: 400 17px/1.6 'Noto Sans TC', 'Microsoft JhengHei', sans-serif; }
 .status > * { width: 100%; max-width: 960px; }
@@ -15,11 +16,14 @@ body { margin: 0; }
 .status[data-state=missing] .size { stroke: #f5b91e; }
 .status[data-state=missing] .whole { display: none; }
 .status-art text { fill: #f5b91e; font-size: 128px; font-weight: 900; letter-spacing: -3px; }
-.status-art .draw > * { stroke-dasharray: 1 1.1; animation: status-draw 3.6s ease-in-out infinite both; }
-.status-art .draw > :nth-child(2) { animation-delay: .15s; }
-.status-art .draw > :nth-child(3) { animation-delay: .3s; }
-.status-art .draw > :nth-child(4) { animation-delay: .6s; }
-.status-art .draw > :nth-child(5) { animation-delay: 1s; }
+.status-art .draw > * { stroke-dasharray: 1 1.1; animation: status-draw 3.6s ease-in-out .4s infinite both; }
+.status-art .draw > :nth-child(2) { animation-delay: .55s; }
+.status-art .draw > :nth-child(3) { animation-delay: .7s; }
+.status-art .draw > :nth-child(4) { animation-delay: 1s; }
+.status-art .draw > :nth-child(5) { animation-delay: 1.4s; }
+/* Most loads are over before this delay, so the screen never shows. The drawing above waits as long. */
+.status[data-state=loading] { animation: status-appear .2s .4s both; }
+@keyframes status-appear { from { opacity: 0; } }
 @keyframes status-draw { from { stroke-dashoffset: 1.05; } 45%, 85% { stroke-dashoffset: 0; opacity: 1; } to { stroke-dashoffset: 0; opacity: 0; } }
 .status-text { display: flex; flex-wrap: wrap; gap: 20px 48px; align-items: flex-start; justify-content: space-between; }
 .status-text > :first-child { flex: 1 1 320px; max-width: 620px; overflow-wrap: anywhere; }

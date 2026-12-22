@@ -11,6 +11,7 @@ npm run dev          # Vite dev server
 npm run typecheck    # fast; strict, with noUnusedLocals/noUnusedParameters
 npm test             # full suite, ~45 s (50k-trial Monte Carlo backtests)
 npm run build        # typecheck + vite build
+npm run check:loading  # after a build: the loading screen does not flash (needs Chrome, ~40 s)
 npm run sync-data    # regenerate public/data/poe2-weapons.json (network)
 
 npx vitest run tests/data-and-rules.test.ts            # rules only, under a second
@@ -61,7 +62,7 @@ Action names are strings: `CHAOS`, `CHAOS_PERFECT` (orb tier suffix), `ESSENCE_R
 - Data, rules, solver and worker never produce sentences. `routeMap.ts` returns `OutcomeText`/`RouteSlot`/`StepId`, errors are `AppError` codes (`errors.ts`), and targets are referred to by index. Ids and affix keys contain no display text. A language switch must not start a worker.
 - Game names and modifier text are stored as pairs in the data (`name`/`nameZh`, `text`/`textZh`, `implicitEn`/`implicitZh`). Take English from RePoE or poe2db.tw/us, never by translating.
 - `/` is the Chinese page and `/en/` the English one (`en/index.html`); keep their meta tags in step. The FAQ (`src/faq.tsx`, `ui/faq.tsx`) has its own pair, `/faq/` and `/en/faq/`; update its text when a feature it calls missing is added. `i18n/locale.ts` picks the language: saved choice, then `/en/`, then the browser. Copied links always use `/`, so they open in the recipient's language.
-- Loading, error and 404 screens share `ui/blueprint.svg` and `styles/status.css`. `vite.config.ts` inlines both into every page, because they must work when nothing under `/assets/` loads. The `#boot` markup in the HTML files must match `ui/status.tsx`; `bootGuard.js` fills in its texts.
+- Loading, error and 404 screens share `ui/blueprint.svg` and `styles/status.css`. `vite.config.ts` inlines both into every page, because they must work when nothing under `/assets/` loads. The `#boot` markup in the HTML files must match `ui/status.tsx`; `bootGuard.js` fills in its texts. The loading state stays hidden for its first 400 ms, so that a fast load never flashes it; error states show at once. Run `npm run check:loading` after changing any of this.
 - Route text uses `[currency] {modifier} !warning!` markup, parsed in `ui/nodes.tsx`.
 - `ui/canvas.ts` draws wires from the DOM shape `.row > .n-wrap > .n` and `.row > .kids`; keep that structure. At 760px and below the same DOM becomes a plain scrolling outline.
 - Icons load from the RePoE and poe2db CDNs via `data/assets.ts`.

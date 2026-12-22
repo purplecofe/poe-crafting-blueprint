@@ -60,7 +60,7 @@ const SLOW_LOAD_MS = 20_000;
 
 type Open = 'class' | 'base' | 'P' | 'S' | 'limits' | null;
 /** Set in vite.config.ts. */
-declare const __DATA_VERSION__: string;
+declare const __DATA_URL__: string;
 
 /** A route refers to targets by index, so keep the affixes it was solved for while a newer one is computed. */
 type Solved = { readonly map: RouteMap; readonly targets: readonly AffixKind[] };
@@ -799,7 +799,7 @@ export function App() {
   useEffect(() => {
     const abort = new AbortController();
     const timer = setTimeout(() => setSlow(true), SLOW_LOAD_MS);
-    fetch(`/data/poe2-weapons.json?v=${__DATA_VERSION__}`, { signal: abort.signal })
+    fetch(__DATA_URL__, { signal: abort.signal })
       .then((r) => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return r.json();
