@@ -29,7 +29,7 @@
 1. **詞綴池解析**（`src/data/loader.ts`）：結合 RePoE 資料集（`public/data/poe2-weapons.json`）、底材、物等與權重覆寫表，算出可出現的詞綴池。
 2. **目標與轉移機率建構**（`src/rules/transitionEngine.ts`）：建立目標詞綴遮罩、詞綴群組阻擋關係與各動作的機率分佈。
 3. **MDP 狀態圖展開**（`src/solver/mdpGraph.ts`）：透過 BFS 展開所有可達的抽象物品狀態（上限 120,000 個狀態）。
-4. **最佳策略求解**（`src/solver/howardSolver.ts`）：以 Howard 策略迭代（必要時退回價值迭代）求解最小期望動作次數。
+4. **最佳策略求解**（`src/solver/howardSolver.ts`）：以 Howard 策略迭代求解最小期望動作次數，並證明結果與最佳解的差距在 0.1% 以內。
 5. **路線圖抽取**（`src/solver/routeMap.ts`）：將最佳策略整理成步驟、情境分支、機率與購物清單，再由前端用目前語言組成句子（`src/i18n/`）。
 
 求解器的數學正確性由獨立實作於具體詞綴上的 **50,000 次蒙地卡羅模擬器**（`src/solver/monteCarlo.ts`）進行交叉驗證。
