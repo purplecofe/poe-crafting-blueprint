@@ -267,7 +267,6 @@ export interface WeaponBase {
   readonly implicitZh?: string;
   readonly implicitEn?: string;
   readonly defenceArchetype?: DefenceArchetype;
-  readonly isRuneforged?: boolean;
 }
 
 export const requiredLevelOf = (base: WeaponBase) => base.requirements?.level ?? base.dropLevel;

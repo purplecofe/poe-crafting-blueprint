@@ -486,7 +486,7 @@ function parsePoE2DBWeaponPage(html, enHtml, slug) {
 
   // 1. Parse base item cards in HTML
   const cardRx =
-    /<img[^>]*src="https:\/\/cdn\.poe2db\.tw\/image\/([^"]+\.webp)"[^>]*>\s*<\/a><\/div><div class="flex-grow-1 ms-2"><a class="whiteitem[^"]*"[^>]*href="([^"#?]+)"[^>]*>([^<]+)<\/a>([\s\S]{0,1600}?)(?=<div class="col"|<\/section|<div class="tab-pane|<div class="d-flex mt-|$)/gi;
+    /<img[^>]*src="https:\/\/cdn\.poe2db\.tw\/image\/([^"]+\.webp)"[^>]*>\s*<\/a><\/div><div class="flex-grow-1 ms-2"><a class="whiteitem[^"]*"[^>]*href="([^"#?]+)"[^>]*>([^<]+)<\/a>([\s\S]{0,4000}?)(?=<div class="col"|<\/section|<div class="tab-pane|<div class="d-flex mt-|$)/gi;
   const implicitEnBySlug = new Map();
   for (const card of (enHtml ?? '').matchAll(cardRx)) {
     const imp = card[4].match(/<div class="implicitMod">([\s\S]*?)<\/div>/i);
@@ -728,6 +728,7 @@ async function main() {
   }
 
   let bases = [];
+  let runeforgedSkipped = 0;
   const allWeaponTags = new Set();
   const missingBases = [];
   const MACRO_BY_CLASS = new Map(WEAPON_CLASS_DEFS.map((c) => [c.id, c.macro]));
@@ -741,6 +742,11 @@ async function main() {
     if (MACRO_BY_CLASS.get(b.item_class) === 'weapon' && b.properties?.physical_damage_max === 0) continue;
 
     const tags = Array.isArray(b.tags) ? b.tags : [];
+    // Runeforged bases are left out on purpose. The name check catches ones RePoE does not tag.
+    if (tags.includes('runeforged') || /^Rune(forged|mastered) /.test(b.name)) {
+      runeforgedSkipped++;
+      continue;
+    }
     for (const t of tags) {
       if (t !== 'default') allWeaponTags.add(t);
     }
@@ -791,7 +797,6 @@ async function main() {
         : undefined;
 
     const defenceArchetype = deriveDefenceArchetype(tags);
-    const isRuneforged = tags.includes('runeforged');
 
     const TWO_STONE_IMPLICITS = {
       'Metadata/Items/Rings/FourRing13a': '+(12–16)%火焰與冰冷抗性',
@@ -823,7 +828,6 @@ async function main() {
       ...(implicitZh ? { implicitZh } : {}),
       ...(implicitEn ? { implicitEn: unwrap(implicitEn) } : {}),
       ...(defenceArchetype ? { defenceArchetype } : {}),
-      ...(isRuneforged ? { isRuneforged: true } : {}),
     });
   }
 
@@ -860,30 +864,10 @@ async function main() {
     }
   }
 
-  function deduplicateRuneforgedBases(items) {
-    const seenKeys = new Set();
-    const out = [];
-    for (const b of items) {
-      if (b.isRuneforged) {
-        const key = `${b.itemClass}|${b.nameZh}|${b.implicitZh ?? ''}|${b.dropLevel}`;
-        if (seenKeys.has(key)) continue;
-        seenKeys.add(key);
-      }
-      out.push(b);
-    }
-    return out;
-  }
-
   function pickRepresentativeBase(items, classId) {
     const candidates = items.filter((b) => b.itemClass === classId && b.iconPath);
-    const preferred = candidates.filter((b) => !b.isRuneforged);
-    const pool = preferred.length > 0 ? preferred : candidates;
-    return pool.reduce((best, cur) => (!best || cur.dropLevel > best.dropLevel ? cur : best), null);
+    return candidates.reduce((best, cur) => (!best || cur.dropLevel > best.dropLevel ? cur : best), null);
   }
-
-  const dedupedBases = deduplicateRuneforgedBases(bases);
-  const runeforgedRemoved = bases.length - dedupedBases.length;
-  bases = dedupedBases;
 
   const weaponClassMeta = {};
   for (const def of WEAPON_CLASS_DEFS) {
@@ -1075,7 +1059,7 @@ async function main() {
   console.log(`\nSynced RePoE PoE2 + PoE2DB TW dataset -> ${OUT_PATH}`);
   console.log(`  Source: ${baseItemsRes.source}`);
   console.log(`  Size: ${(stat.size / 1024).toFixed(1)} KB (${(stat.size / (1024 * 1024)).toFixed(2)} MB)`);
-  console.log(`  Classes: ${WEAPON_CLASS_DEFS.length} | Bases: ${bases.length} (deduped runeforged: ${runeforgedRemoved}, Unique leaks: ${uniqueCheck}) | nameZh=${baseZhCount}/${bases.length} | icon=${baseIconCount}/${bases.length}`);
+  console.log(`  Classes: ${WEAPON_CLASS_DEFS.length} | Bases: ${bases.length} (skipped runeforged: ${runeforgedSkipped}, Unique leaks: ${uniqueCheck}) | nameZh=${baseZhCount}/${bases.length} | icon=${baseIconCount}/${bases.length}`);
   console.log(`  Mods: ${mods.length} (item=${itemModCount}, desecrated=${desecratedModCount}) | sameTextZh=${exactModZh}, guessedZh=${fallbackModZh}, totalZh=${exactModZh + fallbackModZh}/${mods.length}`);
   console.log(`  GroupLabelsZh: ${Object.keys(autoGroupLabelsZh).length}`);
   console.log(`  Currencies: total=${allCurrEntries.length} | nameZh=${currZhCount}/${allCurrEntries.length} | icon=${currIconCount}/${allCurrEntries.length}`);

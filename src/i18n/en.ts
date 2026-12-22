@@ -165,8 +165,6 @@ export const en: Messages = {
   all: 'All',
   showAllBases: (n) => `Show all ${n}`,
   showTopBases: 'Show top bases only',
-  showRuneforged: (n) => `Show all ${n}, runeforged included`,
-  hideRuneforged: 'Hide runeforged bases',
   physicalDamage: (min, max) => `Physical Damage ${min}–${max}`,
   attacksPerSecond: (n) => `Attacks per Second ${n}`,
   armour: (n) => `Armour ${n}`,
