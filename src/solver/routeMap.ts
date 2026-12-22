@@ -205,7 +205,7 @@ function boardOf(st: LevelCState, ctx: ResolvedGoalContext): RouteBoard {
       junk--;
     }
     for (; junk > 0; junk--) out.push({ kind: 'junk', side: s });
-    const room = st.rarity === 2 ? (s === 'P' ? ctx.maxP : ctx.maxS) : 1;
+    const room = (st.rarity === 2 ? ctx.profile.rareLimits : ctx.profile.magicLimits)[s];
     while (out.length < room) out.push({ kind: 'empty', side: s });
     return out;
   };

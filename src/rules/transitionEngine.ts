@@ -1,10 +1,11 @@
 import { AppError } from '../errors';
 import {
   ALL_MIN_MOD_LEVELS,
+  canStartFromMagic,
   enabledOrbTiers,
-  getItemProfile,
   modsShareGroup,
   ORB_MIN_MOD_LEVEL,
+  profileOfBase,
   type ActionTransitionList,
   type AffixSide,
   type CraftingGoal,
@@ -61,6 +62,7 @@ export interface ResolvedGoalContext {
   readonly goal: CraftingGoal;
   readonly pool: ResolvedWeaponPool;
   readonly profile: ItemCategoryProfile;
+  /** Limits of the finished Rare item; a Magic one has `profile.magicLimits`. */
   readonly maxP: number;
   readonly maxS: number;
   readonly targets: readonly ResolvedTarget[];
@@ -166,9 +168,8 @@ function meanInverseRemaining(junk: readonly number[], remaining: number, open: 
 }
 
 export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal): ResolvedGoalContext {
-  const profile = getItemProfile(pool.base.itemClass);
-  const maxP = profile.maxPrefixes;
-  const maxS = profile.maxSuffixes;
+  const profile = profileOfBase(pool.base);
+  const { P: maxP, S: maxS } = profile.rareLimits;
   const maxTotal = maxP + maxS;
   if (goal.targets.length === 0) {
     throw new AppError({ code: 'noTargets' });
@@ -668,6 +669,10 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
 
   let magicStart: ResolvedMagicStart | null = null;
   if (goal.magicStart) {
+    if (!canStartFromMagic(profile)) {
+      const side = profile.magicLimits.P > 0 ? 'S' : 'P';
+      throw new AppError({ code: 'magicModNotInPool', side, baseName: pool.base.name, ilvl: pool.ilvl });
+    }
     const prefixMod = pool.prefixes.find((m) => m.id === goal.magicStart!.prefixModId);
     if (!prefixMod) {
       throw new AppError({ code: 'magicModNotInPool', side: 'P', baseName: pool.base.name, ilvl: pool.ilvl });
@@ -895,8 +900,9 @@ export function enumerateActionsC(
   /** Roll one random modifier on either open side, each equally likely. */
   const addAnyModOutcomes = (base: LevelCState, targetRarity: 1 | 2, minModLevel: number): RawOutcome[] => {
     const c = getStateCountsC(base, targets);
-    const canP = c.p < maxP && ctx.canRollWithMinLevel('P', minModLevel);
-    const canS = c.s < maxS && ctx.canRollWithMinLevel('S', minModLevel);
+    const limits = targetRarity === 1 ? profile.magicLimits : profile.rareLimits;
+    const canP = c.p < limits.P && ctx.canRollWithMinLevel('P', minModLevel);
+    const canS = c.s < limits.S && ctx.canRollWithMinLevel('S', minModLevel);
     if (canP && canS) {
       const onP = rollOutcomes(base, 'P', targetRarity, minModLevel);
       const onS = rollOutcomes(base, 'S', targetRarity, minModLevel);
@@ -1018,12 +1024,8 @@ export function enumerateActionsC(
   if (st.fracId === FRAC_DEAD) return actions;
 
   if (st.rarity === 1) {
-    if (c.total === 1) {
-      const side: AffixSide = c.p === 1 ? 'S' : 'P';
-      pushTieredAction('AUGMENT', (minLvl) =>
-        ctx.canRollWithMinLevel(side, minLvl) ? rollOutcomes(st, side, 1, minLvl) : []
-      );
-    }
+    // An empty Magic item is worth no more than a new base, so only plan around ones that hold something.
+    if (c.total > 0) pushTieredAction('AUGMENT', (minLvl) => addAnyModOutcomes(st, 1, minLvl));
     pushTieredAction('REGAL', (minLvl) => addAnyModOutcomes(st, 2, minLvl));
     if (mech.essences && profile.allowEssences) {
       for (const t of targets) {

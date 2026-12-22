@@ -1,4 +1,4 @@
-import { getItemProfile, MAX_ITEM_LEVEL, requiredLevelOf, type ItemCategoryProfile, type ResolvedMod, type WeaponBase, type WeaponDataset } from '../data/types';
+import { MAX_ITEM_LEVEL, profileOfBase, requiredLevelOf, type ItemCategoryProfile, type ResolvedMod, type WeaponBase, type WeaponDataset } from '../data/types';
 import { clashWith, kindsFor, type AffixKind, type Pick } from './affixes';
 import { DEFAULT_PLAN, type Plan } from './planLink';
 
@@ -265,7 +265,7 @@ export function importItem(data: WeaponDataset, text: string): ItemImport | null
   }
 
   const kinds = kindsFor(data, base.id, ilvl);
-  const { chosen, skipped } = explain(lines, usesFor(kinds, lines), getItemProfile(base.itemClass));
+  const { chosen, skipped } = explain(lines, usesFor(kinds, lines), profileOfBase(base));
   const picks: Pick[] = chosen
     .sort((a, b) => Math.min(...a.lines) - Math.min(...b.lines))
     .map((u) => ({ key: u.kind.key, minReq: u.mod.requiredLevel }));

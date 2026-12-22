@@ -19,7 +19,7 @@ const range = ({ min, max }: LowJunk) => (min === max ? `${min}` : `${min}–${m
 
 const steps: Readonly<Record<StepId, readonly [name: string, why: string]>> = {
   NEW_BASE_TRANSMUTE: ['點蛻變', '白底隨機出一條詞，出什麼決定下一手。'],
-  AUGMENT: ['補增幅', '藍裝只有一條詞時，一定補在空著的那一側。'],
+  AUGMENT: ['補增幅', '幫藍裝再補一條詞，補在還有空位的那一側。'],
   REGAL: ['點富豪', '藍裝變黃裝，原本的詞留著，再隨機多一條。'],
   EXALT: ['丟崇高', '隨機補一條詞，前後綴都可能。'],
   OMEN_SINISTRAL_EXALT: ['補前綴', '預兆保證這手只補前綴。'],
@@ -404,11 +404,6 @@ export const zh = {
           what: '珠寶用的液態蔑視等材料',
           why: '能給珠寶專屬的詞，甚至多開一條詞綴位置，這些還沒加進資料。',
           instead: '珠寶目前以前後綴各兩條來算。',
-        },
-        slotBases: {
-          what: '幽暗、黃昏的項鍊和戒指',
-          why: '這些底材會讓前綴和後綴的上限各差一條，但這裡一律用各三條來算，結果會不準。',
-          instead: '先換別的底材來算。',
         },
         rare: {
           what: '從黃裝開始',

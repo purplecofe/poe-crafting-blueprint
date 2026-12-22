@@ -44,10 +44,13 @@ export interface AbyssBoneSpec {
   readonly iconPath: string;
 }
 
+/** How many prefixes and suffixes an item can hold. */
+export type AffixLimits = Readonly<Record<AffixSide, number>>;
+
 export interface ItemCategoryProfile {
   readonly macro: MacroCategory;
-  readonly maxPrefixes: 2 | 3;
-  readonly maxSuffixes: 2 | 3;
+  readonly magicLimits: AffixLimits;
+  readonly rareLimits: AffixLimits;
   readonly allowEssences: boolean;
   readonly abyssBone: AbyssBoneSpec;
   readonly hasDefenceFilter: boolean;
@@ -83,7 +86,12 @@ export const ABYSS_BONES: Readonly<Record<AbyssBoneId, AbyssBoneSpec>> = {
 };
 
 /** What every class but jewels has in common. */
-const GEAR = { maxPrefixes: 3, maxSuffixes: 3, allowEssences: true, hasDefenceFilter: false } as const;
+const GEAR = {
+  magicLimits: { P: 1, S: 1 },
+  rareLimits: { P: 3, S: 3 },
+  allowEssences: true,
+  hasDefenceFilter: false,
+} as const;
 
 const WEAPON_PROFILE: ItemCategoryProfile = {
   ...GEAR,
@@ -139,8 +147,7 @@ const JEWEL_PROFILE: ItemCategoryProfile = {
   ...GEAR,
   macro: 'jewel',
   abyssBone: ABYSS_BONES.cranium,
-  maxPrefixes: 2,
-  maxSuffixes: 2,
+  rareLimits: { P: 2, S: 2 },
   allowEssences: false,
   unitZh: '顆',
 };
@@ -184,8 +191,38 @@ export function getItemProfile(itemClass: string): ItemCategoryProfile {
   return ITEM_CLASS_PROFILE[itemClass] ?? WEAPON_PROFILE;
 }
 
-export const maxOnSide = (profile: ItemCategoryProfile, side: AffixSide) =>
-  side === 'P' ? profile.maxPrefixes : profile.maxSuffixes;
+/** What a base's implicit adds to its limits, such as "+1 Prefix Modifier allowed / -1 Suffix Modifier allowed". */
+export function affixLimitShift(implicitEn: string | undefined): AffixLimits {
+  const shift = { P: 0, S: 0 };
+  for (const [, amount, side] of implicitEn?.matchAll(/([+-]\d+) (Prefix|Suffix) Modifiers? allowed/g) ?? []) {
+    shift[side === 'Prefix' ? 'P' : 'S'] += Number(amount);
+  }
+  return shift;
+}
+
+const shiftLimits = (limits: AffixLimits, shift: AffixLimits): AffixLimits => ({
+  P: Math.max(0, limits.P + shift.P),
+  S: Math.max(0, limits.S + shift.S),
+});
+
+/**
+ * The class profile with the base's own affix limits. The game shifts the limit of the item's rarity, so a
+ * Magic Dusk Ring holds two prefixes and no suffix.
+ */
+export function profileOfBase(base: WeaponBase): ItemCategoryProfile {
+  const profile = getItemProfile(base.itemClass);
+  const shift = affixLimitShift(base.implicitEn);
+  if (shift.P === 0 && shift.S === 0) return profile;
+  return {
+    ...profile,
+    magicLimits: shiftLimits(profile.magicLimits, shift),
+    rareLimits: shiftLimits(profile.rareLimits, shift),
+  };
+}
+
+/** A starting Magic item is described by one prefix and one suffix, so the base must have room for both. */
+export const canStartFromMagic = (profile: ItemCategoryProfile) =>
+  profile.magicLimits.P > 0 && profile.magicLimits.S > 0;
 
 export interface WeaponProperties {
   readonly physMin?: number;

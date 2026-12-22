@@ -2,11 +2,12 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { CURRENCY_ICON_PATHS } from './data/assets';
 import { parseWeaponDataset } from './data/loader';
 import {
+  canStartFromMagic,
   CURRENCY_TIER_ORDER,
   getItemProfile,
   MAX_ITEM_LEVEL,
-  maxOnSide,
   OPTIONAL_MECHANISMS,
+  profileOfBase,
   requiredLevelOf,
   type AffixSide,
   type CraftingGoal,
@@ -98,7 +99,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
 
   const base = data.bases.find((b) => b.id === baseId) ?? null;
   const classProfile = itemClass ? getItemProfile(itemClass) : null;
-  const profile = getItemProfile(base?.itemClass ?? itemClass ?? 'Bow');
+  const profile = useMemo(() => (base ? profileOfBase(base) : getItemProfile(itemClass ?? 'Bow')), [base, itemClass]);
   const kinds = useMemo(() => (baseId ? kindsFor(data, baseId, ilvl) : []), [data, baseId, ilvl]);
   const picked = useMemo(
     () =>
@@ -139,9 +140,9 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
 
   const moveTo = (id: string, lvl: number) => {
     const nextKinds = kindsFor(data, id, lvl);
-    const nextClass = data.bases.find((b) => b.id === id)?.itemClass ?? 'Bow';
-    const { kept, dropped } = carryPicks(picks, kinds, nextKinds, getItemProfile(nextClass));
-    const { magic: nextMagic, dropped: magicDropped } = carryMagic(magic, kinds, nextKinds);
+    const nextProfile = profileOfBase(data.bases.find((b) => b.id === id)!);
+    const { kept, dropped } = carryPicks(picks, kinds, nextKinds, nextProfile);
+    const { magic: nextMagic, dropped: magicDropped } = carryMagic(magic, kinds, nextKinds, nextProfile);
     const allDropped = [...dropped];
     for (const k of magicDropped) {
       if (!allDropped.some((d) => d.key === k.key)) allDropped.push(k);
@@ -326,7 +327,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   const off = OPTIONAL_MECHANISMS.filter((k) => !mechs[k] && canUse(k));
 
   const sideBranch = (side: AffixSide) => {
-    const maxSide = maxOnSide(profile, side);
+    const maxSide = profile.rareLimits[side];
     const mine = chosen.filter((c) => c.kind.side === side);
     const picking = open === side && base && mine.length < maxSide;
     return (
@@ -386,8 +387,8 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   const status =
     solve.status === 'busy' ? m.solving : solve.status === 'error' ? m.unsolvable : route ? m.averageUses(times(route.expectedSteps, m)) : '';
 
-  // A Magic start needs one of each, so an item that cannot roll both has nothing to fill in.
-  const canStartMagic = (['P', 'S'] as const).every((side) => kinds.some((k) => k.source === 'roll' && k.side === side));
+  // A Magic start needs one of each, so an item that cannot hold or roll both has nothing to fill in.
+  const canStartMagic = canStartFromMagic(profile) && (['P', 'S'] as const).every((side) => kinds.some((k) => k.source === 'roll' && k.side === side));
   const missingSide: AffixSide | null = !magicIncomplete ? null : magicP ? 'S' : 'P';
   const closeMagicPicker = () => {
     setMagicSide(null);
