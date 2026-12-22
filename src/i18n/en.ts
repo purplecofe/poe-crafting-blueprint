@@ -399,7 +399,7 @@ export const en: Messages = {
         },
         manyTargets: {
           what: 'Items with many targets',
-          why: 'Everything runs in your browser, and it stops at 120,000 item states.',
+          why: 'Everything runs in your browser, and it stops at 80,000 item states.',
           instead: 'Remove one or two targets and try again.',
         },
       },

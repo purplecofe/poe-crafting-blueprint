@@ -29,7 +29,7 @@ export interface MdpGraph {
   readonly buildMs: number;
 }
 
-export function buildMdpGraph(ctx: ResolvedGoalContext, maxStates = 120000): MdpGraph {
+export function buildMdpGraph(ctx: ResolvedGoalContext, maxStates = 80000): MdpGraph {
   const t0 = performance.now();
   const keyToId = new Map<string, number>();
   const states: LevelCState[] = [];

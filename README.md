@@ -28,7 +28,7 @@ When you change any parameter, a dedicated Web Worker (`src/solver/solver.worker
 
 1. **Modifier Pool Resolution** (`src/data/loader.ts`): Combines the RePoE dataset (`public/data/poe2-weapons.json`), item base, item level, and weight overlay into rollable modifiers.
 2. **Goal & Roll Context** (`src/rules/transitionEngine.ts`): Computes target masks, group blockers, and per-action transition distributions.
-3. **MDP Graph Construction** (`src/solver/mdpGraph.ts`): Expands reachable abstract item states via BFS (capped at 120,000 states).
+3. **MDP Graph Construction** (`src/solver/mdpGraph.ts`): Expands reachable abstract item states via BFS (capped at 80,000 states).
 4. **Policy Optimization** (`src/solver/howardSolver.ts`): Solves for the minimum expected action count using Howard policy iteration and proves the result is within 0.1% of the best possible.
 5. **Route Extraction** (`src/solver/routeMap.ts`): Converts the optimal policy into steps, situations, outcomes, and material counts, which the UI words in the chosen language (`src/i18n/`).
 
