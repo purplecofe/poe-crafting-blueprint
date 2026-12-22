@@ -112,7 +112,7 @@ describe('both languages describe the same route', () => {
       { code: 'magicModNotInPool', side: 'P', baseName: 'x', ilvl: 1 },
       { code: 'magicModNotInPool', side: 'S', baseName: 'x', ilvl: 1 },
       { code: 'magicModsClash' },
-      { code: 'tooManyStates', max: 1 }, { code: 'unreachable' }, { code: 'badProbabilities', sum: 2 }, { code: 'notSolvedYet' }, { code: 'workerCrashed' },
+      { code: 'tooManyStates', max: 1 }, { code: 'unreachable' }, { code: 'badProbabilities', sum: 2 }, { code: 'notSolvedYet' }, { code: 'solveTimedOut', seconds: 30 }, { code: 'workerCrashed' },
     ];
     for (const locale of LOCALES) {
       const { m } = WORDS[locale];

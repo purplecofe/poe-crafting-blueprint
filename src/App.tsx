@@ -56,6 +56,8 @@ const HOME = { z: 0.8, fx: 0.7, top: 60 };
 
 /** When to offer a reload. The download goes on, because a slow connection can still finish it. */
 const SLOW_LOAD_MS = 20_000;
+/** Stop a solve that runs this long so slow devices do not spin forever. */
+const SOLVE_TIMEOUT_MS = 30_000;
 
 type Open = 'class' | 'base' | 'P' | 'S' | 'limits' | null;
 /** Set in vite.config.ts. */
@@ -229,10 +231,13 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     }
     setSolve({ status: 'busy' });
     let worker: Worker | null = null;
+    let deadline: ReturnType<typeof setTimeout> | undefined;
     const timer = setTimeout(() => {
       worker = new Worker(new URL('./solver/solver.worker.ts', import.meta.url), { type: 'module' });
       // A follow-along trail names situations of the old route, so drop it whenever the route changes.
       const fail = (error: ErrorDetail) => {
+        clearTimeout(deadline);
+        worker?.terminate();
         setTrail([]);
         setSolved(null);
         setSolve({ status: 'error', error });
@@ -240,6 +245,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
       worker.onerror = () => fail({ code: 'workerCrashed' });
       worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
         // One worker solves one plan. Left running, it would keep the whole graph in memory.
+        clearTimeout(deadline);
         worker?.terminate();
         if (e.data.type === 'ERROR') fail(e.data.error);
         if (e.data.type === 'SOLVED') {
@@ -249,6 +255,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
           setSolve({ status: 'done' });
         }
       };
+      deadline = setTimeout(() => fail({ code: 'solveTimedOut', seconds: SOLVE_TIMEOUT_MS / 1000 }), SOLVE_TIMEOUT_MS);
       const goal: CraftingGoal = {
         id: 'custom',
         title: base.name,
@@ -266,6 +273,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     }, 250);
     return () => {
       clearTimeout(timer);
+      clearTimeout(deadline);
       worker?.terminate();
     };
   }, [data, base, ilvl, chosen, mechs, orbTier, magicSpec, magicIncomplete, nothingToMake]);
