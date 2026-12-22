@@ -178,8 +178,6 @@ export const zh = {
   all: '全部',
   showAllBases: (count: number, unit: string) => `看全部 ${count} ${unit}`,
   showTopBases: '只看高等底子',
-  showRuneforged: (count: number, unit: string) => `含符鍛共 ${count} ${unit}`,
-  hideRuneforged: '隱藏符鍛基底',
   physicalDamage: (min: number, max: number) => `物理 ${min}–${max}`,
   attacksPerSecond: (n: string) => `每秒攻擊 ${n}`,
   armour: (n: number) => `護甲 ${n}`,

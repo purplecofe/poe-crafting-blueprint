@@ -16,7 +16,7 @@ const LOCALES: readonly Locale[] = ['zh', 'en'];
 const numbers = (s: string) => (s.replace(/[–—]/g, '-').match(/\d+(?:\.\d+)?/g) ?? []).sort();
 
 const basesByClass = dataset.weaponClasses.map((c) =>
-  dataset.bases.filter((b) => b.itemClass === c && !b.isRuneforged).reduce((a, b) => (b.dropLevel > a.dropLevel ? b : a))
+  dataset.bases.filter((b) => b.itemClass === c).reduce((a, b) => (b.dropLevel > a.dropLevel ? b : a))
 );
 const kindsOf = (baseId: string) => kindsFor(dataset, baseId, 82);
 

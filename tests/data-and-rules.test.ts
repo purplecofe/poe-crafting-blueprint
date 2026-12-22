@@ -17,6 +17,7 @@ describe('Layer A: RePoE weapon dataset & pluggable weight overlay', () => {
   it('loads released non-unique PoE2 weapon bases and includes desecrated mods', () => {
     expect(dataset.bases.length).toBeGreaterThan(200);
     expect(dataset.bases.some((b) => /Unique/i.test(b.id))).toBe(false);
+    expect(dataset.bases.filter((b) => b.tags.includes('runeforged') || /^Rune(forged|mastered) /.test(b.name))).toEqual([]);
     expect(dataset.mods.some((m) => m.domain === 'item')).toBe(true);
     expect(dataset.mods.some((m) => m.domain === 'desecrated')).toBe(true);
     expect(dataset.bases.every((b) => Boolean(b.nameZh) && Boolean(b.iconPath))).toBe(true);
@@ -508,7 +509,7 @@ describe('Essence rules (poe2db)', () => {
           expect(dataset.mods.find((m) => m.id === modId)?.side, `${e.name}:${modId}`).toBe(e.side);
         }
         for (const cls of g.classes) {
-          const bases = dataset.bases.filter((b) => b.itemClass === cls && !b.isRuneforged);
+          const bases = dataset.bases.filter((b) => b.itemClass === cls);
           expect(bases.length, `${e.name}:${cls}`).toBeGreaterThan(0);
           const resolved = bases.some((b) => {
             const pool = resolveWeaponPool(dataset, b.id, 82, DEFAULT_COMMUNITY_OVERLAY);
