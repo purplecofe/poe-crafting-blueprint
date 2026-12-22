@@ -3,8 +3,8 @@
   X-Frame-Options: DENY
   Referrer-Policy: strict-origin-when-cross-origin
 
-/assets/*
-  Cache-Control: public, max-age=31536000, immutable
+# No long-lived rule for /assets/*: it also applies to the reply for a missing file, which browsers would then keep.
+# Pages sends max-age=0 by default. The zone's Browser Cache TTL must be "Respect Existing Headers", or it raises that.
 
 /data/*
   Cache-Control: public, max-age=3600, stale-while-revalidate=86400

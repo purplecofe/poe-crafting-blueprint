@@ -29,10 +29,11 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&display=swap" />
+    <!-- As a print stylesheet it does not hold back the page where Google Fonts is slow or blocked. -->
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&display=swap" media="print" onload="this.media='all'" />
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><p id="boot" class="fatal" role="status" data-slow="This is taking longer than usual. If nothing appears, reload the page or update your browser." data-failed="The page did not load. Press Ctrl+F5 (⌘⇧R on a Mac) to reload it. If that does not help, update your browser or turn off extensions such as ad blockers.">Loading…</p></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
