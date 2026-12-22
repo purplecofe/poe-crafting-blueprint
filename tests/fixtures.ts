@@ -47,6 +47,20 @@ export const SHIFTED_LIMIT_GOALS: readonly GoalFixture[] = [
   },
 ];
 
+/** Three prefixes rolled among mostly unknown junk, so the odds hinge on which junk is likely to be there. */
+export const JUNK_HEAVY_GOALS: readonly GoalFixture[] = [
+  ['amulet_junk_3', 'FourAmulet1'],
+  ['dusk_amulet_junk_3', 'FourAmuletLake1'],
+  ['penumbra_amulet_junk_3', 'FourAmuletLake3'],
+].map(([id, base]) => ({
+  id, title: '', description: '', baseId: `Metadata/Items/Amulets/${base}`, ilvl: 82,
+  targets: [
+    { id: 'spirit', label: 'Spirit', side: 'P', isDesecrated: false, group: 'BaseSpirit', minReq: 46 },
+    { id: 'es', label: 'Energy Shield %', side: 'P', isDesecrated: false, group: 'EnergyShieldPercent', minReq: 65 },
+    { id: 'eva', label: 'Evasion %', side: 'P', isDesecrated: false, group: 'EvasionRatingPercent', minReq: 70 },
+  ],
+}));
+
 export const TEST_GOALS: readonly GoalFixture[] = [
   {
     id: 'phys_bow_4',
