@@ -3,7 +3,7 @@ import type { MagicStartSpec } from '../src/data/types';
 import { evaluateLowWeightFirstHeuristic } from '../src/solver/heuristicBaseline';
 import { runConcreteMonteCarlo } from '../src/solver/monteCarlo';
 import { extractPolicyGraph } from '../src/solver/policyGraphExtractor';
-import { solveGoal, TEST_GOALS, TIMELOST_RUBY, TIMELOST_RUBY_TARGETS, type GoalFixture } from './fixtures';
+import { JUNK_HEAVY_GOALS, SHIFTED_LIMIT_GOALS, solveGoal, TEST_GOALS, TIMELOST_RUBY, TIMELOST_RUBY_TARGETS, type GoalFixture } from './fixtures';
 
 const NON_WEAPON_GOALS: readonly GoalFixture[] = [
   {
@@ -42,7 +42,7 @@ const NON_WEAPON_GOALS: readonly GoalFixture[] = [
 ];
 
 describe('Layer C: Exact Howard MDP + 50,000-trial concrete MC backtests', () => {
-  for (const preset of [...TEST_GOALS, ...NON_WEAPON_GOALS]) {
+  for (const preset of [...TEST_GOALS, ...NON_WEAPON_GOALS, ...SHIFTED_LIMIT_GOALS, ...JUNK_HEAVY_GOALS]) {
     it(`backtests ${preset.id} against 50,000 concrete-item MC trials`, async () => {
       // Let Vitest's 100ms-throttled onTaskUpdate RPC flush and settle before the synchronous MC loop runs.
       await new Promise((resolve) => setTimeout(resolve, 150));
@@ -65,7 +65,7 @@ describe('Layer C: Exact Howard MDP + 50,000-trial concrete MC backtests', () =>
 
       expect(mc.missingPolicyHits).toBe(0);
       expect(mc.timeoutCount).toBe(0);
-      const maxGap = preset.id === 'lightning_wand_5' ? 12 : 5;
+      const maxGap = JUNK_HEAVY_GOALS.includes(preset) ? 3 : 5;
       expect(Math.abs(mc.gapPct)).toBeLessThan(maxGap);
 
       const model = extractPolicyGraph(graph, sol, heur.expectedSteps);

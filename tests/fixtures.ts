@@ -25,6 +25,42 @@ export const TIMELOST_RUBY_TARGETS: readonly CraftingTargetSpec[] = [
   { id: 'abyss_s', label: '魔力消耗效用', side: 'S', isDesecrated: true, group: 'AbyssRadiusJewelMod', modId: 'AbyssModRadiusJewelPrefixManaCostEfficiency', minReq: 1 },
 ];
 
+const ringTarget = (group: string, side: 'P' | 'S'): CraftingTargetSpec => ({
+  id: group, label: group, side, group, minReq: 45, isDesecrated: false,
+});
+
+/** Bases whose implicit moves an affix slot to the other side, filled completely: 4 / 2 and 2 / 4. */
+export const SHIFTED_LIMIT_GOALS: readonly GoalFixture[] = [
+  {
+    id: 'dusk_ring_6', title: '', description: '', baseId: 'Metadata/Items/Rings/FourRingLake1', ilvl: 82,
+    targets: [
+      ...['ColdDamage', 'FireDamage', 'LightningDamage', 'IncreasedLife'].map((g) => ringTarget(g, 'P')),
+      ...['ColdResistance', 'FireResistance'].map((g) => ringTarget(g, 'S')),
+    ],
+  },
+  {
+    id: 'gloam_ring_6', title: '', description: '', baseId: 'Metadata/Items/Rings/FourRingLake2', ilvl: 82,
+    targets: [
+      ...['IncreasedLife', 'ColdDamage'].map((g) => ringTarget(g, 'P')),
+      ...['ColdResistance', 'FireResistance', 'LightningResistance', 'Dexterity'].map((g) => ringTarget(g, 'S')),
+    ],
+  },
+];
+
+/** Three prefixes rolled among mostly unknown junk, so the odds hinge on which junk is likely to be there. */
+export const JUNK_HEAVY_GOALS: readonly GoalFixture[] = [
+  ['amulet_junk_3', 'FourAmulet1'],
+  ['dusk_amulet_junk_3', 'FourAmuletLake1'],
+  ['penumbra_amulet_junk_3', 'FourAmuletLake3'],
+].map(([id, base]) => ({
+  id, title: '', description: '', baseId: `Metadata/Items/Amulets/${base}`, ilvl: 82,
+  targets: [
+    { id: 'spirit', label: 'Spirit', side: 'P', isDesecrated: false, group: 'BaseSpirit', minReq: 46 },
+    { id: 'es', label: 'Energy Shield %', side: 'P', isDesecrated: false, group: 'EnergyShieldPercent', minReq: 65 },
+    { id: 'eva', label: 'Evasion %', side: 'P', isDesecrated: false, group: 'EvasionRatingPercent', minReq: 70 },
+  ],
+}));
+
 export const TEST_GOALS: readonly GoalFixture[] = [
   {
     id: 'phys_bow_4',

@@ -1,0 +1,148 @@
+import { describe, expect, it } from 'vitest';
+import { resolveWeaponPool } from '../src/data/loader';
+import { ALL_MECHANISMS_ENABLED, profileOfBase, type CraftingTargetSpec, type LevelCState, type MagicStartSpec } from '../src/data/types';
+import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
+import { AppError } from '../src/errors';
+import { enumerateActionsC, resolveGoalContext, startStateC } from '../src/rules/transitionEngine';
+import { carryMagic, carryPicks, clashWith, defaultMinReq, kindsFor, type AffixKind, type MagicPlan } from '../src/ui/affixes';
+import { importItem } from '../src/ui/itemText';
+import { DEFAULT_PLAN, planFromHash, planToHash } from '../src/ui/planLink';
+import { dataset } from './fixtures';
+
+type Side = 'P' | 'S';
+const baseNamed = (name: string) => dataset.bases.find((b) => b.name === name)!;
+const target = (group: string, side: Side): CraftingTargetSpec => ({ id: group, label: group, side, group, minReq: 1, isDesecrated: false });
+const ctxFor = (name: string, targets: readonly CraftingTargetSpec[], magicStart?: MagicStartSpec) => {
+  const baseId = baseNamed(name).id;
+  return resolveGoalContext(resolveWeaponPool(dataset, baseId, 82, DEFAULT_COMMUNITY_OVERLAY), {
+    id: 't', title: 't', description: '', baseId, ilvl: 82, targets, magicStart,
+    enabledMechanisms: ALL_MECHANISMS_ENABLED, restartPenalty: 0,
+  });
+};
+const junk = (rarity: 1 | 2, highP: number, highS: number): LevelCState => ({ ...startStateC(), rarity, highP, highS });
+const GROUPS = {
+  P: ['ColdDamage', 'FireDamage', 'LightningDamage', 'IncreasedLife', 'IncreasedMana'],
+  S: ['ColdResistance', 'FireResistance', 'LightningResistance', 'Dexterity', 'Strength'],
+};
+
+describe('Affix limits in the rules', () => {
+  it('shifts the Magic and Rare limits by the implicit, and leaves every other base alone', () => {
+    // Matched loosely, so an implicit worded in a way the parser misses shows up here.
+    const shifted = dataset.bases.filter((b) => /allowed/i.test(b.implicitEn ?? ''));
+    const limits = Object.fromEntries(
+      shifted.map((b) => {
+        const { magicLimits: m, rareLimits: r } = profileOfBase(b);
+        return [b.name, `${m.P}/${m.S} ${r.P}/${r.S}`];
+      })
+    );
+    expect(limits).toEqual({
+      'Dusk Amulet': '2/0 4/2', 'Gloam Amulet': '0/2 2/4', 'Penumbra Amulet': '3/0 5/1', 'Tenebrous Amulet': '0/3 1/5',
+      'Dusk Ring': '2/0 4/2', 'Gloam Ring': '0/2 2/4', 'Penumbra Ring': '3/0 5/1', 'Tenebrous Ring': '0/3 1/5',
+      'Twisted Amulet': '0/1 2/3',
+    });
+    for (const b of dataset.bases) {
+      if (shifted.includes(b)) continue;
+      const rare = b.itemClass === 'Jewel' ? 2 : 3;
+      expect(profileOfBase(b), b.name).toMatchObject({ magicLimits: { P: 1, S: 1 }, rareLimits: { P: rare, S: rare } });
+    }
+  });
+
+  it('accepts as many targets as the base holds and no more', () => {
+    for (const [name, maxP, maxS] of [['Dusk Ring', 4, 2], ['Gloam Ring', 2, 4]] as const) {
+      for (const [side, max] of [['P', maxP], ['S', maxS]] as const) {
+        const pick = (n: number) => GROUPS[side].slice(0, n).map((g) => target(g, side));
+        expect(ctxFor(name, pick(max))).toMatchObject({ maxP, maxS });
+        const used = { P: 0, S: 0, [side]: max + 1 };
+        expect(() => ctxFor(name, pick(max + 1))).toThrow(new AppError({ code: 'sidesOverfull', used, maxP, maxS }));
+      }
+    }
+  });
+
+  it('fills a Magic item only on the sides it has', () => {
+    for (const [name, side, room] of [['Dusk Ring', 'P', 2], ['Gloam Ring', 'S', 2], ['Penumbra Ring', 'P', 3], ['Twisted Amulet', 'S', 1]] as const) {
+      const ctx = ctxFor(name, [target('IncreasedLife', 'P'), target('ColdResistance', 'S')]);
+      const wrongTarget = side === 'P' ? 2 : 1;
+      for (let held = 0; held <= room; held++) {
+        const st = held === 0 ? startStateC() : junk(1, side === 'P' ? held : 0, side === 'S' ? held : 0);
+        const adds = enumerateActionsC(st, ctx).filter((a) => /^(NEW_BASE_TRANSMUTE|AUGMENT)/.test(a.action));
+        expect(adds.length > 0, `${name} holding ${held}`).toBe(held < room);
+        for (const { state } of adds.flatMap((a) => a.transitions)) {
+          expect(state.mask & wrongTarget).toBe(0);
+          expect(side === 'P' ? state.lowS + state.highS : state.lowP + state.highP).toBe(0);
+        }
+      }
+    }
+  });
+
+  it('fills a Rare item up to the shifted limits', () => {
+    const ctx = ctxFor('Dusk Ring', [target('IncreasedLife', 'P')]);
+    const adds = (highP: number, highS: number) =>
+      enumerateActionsC(junk(2, highP, highS), ctx).map((a) => a.action).filter((a) => a.endsWith('EXALT')).sort();
+    expect(adds(3, 1)).toEqual(['EXALT', 'OMEN_DEXTRAL_EXALT', 'OMEN_SINISTRAL_EXALT']);
+    expect(adds(3, 2)).toEqual(['EXALT', 'OMEN_SINISTRAL_EXALT']);
+    expect(adds(4, 1)).toEqual(['EXALT', 'OMEN_DEXTRAL_EXALT']);
+    expect(adds(4, 2)).toEqual([]);
+  });
+
+  it('rejects a Magic start where a Magic item cannot hold both a prefix and a suffix', () => {
+    const life = [target('IncreasedLife', 'P')];
+    const { prefixes, suffixes } = ctxFor('Dusk Ring', life).pool;
+    const start = { prefixModId: prefixes[0].id, suffixModId: suffixes[0].id };
+    expect(ctxFor('Iron Ring', life, start).magicStart).not.toBeNull();
+    expect(() => ctxFor('Dusk Ring', life, start)).toThrow(
+      new AppError({ code: 'magicModNotInPool', side: 'S', baseName: 'Dusk Ring', ilvl: 82 })
+    );
+  });
+});
+
+describe('Affix limits in the planner', () => {
+  const [dusk, gloam, iron] = ['Dusk Ring', 'Gloam Ring', 'Iron Ring'].map(baseNamed);
+  const kinds = kindsFor(dataset, dusk.id, 82);
+  const rolled = (side: Side): AffixKind[] =>
+    GROUPS[side].map((g) => kinds.find((k) => k.source === 'roll' && k.side === side && k.tiers[0].primaryGroup === g)!);
+  const picksOf = (ks: readonly AffixKind[]) => ks.map((k) => ({ key: k.key, minReq: defaultMinReq(k) }));
+
+  it('offers, carries over and reads from links what the base holds', () => {
+    for (const [base, side, room] of [[dusk, 'P', 4], [dusk, 'S', 2], [gloam, 'P', 2], [gloam, 'S', 4], [iron, 'P', 3], [iron, 'S', 3]] as const) {
+      const five = rolled(side);
+      const profile = profileOfBase(base);
+      expect(clashWith(five[room - 1], five.slice(0, room - 1), profile)).toBeNull();
+      expect(clashWith(five[room], five.slice(0, room), profile)).toEqual({ code: 'sideFull', side });
+      const { kept, dropped } = carryPicks(picksOf(five), kinds, kinds, profile);
+      expect([kept.length, dropped.length]).toEqual([room, 5 - room]);
+      const read = planFromHash(dataset, planToHash({ ...DEFAULT_PLAN, base, picks: picksOf(five) }, kinds));
+      expect(read.plan.picks).toEqual(picksOf(five.slice(0, room)));
+      expect(read.note).toEqual({ code: 'affixesLost', count: 5 - room });
+    }
+  });
+
+  it('drops a starting Magic item the base cannot be', () => {
+    const [p, s] = [rolled('P')[0], rolled('S')[0]];
+    const magic: MagicPlan = { prefixId: p.tiers[0].id, suffixId: s.tiers[0].id };
+    expect(carryMagic(magic, kinds, kinds, profileOfBase(iron))).toEqual({ magic, dropped: [] });
+    expect(carryMagic(magic, kinds, kinds, profileOfBase(dusk))).toEqual({ magic: { prefixId: null, suffixId: null }, dropped: [p, s] });
+    const read = planFromHash(dataset, planToHash({ ...DEFAULT_PLAN, base: dusk, magic }, kinds));
+    expect(read.plan.magic).toEqual({ prefixId: null, suffixId: null });
+    expect(read.note).toEqual({ code: 'affixesLost', count: 2 });
+  });
+
+  it('reads four prefixes off a pasted Dusk Ring', () => {
+    const wanted = [...rolled('P').slice(0, 4), ...rolled('S').slice(0, 2)];
+    const mods = wanted.flatMap((k) => {
+      const mod = k.tiers[0];
+      const lines = mod.text.replace(/\((\d+(?:\.\d+)?)[-–]\d+(?:\.\d+)?\)/g, '$1').split(' / ');
+      return [`{ ${k.side === 'P' ? 'Prefix' : 'Suffix'} Modifier "${mod.name}" (Tier: 1) }`, ...lines];
+    });
+    const text = [
+      ['Item Class: Rings', 'Rarity: Rare', 'Synthetic Name', dusk.name],
+      ['Item Level: 82'],
+      ['{ Implicit Modifier }', ...dusk.implicitEn!.split(' / ')],
+      mods,
+    ].map((s) => s.join('\n')).join('\n--------\n');
+    const result = importItem(dataset, text);
+    if (!result || 'rejected' in result) throw new Error(JSON.stringify(result));
+    expect(result.plan.base).toBe(dusk);
+    expect(result.skipped).toEqual([]);
+    expect(result.plan.picks.map((x) => x.key)).toEqual(wanted.map((k) => k.key));
+  });
+});

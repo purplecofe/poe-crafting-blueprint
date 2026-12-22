@@ -117,6 +117,8 @@ export function runConcreteMonteCarlo(
   const rng = makeRng(seed);
   const maxP = ctx.maxP;
   const maxS = ctx.maxS;
+  const magicMaxP = ctx.profile.magicLimits.P;
+  const magicMaxS = ctx.profile.magicLimits.S;
 
   const groupToId = new Map<string, number>();
   const internGroup = (g: string) => {
@@ -243,7 +245,7 @@ export function runConcreteMonteCarlo(
     fC: number,
     dS: number,
     b: number
-  ) => (((((((r * 64 + m) * 4 + lP) * 4 + hP) * 4 + lS) * 4 + hS) * 16 + fC) * 17 + dS) * 64 + b;
+  ) => (((((((r * 64 + m) * 8 + lP) * 8 + hP) * 8 + lS) * 8 + hS) * 16 + fC) * 17 + dS) * 64 + b;
 
   const slotOf = new Map<number, number>();
   const actCode = new Int8Array(graph.numStates);
@@ -263,15 +265,16 @@ export function runConcreteMonteCarlo(
   }
 
   const groupCnt = new Int32Array(groupToId.size);
-  const slotPool = new Int16Array(6);
-  const slotSide = new Int8Array(6);
-  const slotIsDes = new Uint8Array(6);
-  const slotReq = new Int16Array(6);
-  const slotTIdx = new Int8Array(6);
-  const slotIsLow = new Uint8Array(6);
-  const slotBlocks = new Int8Array(6);
-  const candBuf = new Int8Array(6);
-  const lowPicked = new Int16Array(6);
+  const maxMods = maxP + maxS;
+  const slotPool = new Int16Array(maxMods);
+  const slotSide = new Int8Array(maxMods);
+  const slotIsDes = new Uint8Array(maxMods);
+  const slotReq = new Int16Array(maxMods);
+  const slotTIdx = new Int8Array(maxMods);
+  const slotIsLow = new Uint8Array(maxMods);
+  const slotBlocks = new Int8Array(maxMods);
+  const candBuf = new Int8Array(maxMods);
+  const lowPicked = new Int16Array(maxMods);
   const desAvail = new Int16Array(64);
 
   const stepsArr = new Float64Array(trials);
@@ -438,8 +441,8 @@ export function runConcreteMonteCarlo(
     const spS = subPoolS[minLvl];
     let side = forceSide;
     if (side === -1) {
-      const canP = pCnt < maxP && spP.n > 0;
-      const canS = sCnt < maxS && spS.n > 0;
+      const canP = pCnt < (rarity === 1 ? magicMaxP : maxP) && spP.n > 0;
+      const canS = sCnt < (rarity === 1 ? magicMaxS : maxS) && spS.n > 0;
       if (canP && canS) side = rng() < 0.5 ? 0 : 1;
       else if (canP) side = 0;
       else if (canS) side = 1;
@@ -531,10 +534,10 @@ export function runConcreteMonteCarlo(
         case 1:
           clearItem();
           rarity = 1;
-          addRandom(rng() < 0.5 ? 0 : 1, minLvl);
+          addRandom(-1, minLvl);
           break;
         case 2:
-          addRandom(pCnt === 1 ? 1 : 0, minLvl);
+          addRandom(-1, minLvl);
           break;
         case 3:
           rarity = 2;
@@ -620,7 +623,7 @@ export function runConcreteMonteCarlo(
       }
       if (code !== 0) steps++;
 
-      if (pCnt > maxP || sCnt > maxS) {
+      if (pCnt > (rarity === 1 ? magicMaxP : maxP) || sCnt > (rarity === 1 ? magicMaxS : maxS)) {
         throw new Error(`非法詞綴槽位數: P=${pCnt}, S=${sCnt}`);
       }
     }

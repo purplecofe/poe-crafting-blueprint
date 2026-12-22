@@ -1,7 +1,7 @@
 import type { Locale } from '../i18n/locale';
 import { resolveWeaponPool } from '../data/loader';
 import {
-  maxOnSide,
+  canStartFromMagic,
   modsShareGroup,
   type AffixSide,
   type CraftingTargetSpec,
@@ -124,7 +124,7 @@ export type Clash =
 
 /** Why `kind` cannot join the affixes already chosen on one item, or null if it can. */
 export function clashWith(kind: AffixKind, chosen: readonly AffixKind[], profile: ItemCategoryProfile): Clash | null {
-  if (chosen.filter((c) => c.side === kind.side).length >= maxOnSide(profile, kind.side)) return { code: 'sideFull', side: kind.side };
+  if (chosen.filter((c) => c.side === kind.side).length >= profile.rareLimits[kind.side]) return { code: 'sideFull', side: kind.side };
   const clash = chosen.find((c) => overlaps(c, kind));
   if (clash) return { code: 'sameGroup', other: clash };
   if (kind.source === 'abyss' && chosen.some((c) => c.source === 'abyss')) return { code: 'oneAbyss' };
@@ -171,7 +171,7 @@ export function carryPicks(
   to: readonly AffixKind[],
   profile: ItemCategoryProfile
 ) {
-  const room = { P: profile.maxPrefixes as number, S: profile.maxSuffixes as number };
+  const room = { ...profile.rareLimits };
   const kept: Pick[] = [];
   const dropped: AffixKind[] = [];
   for (const p of picks) {
@@ -191,12 +191,13 @@ export function carryPicks(
 export function carryMagic(
   magic: MagicPlan | null,
   from: readonly AffixKind[],
-  to: readonly AffixKind[]
+  to: readonly AffixKind[],
+  profile: ItemCategoryProfile
 ): { magic: MagicPlan | null; dropped: AffixKind[] } {
   if (!magic) return { magic: null, dropped: [] };
   const dropped: AffixKind[] = [];
   const fit = (side: AffixSide, modId: string | null) => {
-    const held = findHeld(to, side, modId);
+    const held = canStartFromMagic(profile) ? findHeld(to, side, modId) : null;
     const lost = held ? null : findHeld(from, side, modId);
     if (lost) dropped.push(lost.kind);
     return held;

@@ -1,10 +1,11 @@
 import { AppError } from '../errors';
 import {
   ALL_MIN_MOD_LEVELS,
+  canStartFromMagic,
   enabledOrbTiers,
-  getItemProfile,
   modsShareGroup,
   ORB_MIN_MOD_LEVEL,
+  profileOfBase,
   type ActionTransitionList,
   type AffixSide,
   type CraftingGoal,
@@ -61,6 +62,7 @@ export interface ResolvedGoalContext {
   readonly goal: CraftingGoal;
   readonly pool: ResolvedWeaponPool;
   readonly profile: ItemCategoryProfile;
+  /** Limits of the finished Rare item; a Magic one has `profile.magicLimits`. */
   readonly maxP: number;
   readonly maxS: number;
   readonly targets: readonly ResolvedTarget[];
@@ -73,7 +75,7 @@ export interface ResolvedGoalContext {
   /** Whether abyss junk counts as low-level for Omen of Whittling. */
   readonly desJunkIsLow: boolean;
   readonly magicStart: ResolvedMagicStart | null;
-  /** What one random modifier can add to a Rare item, by state key and orb minimum level. Many removals lead to the same item. */
+  /** What one random modifier can add to a Rare item, by state key, orb minimum level and thinned side. Many removals lead to the same item. */
   readonly rareRolls: Map<string, readonly RawOutcome[]>;
   /** Index of the target an abyss modifier blocks, or -1. */
   desJams(m: ResolvedMod): number;
@@ -84,7 +86,8 @@ export interface ResolvedGoalContext {
     otherS: number,
     side: AffixSide,
     minModLevel?: number,
-    blk?: number
+    blk?: number,
+    history?: JunkHistory
   ): readonly RollOutcome[];
   getDesUnveilDist(
     side: AffixSide,
@@ -151,24 +154,64 @@ function lowLevelShare(list: readonly ResolvedMod[], cutoff: number): number {
 }
 
 /**
- * Mean of 1 / (weight still rollable) when `count` unknown junk groups already sit on the side,
- * drawn without replacement by weight. `open` is the weight known to be rollable.
+ * How the unknown junk on a side got there, which decides what it probably is:
+ * - `drawn`: rolled one after another and never replaced, as on a Magic item.
+ * - `settled`: on a Rare item, where junk is replaced over and over. Common junk leaves more room for the
+ *   next roll to be a target, so what stays is rarer than what rolls. Removing a random modifier and
+ *   rolling another settles at exactly P(set) ~ product of its weights.
+ * - `thinned`: a settled side that just lost one random piece of junk.
  */
-function meanInverseRemaining(junk: readonly number[], remaining: number, open: number, count: number): number {
+export type JunkHistory = 'drawn' | 'settled' | 'thinned';
+
+/**
+ * Mean of 1 / (weight still rollable) when `count` unknown junk groups already sit on the side.
+ * `open` is the weight known to be rollable.
+ */
+function meanInverseRemaining(
+  junk: readonly number[],
+  remaining: number,
+  open: number,
+  count: number,
+  history: JunkHistory
+): number {
   const total = junk.reduce((a, w) => a + w, 0);
-  if (count <= 0 || total <= 0) return 1 / Math.max(remaining, open, 1);
-  let mean = 0;
-  for (let i = 0; i < junk.length; i++) {
-    const rest = count > 1 ? junk.filter((_, j) => j !== i) : [];
-    mean += (junk[i] / total) * meanInverseRemaining(rest, remaining - junk[i], open, count - 1);
+  const size = Math.min(count, junk.length);
+  const inverse = (taken: number) => 1 / Math.max(remaining - taken, open, 1);
+  if (size <= 0 || total <= 0) return inverse(0);
+
+  if (history === 'drawn') {
+    const draw = (rest: readonly number[], taken: number, left: number): number => {
+      if (left === 0) return inverse(taken);
+      let mean = 0;
+      rest.forEach((w, i) => {
+        mean += (w / (total - taken)) * draw(rest.filter((_, j) => j !== i), taken + w, left - 1);
+      });
+      return mean;
+    };
+    return draw(junk, 0, size);
   }
-  return mean;
+
+  let mass = 0;
+  let sum = 0;
+  const choose = (from: number, left: number, product: number, taken: number): void => {
+    if (left === 0) {
+      // The lost piece can have been any group not in the set, in proportion to its weight.
+      const p = history === 'thinned' ? product * (total - taken) : product;
+      mass += p;
+      sum += p * inverse(taken);
+      return;
+    }
+    for (let i = from; i <= junk.length - left; i++) {
+      choose(i + 1, left - 1, product * (junk[i] / total), taken + junk[i]);
+    }
+  };
+  choose(0, size, 1, 0);
+  return mass > 0 ? sum / mass : inverse(total);
 }
 
 export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal): ResolvedGoalContext {
-  const profile = getItemProfile(pool.base.itemClass);
-  const maxP = profile.maxPrefixes;
-  const maxS = profile.maxSuffixes;
+  const profile = profileOfBase(pool.base);
+  const { P: maxP, S: maxS } = profile.rareLimits;
   const maxTotal = maxP + maxS;
   if (goal.targets.length === 0) {
     throw new AppError({ code: 'noTargets' });
@@ -305,7 +348,8 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
     otherS: number,
     side: AffixSide,
     minModLevel = 1,
-    blk = 0
+    blk = 0,
+    history: JunkHistory = 'drawn'
   ): readonly RollOutcome[] {
     const isP = side === 'P';
     const tp = getTierPool(minModLevel);
@@ -317,7 +361,7 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
     const taken = (mask | blk) & sideBits;
     const blockers = onSide.filter((t) => blockerSide[t.idx] === side && blk & (1 << t.idx)).length;
     const plainJunk = Math.max(0, Math.min(isP ? maxP : maxS, isP ? otherP : otherS) - blockers);
-    const cacheKey = `${tp.minModLevel}:${side}:${mask & sideBits}:${blk & sideBits}:${plainJunk}`;
+    const cacheKey = `${tp.minModLevel}:${side}:${mask & sideBits}:${blk & sideBits}:${plainJunk}:${history}`;
     const hit = rollDistCache.get(cacheKey);
     if (hit) return hit;
 
@@ -343,7 +387,7 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
       rollDistCache.set(cacheKey, []);
       return [];
     }
-    const inverse = meanInverseRemaining(junkGroups, remaining, open, plainJunk);
+    const inverse = meanInverseRemaining(junkGroups, remaining, open, plainJunk, history);
 
     const outcomes: RollOutcome[] = [];
     let sum = 0;
@@ -668,6 +712,10 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
 
   let magicStart: ResolvedMagicStart | null = null;
   if (goal.magicStart) {
+    if (!canStartFromMagic(profile)) {
+      const side = profile.magicLimits.P > 0 ? 'S' : 'P';
+      throw new AppError({ code: 'magicModNotInPool', side, baseName: pool.base.name, ilvl: pool.ilvl });
+    }
     const prefixMod = pool.prefixes.find((m) => m.id === goal.magicStart!.prefixModId);
     if (!prefixMod) {
       throw new AppError({ code: 'magicModNotInPool', side: 'P', baseName: pool.base.name, ilvl: pool.ilvl });
@@ -760,6 +808,11 @@ interface RawOutcome {
   /** `stateKeyC(state)`, when it is already known. */
   readonly key?: string;
   readonly prob: number;
+}
+
+interface Removal extends RawOutcome {
+  /** Side that lost plain junk. Unset when a target, a blocker or abyss junk went, which says nothing about the rest. */
+  readonly thinned?: AffixSide;
 }
 
 function normalizeTransitions(list: readonly RawOutcome[]) {
@@ -864,12 +917,13 @@ export function enumerateActionsC(
     return out;
   };
 
-  /** Roll one random modifier on one side. */
+  /** Roll one random modifier on one side. `thinned` is the side a piece of plain junk was just removed from. */
   const rollOutcomes = (
     from: LevelCState,
     side: AffixSide,
     targetRarity: 1 | 2,
-    minModLevel: number
+    minModLevel: number,
+    thinned?: AffixSide
   ): RawOutcome[] => {
     const base: LevelCState = { ...from, rarity: targetRarity };
     const dist = ctx.getRollDist(
@@ -878,7 +932,8 @@ export function enumerateActionsC(
       base.lowS + base.highS,
       side,
       minModLevel,
-      base.blk
+      base.blk,
+      from.rarity !== 2 ? 'drawn' : thinned === side ? 'thinned' : 'settled'
     );
     return dist.map((o) => {
       if (o.kind === 'target') {
@@ -893,27 +948,33 @@ export function enumerateActionsC(
   };
 
   /** Roll one random modifier on either open side, each equally likely. */
-  const addAnyModOutcomes = (base: LevelCState, targetRarity: 1 | 2, minModLevel: number): RawOutcome[] => {
+  const addAnyModOutcomes = (
+    base: LevelCState,
+    targetRarity: 1 | 2,
+    minModLevel: number,
+    thinned?: AffixSide
+  ): RawOutcome[] => {
     const c = getStateCountsC(base, targets);
-    const canP = c.p < maxP && ctx.canRollWithMinLevel('P', minModLevel);
-    const canS = c.s < maxS && ctx.canRollWithMinLevel('S', minModLevel);
+    const limits = targetRarity === 1 ? profile.magicLimits : profile.rareLimits;
+    const canP = c.p < limits.P && ctx.canRollWithMinLevel('P', minModLevel);
+    const canS = c.s < limits.S && ctx.canRollWithMinLevel('S', minModLevel);
     if (canP && canS) {
-      const onP = rollOutcomes(base, 'P', targetRarity, minModLevel);
-      const onS = rollOutcomes(base, 'S', targetRarity, minModLevel);
+      const onP = rollOutcomes(base, 'P', targetRarity, minModLevel, thinned);
+      const onS = rollOutcomes(base, 'S', targetRarity, minModLevel, thinned);
       if (onP.length === 0 || onS.length === 0) return [];
       return [...onP, ...onS].map((o) => ({ state: o.state, prob: o.prob * 0.5 }));
     }
-    if (canP) return rollOutcomes(base, 'P', targetRarity, minModLevel);
-    if (canS) return rollOutcomes(base, 'S', targetRarity, minModLevel);
+    if (canP) return rollOutcomes(base, 'P', targetRarity, minModLevel, thinned);
+    if (canS) return rollOutcomes(base, 'S', targetRarity, minModLevel, thinned);
     return [];
   };
 
   /** `addAnyModOutcomes` on a Rare item, remembered across actions and states. */
-  const addToRare = (base: LevelCState, minModLevel: number): readonly RawOutcome[] => {
-    const memoKey = `${stateKeyC(base)}#${minModLevel}`;
+  const addToRare = (base: LevelCState, minModLevel: number, thinned?: AffixSide): readonly RawOutcome[] => {
+    const memoKey = `${stateKeyC(base)}#${minModLevel}#${thinned ?? ''}`;
     let outcomes = ctx.rareRolls.get(memoKey);
     if (!outcomes) {
-      outcomes = addAnyModOutcomes(base, 2, minModLevel).map((o) => ({ ...o, key: stateKeyC(o.state) }));
+      outcomes = addAnyModOutcomes(base, 2, minModLevel, thinned).map((o) => ({ ...o, key: stateKeyC(o.state) }));
       ctx.rareRolls.set(memoKey, outcomes);
     }
     return outcomes;
@@ -937,10 +998,10 @@ export function enumerateActionsC(
   const getRemovals = (
     base: LevelCState,
     filter: 'ALL' | 'P' | 'S' | 'DES_ONLY' | 'WHITTLING'
-  ): RawOutcome[] => {
+  ): Removal[] => {
     const junkReq = (isLow: boolean) => (isLow ? Math.max(1, ctx.whittleRefReq - 20) : 85);
     const skipsSide = (side: AffixSide) => (filter === 'P' || filter === 'S') && filter !== side;
-    const buckets: { state: LevelCState; count: number; req: number }[] = [];
+    const buckets: { state: LevelCState; count: number; req: number; thinned?: AffixSide }[] = [];
 
     for (let i = 0; i < targets.length; i++) {
       if ((base.mask & (1 << i)) === 0) continue;
@@ -975,7 +1036,7 @@ export function enumerateActionsC(
         if (skipsSide(side)) continue;
         for (const isLow of [true, false]) {
           const count = plain[junkField(side, isLow)];
-          if (count > 0) buckets.push({ state: addJunk(base, side, isLow, -1), count, req: junkReq(isLow) });
+          if (count > 0) buckets.push({ state: addJunk(base, side, isLow, -1), count, req: junkReq(isLow), thinned: side });
         }
       }
     }
@@ -994,10 +1055,10 @@ export function enumerateActionsC(
       if (minR >= ctx.whittleRefReq) return [];
       const lowest = buckets.filter((b) => b.req === minR);
       const tot = lowest.reduce((s, b) => s + b.count, 0);
-      return lowest.map((b) => ({ state: b.state, prob: b.count / tot }));
+      return lowest.map((b) => ({ state: b.state, prob: b.count / tot, thinned: b.thinned }));
     }
     const tot = buckets.reduce((s, b) => s + b.count, 0);
-    return buckets.map((b) => ({ state: b.state, prob: b.count / tot }));
+    return buckets.map((b) => ({ state: b.state, prob: b.count / tot, thinned: b.thinned }));
   };
 
   if (st.rarity === 0) {
@@ -1018,12 +1079,8 @@ export function enumerateActionsC(
   if (st.fracId === FRAC_DEAD) return actions;
 
   if (st.rarity === 1) {
-    if (c.total === 1) {
-      const side: AffixSide = c.p === 1 ? 'S' : 'P';
-      pushTieredAction('AUGMENT', (minLvl) =>
-        ctx.canRollWithMinLevel(side, minLvl) ? rollOutcomes(st, side, 1, minLvl) : []
-      );
-    }
+    // An empty Magic item is worth no more than a new base, so only plan around ones that hold something.
+    if (c.total > 0) pushTieredAction('AUGMENT', (minLvl) => addAnyModOutcomes(st, 1, minLvl));
     pushTieredAction('REGAL', (minLvl) => addAnyModOutcomes(st, 2, minLvl));
     if (mech.essences && profile.allowEssences) {
       for (const t of targets) {
@@ -1059,10 +1116,10 @@ export function enumerateActionsC(
     }
   }
 
-  const addAfter = (rems: readonly RawOutcome[], minModLevel: number): RawOutcome[] => {
+  const addAfter = (rems: readonly Removal[], minModLevel: number): RawOutcome[] => {
     const out: RawOutcome[] = [];
     for (const r of rems) {
-      const adds = addToRare(r.state, minModLevel);
+      const adds = addToRare(r.state, minModLevel, r.thinned);
       if (adds.length === 0) return [];
       for (const a of adds) out.push({ state: a.state, key: a.key, prob: r.prob * a.prob });
     }
