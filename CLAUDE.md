@@ -26,7 +26,7 @@ Set `ROUTE_DUMP=1` (Chinese) or `ROUTE_DUMP=en` when running `tests/route-map.te
 1. `data/loader.ts` `resolveWeaponPool`: dataset + base + ilvl + weight overlay → rollable mods.
 2. `rules/transitionEngine.ts` `resolveGoalContext`: targets, blockers, roll distributions.
 3. `solver/mdpGraph.ts` `buildMdpGraph`: BFS over `enumerateActionsC`, capped at 120,000 states.
-4. `solver/howardSolver.ts` `solveMdp`: policy iteration, falling back to value iteration.
+4. `solver/howardSolver.ts` `solveMdp`: policy iteration until the policy is proven within 0.1% of the best (`gap`). `converged` is false if that fails.
 5. `solver/routeMap.ts` `extractRouteMap`: policy → the steps, situations and outcomes the UI renders.
 
 `App.tsx` starts a new worker for each change and terminates the old one. The worker also returns a `PolicyGraphModel` (`policyGraphExtractor.ts`) and handles `RUN_MC`; the current UI uses neither, but tests cover the extractor and the Monte Carlo code.
