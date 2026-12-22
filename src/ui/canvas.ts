@@ -117,7 +117,7 @@ export function useCanvas(narrow: boolean) {
   }, [narrow]);
 
   const focus = useCallback(
-    (el: Element | null, opts: { z?: number; fx?: number; top?: number } = {}) => {
+    (el: Element | null, opts: { z?: number; fx?: number; top?: number; instant?: boolean } = {}) => {
       if (!el) return;
       const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
       if (narrow) {
@@ -132,7 +132,7 @@ export function useCanvas(narrow: boolean) {
         x: innerWidth * (opts.fx ?? 0.5) - (b.l + b.w / 2) * z,
         y: opts.top !== undefined ? TOP_BAR + opts.top - b.t * z : TOP_BAR + room / 2 - (b.t + b.h / 2) * z,
       };
-      if (!calm) glide(world.current!);
+      if (!calm && !opts.instant) glide(world.current!);
       apply();
     },
     [narrow]
@@ -140,7 +140,7 @@ export function useCanvas(narrow: boolean) {
 
   /** Nudge the camera just enough to show `el` with the node it hangs from. */
   const reveal = useCallback(
-    (el: Element | null) => {
+    (el: Element | null, instant = false) => {
       if (!el || narrow) return;
       const b = box(el);
       const c = cam.current;
@@ -151,7 +151,7 @@ export function useCanvas(narrow: boolean) {
       const y = top - b.t * z;
       if (Math.abs(x - c.x) + Math.abs(y - c.y) < 1 && z === c.z) return;
       cam.current = { x, y, z };
-      glide(world.current!);
+      if (!instant) glide(world.current!);
       apply();
     },
     [narrow]
