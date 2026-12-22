@@ -54,6 +54,9 @@ const FIRST_SHOWN = 3;
 const PASTE_KEYS = navigator.userAgent.includes('Mac') ? '⌘V' : 'Ctrl+V';
 const HOME = { z: 0.8, fx: 0.7, top: 60 };
 
+/** When to offer a reload. The download goes on, because a slow connection can still finish it. */
+const SLOW_LOAD_MS = 20_000;
+
 type Open = 'class' | 'base' | 'P' | 'S' | 'limits' | null;
 /** Set in vite.config.ts. */
 declare const __DATA_VERSION__: string;
@@ -766,6 +769,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
 export function App() {
   const [data, setData] = useState<WeaponDataset | null>(null);
   const [error, setError] = useState<ErrorDetail | null>(null);
+  const [slow, setSlow] = useState(false);
   const [locale, setLocale] = useState(initialLocale);
   const { m } = WORDS[locale];
   /** A new `id` remounts the planner, which then reads its plan from the address bar. */
@@ -793,6 +797,7 @@ export function App() {
 
   useEffect(() => {
     const abort = new AbortController();
+    const timer = setTimeout(() => setSlow(true), SLOW_LOAD_MS);
     fetch(`/data/poe2-weapons.json?v=${__DATA_VERSION__}`, { signal: abort.signal })
       .then((r) => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -802,25 +807,34 @@ export function App() {
       .catch((e: unknown) => {
         if (!abort.signal.aborted) setError(errorDetail(e));
       });
-    return () => abort.abort();
+    return () => {
+      clearTimeout(timer);
+      abort.abort();
+    };
   }, []);
 
   if (error) return <p className="fatal" role="alert">{m.loadFailed(m.error(error, String))}</p>;
+  if (!data) {
+    return (
+      <div className="fatal">
+        <p role="status">{slow ? m.loadingSlow : m.loading}</p>
+        {slow && <button onClick={() => location.reload()}>{m.reload}</button>}
+      </div>
+    );
+  }
   return (
-    data && (
-      <LocaleProvider value={locale}>
-        <Planner
-          key={session.id}
-          data={data}
-          canUndo={session.canUndo}
-          importNote={session.note}
-          onGo={go}
-          onLocale={(next) => {
-            saveLocale(next);
-            setLocale(next);
-          }}
-        />
-      </LocaleProvider>
-    )
+    <LocaleProvider value={locale}>
+      <Planner
+        key={session.id}
+        data={data}
+        canUndo={session.canUndo}
+        importNote={session.note}
+        onGo={go}
+        onLocale={(next) => {
+          saveLocale(next);
+          setLocale(next);
+        }}
+      />
+    </LocaleProvider>
   );
 }

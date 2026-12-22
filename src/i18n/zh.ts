@@ -156,6 +156,10 @@ export const zh = {
   slot,
   error,
   lowJunk: (j: LowJunk) => `沒鎖的雜詞裡，需求等級低於 ${j.below} 的有 ${range(j)} 條`,
+  loading: '載入中…',
+  loadingSlow: '裝備資料載入得比平常久，請再等一下。如果一直沒有畫面，請重新整理。',
+  crashed: (reason: string) => `網頁發生錯誤（${reason}）。`,
+  reload: '重新整理',
   loadFailed: (reason: string) => `裝備資料載入失敗（${reason}）。請重新整理。`,
 
   solving: '正在算做法',

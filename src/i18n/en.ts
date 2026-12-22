@@ -142,6 +142,10 @@ export const en: Messages = {
   slot,
   error,
   lowJunk: (j) => `Unlocked junk modifiers below level ${j.below}: ${range(j)}`,
+  loading: 'Loading…',
+  loadingSlow: 'The item data is taking longer than usual. If nothing appears, reload the page.',
+  crashed: (reason) => `Something went wrong on this page (${reason}).`,
+  reload: 'Reload',
   loadFailed: (reason) => `Could not load the item data (${reason}). Reload the page.`,
 
   solving: 'Finding the best route',
