@@ -117,9 +117,9 @@ export async function launch() {
   };
 }
 
-/** Runs in the page before its own scripts. Notes the loading screen's state in every frame the page prepares. */
+/** Runs in the page before its own scripts. Notes the loading screen's state and the item's place in every frame the page prepares. */
 function recorder() {
-  const log = (window.__log = { ticks: [], handoff: null });
+  const log = (window.__log = { ticks: [], hero: [], handoff: null });
   let boot = null;
   new MutationObserver(() => {
     boot ??= document.getElementById('boot');
@@ -135,6 +135,11 @@ function recorder() {
         t: performance.now(), state: el.dataset.state, boot: el.id === 'boot', opacity: Number(getComputedStyle(el).opacity),
         drawing: drawing ? drawing.currentTime - drawing.effect.getTiming().delay : null, top: title.getBoundingClientRect().top, title: title.textContent,
       });
+    }
+    const hero = document.getElementById('hero');
+    if (hero) {
+      const { left, top } = hero.getBoundingClientRect();
+      log.hero.push({ left, top, moving: document.getElementById('world').getAnimations().length > 0 });
     }
     requestAnimationFrame(tick);
   };
@@ -202,8 +207,14 @@ export async function record(browser, page, url, { network, cpu = 1, settle = 30
   return { ...page_, frames, ...summarize(frames, page_) };
 }
 
+/** How far the item was from its first place, and whether the canvas was animated. Null on pages without a canvas. */
+export function canvasMoves(hero) {
+  if (!hero.length) return null;
+  return { shift: Math.max(...hero.map((h) => Math.hypot(h.left - hero[0].left, h.top - hero[0].top))), moving: hero.some((h) => h.moving) };
+}
+
 /** Consecutive frames of one kind, and what a visitor would notice. */
-function summarize(frames, { ticks, handoff }) {
+function summarize(frames, { ticks, hero, handoff }) {
   const runs = [];
   for (const f of frames) {
     if (runs.at(-1)?.kind !== f.kind) runs.push({ kind: f.kind, from: f.t, to: f.t });
@@ -225,6 +236,7 @@ function summarize(frames, { ticks, handoff }) {
     app: frames.find((f) => f.kind === 'app')?.t ?? null,
     blueprint: { frames: frames.filter((f) => f.kind === 'blueprint').length, times: runs.filter((r) => r.kind === 'blueprint').length, ms: runs.filter((r) => r.kind === 'blueprint').reduce((s, r) => s + r.ms, 0), ticks: seen.length },
     replay, jump, erased: erased(frames, handoff),
+    canvas: canvasMoves(hero),
   };
 }
 

@@ -278,9 +278,13 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     ro.observe(world.current);
     return () => ro.disconnect();
   }, [draw, world]);
-  useEffect(() => {
-    if (!narrow) focus(document.getElementById('hero'), HOME);
-  }, [focus, narrow]);
+  // Before the first paint, so neither a page load nor a reset, a paste or Back shows the canvas in its corner.
+  useLayoutEffect(() => {
+    if (narrow) return;
+    focus(document.getElementById('hero'), { ...HOME, instant: true });
+    // The panel that starts open can need a nudge too. Done here, the effect below finds nothing left to move.
+    reveal(document.querySelector('.choices .panel'), true);
+  }, [focus, reveal, narrow]);
 
   const active = trail[trail.length - 1] ?? null;
   const goTo = (id: string, from?: string) => setTrail((t) => (t.length === 0 && from ? [from, id] : [...t, id]));
