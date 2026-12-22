@@ -60,7 +60,7 @@ Action names are strings: `CHAOS`, `CHAOS_PERFECT` (orb tier suffix), `ESSENCE_R
 - Every sentence lives in `i18n/zh.ts` and `i18n/en.ts`. `en` is typed by `zh`, so a message missing from either fails the typecheck. Components read them with `useWords()`.
 - Data, rules, solver and worker never produce sentences. `routeMap.ts` returns `OutcomeText`/`RouteSlot`/`StepId`, errors are `AppError` codes (`errors.ts`), and targets are referred to by index. Ids and affix keys contain no display text. A language switch must not start a worker.
 - Game names and modifier text are stored as pairs in the data (`name`/`nameZh`, `text`/`textZh`, `implicitEn`/`implicitZh`). Take English from RePoE or poe2db.tw/us, never by translating.
-- `/` is the Chinese page and `/en/` the English one (`en/index.html`); keep their meta tags in step. `i18n/locale.ts` picks the language: saved choice, then `/en/`, then the browser. Copied links always use `/`, so they open in the recipient's language.
+- `/` is the Chinese page and `/en/` the English one (`en/index.html`); keep their meta tags in step. The FAQ (`src/faq.tsx`, `ui/faq.tsx`) has its own pair, `/faq/` and `/en/faq/`; update its text when a feature it calls missing is added. `i18n/locale.ts` picks the language: saved choice, then `/en/`, then the browser. Copied links always use `/`, so they open in the recipient's language.
 - Route text uses `[currency] {modifier} !warning!` markup, parsed in `ui/nodes.tsx`.
 - `ui/canvas.ts` draws wires from the DOM shape `.row > .n-wrap > .n` and `.row > .kids`; keep that structure. At 760px and below the same DOM becomes a plain scrolling outline.
 - Icons load from the RePoE and poe2db CDNs via `data/assets.ts`.

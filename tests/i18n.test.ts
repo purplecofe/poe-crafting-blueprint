@@ -6,7 +6,7 @@ import { WEAPON_ESSENCES } from '../src/data/essences';
 import { ABYSS_BONES, getItemProfile, type MacroCategory } from '../src/data/types';
 import { errorDetail, type ErrorDetail } from '../src/errors';
 import { WORDS } from '../src/i18n';
-import { pickLocale, type Locale } from '../src/i18n/locale';
+import { faqPathFor, pathFor, pickLocale, type Locale } from '../src/i18n/locale';
 import { STEP_IDS, extractRouteMap, type OutcomeText, type RouteMaterial, type RouteSlot } from '../src/solver/routeMap';
 import { clashWith, defaultMinReq, kindsFor, matchesSearch, toTarget, type AffixKind } from '../src/ui/affixes';
 import { dataset, solveGoal } from './fixtures';
@@ -191,21 +191,39 @@ describe('choosing a language', () => {
     ['saved choice beats page and browser', { saved: 'zh', path: '/en/' }, 'zh'],
     ['unknown saved value', { saved: 'fr', languages: ['zh-TW'] }, 'zh'],
     ['crawler on the Chinese page', { userAgent: 'Mozilla/5.0 (compatible; Googlebot/2.1)' }, 'zh'],
+    ['English FAQ opened with a Chinese browser', { path: '/en/faq/', languages: ['zh-TW'] }, 'en'],
     ['crawler on the English page', { path: '/en/', userAgent: 'Googlebot' }, 'en'],
   ] as const)('%s', (_, change, expected) => {
     expect(pickLocale({ ...visit, ...change })).toBe(expected);
   });
 
   it('keeps the static pages in step with the app', () => {
-    const pages = { zh: 'index.html', en: 'en/index.html' };
+    const sitemap = fs.readFileSync('public/sitemap.xml', 'utf8');
     for (const locale of LOCALES) {
-      const html = fs.readFileSync(pages[locale], 'utf8');
-      expect(html).toContain(`<title>${WORDS[locale].m.title}</title>`);
-      for (const url of ['hreflang="zh-Hant" href="https://poeblueprint.com/"', 'hreflang="en" href="https://poeblueprint.com/en/"']) {
-        expect(html).toContain(url);
+      const { m } = WORDS[locale];
+      for (const [path, title, page] of [[pathFor(locale), m.title, ''], [faqPathFor(locale), m.faq.title, 'faq/']]) {
+        const html = fs.readFileSync(`.${path}index.html`, 'utf8');
+        expect(html).toContain(`<title>${title}</title>`);
+        for (const url of [
+          `rel="canonical" href="https://poeblueprint.com${path}"`,
+          `hreflang="zh-Hant" href="https://poeblueprint.com/${page}"`,
+          `hreflang="en" href="https://poeblueprint.com/en/${page}"`,
+        ]) {
+          expect(html).toContain(url);
+        }
+        expect(sitemap).toContain(`<loc>https://poeblueprint.com${path}</loc>`);
+        if (locale === 'en') expect(html).not.toMatch(CJK);
       }
-      if (locale === 'en') expect(html).not.toMatch(CJK);
+      expect(fs.readFileSync(`.${faqPathFor(locale)}index.html`, 'utf8')).toContain(`name="description" content="${m.faq.description}"`);
     }
+  });
+
+  it('gives every FAQ entry its own anchor and words it in both languages', () => {
+    const { start, read, accuracy, missing, share } = WORDS.zh.m.faq;
+    const ids = Object.entries({ start, read, accuracy, share }).flatMap(([id, g]) => [id, ...Object.keys(g.items)]);
+    expect(new Set([...ids, 'missing', 'root', 'top', 'faq']).size).toBe(ids.length + 4);
+    expect(Object.keys(missing.rows)).toEqual(Object.keys(WORDS.en.m.faq.missing.rows));
+    expect(JSON.stringify(WORDS.en.m.faq)).not.toMatch(CJK);
   });
 });
 
