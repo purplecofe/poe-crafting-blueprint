@@ -1,4 +1,4 @@
-import type { AffixSide } from './types';
+import type { AffixSide, EssenceOption } from './types';
 
 export interface EssenceGrant {
   readonly classes: readonly string[];
@@ -14,11 +14,17 @@ export interface EssenceGrant {
 export interface WeaponEssence {
   readonly name: string;
   readonly nameZh: string;
-  readonly tier: 'lesser' | 'normal' | 'greater' | 'perfect';
+  readonly tier: EssenceOption['tier'];
   readonly side: AffixSide;
   readonly iconPath: string;
   readonly grants: readonly EssenceGrant[];
 }
+
+export const essenceGrantFor = (essence: WeaponEssence, itemClass: string) =>
+  essence.grants.find((g) => g.classes.includes(itemClass));
+
+/** Id of the modifier only this Perfect essence can add. The game data has none, because it never rolls. */
+export const perfectEssenceModId = (essence: WeaponEssence) => `essence:${essence.name}`;
 
 /** Level of the essence-only modifiers added by Perfect essences. */
 export const PERFECT_ESSENCE_MOD_LEVEL = 57;

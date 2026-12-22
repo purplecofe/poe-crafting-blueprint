@@ -1,5 +1,5 @@
 import { AppError } from '../errors';
-import { PERFECT_ESSENCE_MOD_LEVEL, WEAPON_ESSENCES } from './essences';
+import { essenceGrantFor, PERFECT_ESSENCE_MOD_LEVEL, perfectEssenceModId, WEAPON_ESSENCES } from './essences';
 import { getItemProfile } from './types';
 import type {
   RawWeaponMod,
@@ -91,8 +91,8 @@ function resolveSideWeights(
     const exactOverride = overlay.overrides[mod.id];
     const groupOverride = overlay.overrides[`group:${mod.primaryGroup}`];
 
-    let weight = 1;
-    let provenance: WeightProvenance = overlay.defaultProvenance;
+    let weight: number;
+    let provenance: WeightProvenance;
 
     if (exactOverride) {
       weight = Math.max(1, exactOverride.weight);
@@ -120,21 +120,8 @@ function resolveSideWeights(
       weight = Math.max(5, Math.round(gBase * tMult * chaseMult));
     }
 
-    return {
-      id: mod.id,
-      name: mod.name,
-      nameZh: mod.nameZh,
-      side: mod.side,
-      domain: mod.domain,
-      groups: mod.groups,
-      primaryGroup: mod.primaryGroup,
-      requiredLevel: mod.requiredLevel,
-      stats: mod.stats,
-      text: mod.text,
-      textZh: mod.textZh,
-      weight,
-      provenance,
-    };
+    const { spawnWeights: _spawnWeights, ...rest } = mod;
+    return { ...rest, weight, provenance };
   });
 }
 
@@ -142,9 +129,9 @@ function perfectEssenceMods(itemClass: string, ilvl: number): ResolvedMod[] {
   if (!getItemProfile(itemClass).allowEssences) return [];
   if (ilvl < PERFECT_ESSENCE_MOD_LEVEL) return [];
   return WEAPON_ESSENCES.filter((e) => e.tier === 'perfect').flatMap((e) => {
-    const grant = e.grants.find((g) => g.classes.includes(itemClass));
+    const grant = essenceGrantFor(e, itemClass);
     if (!grant?.text) return [];
-    const id = `essence:${e.name}`;
+    const id = perfectEssenceModId(e);
     return [{
       id,
       name: e.name,

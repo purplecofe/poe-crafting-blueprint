@@ -3,14 +3,12 @@ import path from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { WEAPON_ESSENCES } from '../src/data/essences';
-import { resolveWeaponPool } from '../src/data/loader';
 import { ABYSS_BONES, getItemProfile, type MacroCategory } from '../src/data/types';
-import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
 import { errorDetail, type ErrorDetail } from '../src/errors';
 import { WORDS } from '../src/i18n';
 import { pickLocale, type Locale } from '../src/i18n/locale';
 import { STEP_IDS, extractRouteMap, type OutcomeText, type RouteMaterial, type RouteSlot } from '../src/solver/routeMap';
-import { buildKinds, clashWith, defaultMinReq, matchesSearch, toTarget, type AffixKind } from '../src/ui/affixes';
+import { clashWith, defaultMinReq, kindsFor, matchesSearch, toTarget, type AffixKind } from '../src/ui/affixes';
 import { dataset, solveGoal } from './fixtures';
 
 const CJK = /[\p{Script=Han}\u3000-\u303f]/u;
@@ -20,7 +18,7 @@ const numbers = (s: string) => (s.replace(/[–—]/g, '-').match(/\d+(?:\.\d+)?
 const basesByClass = dataset.weaponClasses.map((c) =>
   dataset.bases.filter((b) => b.itemClass === c && !b.isRuneforged).reduce((a, b) => (b.dropLevel > a.dropLevel ? b : a))
 );
-const kindsOf = (baseId: string) => buildKinds(resolveWeaponPool(dataset, baseId, 82, DEFAULT_COMMUNITY_OVERLAY));
+const kindsOf = (baseId: string) => kindsFor(dataset, baseId, 82);
 
 /** One goal per item category, mixing every source of modifiers the category has. */
 const goals = (['weapon', 'armour', 'offhand', 'accessory', 'jewel'] satisfies MacroCategory[]).map((macro) => {

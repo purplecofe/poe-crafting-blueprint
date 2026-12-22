@@ -10,10 +10,10 @@ export const dataset = parseWeaponDataset(JSON.parse(fs.readFileSync('public/dat
 
 export type GoalFixture = Omit<CraftingGoal, 'enabledMechanisms' | 'restartPenalty'>;
 
-/** Solve a goal with every method allowed, as the app does by default. */
-export function solveGoal(goal: GoalFixture) {
+/** Solve a goal, by default with every method allowed as in the app. */
+export function solveGoal(goal: GoalFixture, enabledMechanisms: CraftingGoal['enabledMechanisms'] = ALL_MECHANISMS_ENABLED) {
   const pool = resolveWeaponPool(dataset, goal.baseId, goal.ilvl, DEFAULT_COMMUNITY_OVERLAY);
-  const ctx = resolveGoalContext(pool, { ...goal, enabledMechanisms: ALL_MECHANISMS_ENABLED, restartPenalty: 0 });
+  const ctx = resolveGoalContext(pool, { ...goal, enabledMechanisms, restartPenalty: 0 });
   const graph = buildMdpGraph(ctx);
   return { ctx, graph, sol: solveMdp(graph, { restartPenalty: 0 }) };
 }

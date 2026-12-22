@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CURRENCY_ICON_PATHS } from './data/assets';
-import { parseWeaponDataset, resolveWeaponPool } from './data/loader';
+import { parseWeaponDataset } from './data/loader';
 import {
   CURRENCY_TIER_ORDER,
   getItemProfile,
   MAX_ITEM_LEVEL,
+  maxOnSide,
   OPTIONAL_MECHANISMS,
+  requiredLevelOf,
   type AffixSide,
   type CraftingGoal,
   type CurrencyTier,
   type DefenceArchetype,
   type MacroCategory,
+  type MechanismId,
   type ResolvedMod,
   type WeaponBase,
   type WeaponDataset,
@@ -21,11 +24,11 @@ import { LocaleProvider, useWords, WORDS } from './i18n';
 import { HTML_LANG, initialLocale, pathFor, saveLocale, type Locale } from './i18n/locale';
 import type { RouteMap } from './solver/routeMap';
 import type { WorkerRequest, WorkerResponse } from './solver/solver.worker';
-import { accepted, buildKinds, canKeep, carryMagic, carryPicks, clashWith, defaultMinReq, heldMagic, toTarget, type AffixKind, type Pick } from './ui/affixes';
+import { accepted, canKeep, carryMagic, carryPicks, clashWith, defaultMinReq, findHeld, heldMagic, kindsFor, toTarget, type AffixKind, type MagicPlan, type Pick } from './ui/affixes';
 import { useCanvas, useNarrow } from './ui/canvas';
-import { AffixPicker, BaseCard, Branch, HeldMod, Img, MagicAffixPicker, Picked, Rich, Step, times, type MagicAffixRole } from './ui/nodes';
+import { AffixPicker, BaseCard, Branch, HeldMod, Img, MagicAffixPicker, Picked, Rich, SideTag, Step, times, type MagicAffixRole } from './ui/nodes';
 import { importItem } from './ui/itemText';
-import { planFromHash, planToHash, type MagicPlan, type PlanNote } from './ui/planLink';
+import { planFromHash, planToHash, type PlanNote } from './ui/planLink';
 import { TopBar } from './ui/topbar';
 
 const MACRO_TABS: readonly MacroCategory[] = ['weapon', 'armour', 'offhand', 'accessory', 'jewel'];
@@ -40,11 +43,11 @@ const DEFENCE_ORDER: readonly DefenceArchetype[] = [
   'str_dex_int',
 ];
 
-const METHOD_ICONS: Readonly<Record<(typeof OPTIONAL_MECHANISMS)[number], string>> = {
+/** Desecration is missing because its bone depends on the item. */
+const METHOD_ICONS: Readonly<Record<Exclude<MechanismId, 'desecration'>, string>> = {
   essences: CURRENCY_ICON_PATHS.essence_haste,
   omens: CURRENCY_ICON_PATHS.omen_sinistral_exalt,
   fracture: CURRENCY_ICON_PATHS.fracture,
-  desecration: CURRENCY_ICON_PATHS.jawbone_ancient,
 };
 const FIRST_SHOWN = 3;
 const PASTE_KEYS = navigator.userAgent.includes('Mac') ? '⌘V' : 'Ctrl+V';
@@ -96,11 +99,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   const base = data.bases.find((b) => b.id === baseId) ?? null;
   const classProfile = itemClass ? getItemProfile(itemClass) : null;
   const profile = getItemProfile(base?.itemClass ?? itemClass ?? 'Bow');
-  const kindsFor = useCallback(
-    (id: string | null, lvl: number) => (id ? buildKinds(resolveWeaponPool(data, id, lvl, DEFAULT_COMMUNITY_OVERLAY)) : []),
-    [data]
-  );
-  const kinds = useMemo(() => kindsFor(baseId, ilvl), [kindsFor, baseId, ilvl]);
+  const kinds = useMemo(() => (baseId ? kindsFor(data, baseId, ilvl) : []), [data, baseId, ilvl]);
   const picked = useMemo(
     () =>
       picks.flatMap((pick) => {
@@ -110,18 +109,8 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     [picks, kinds]
   );
 
-  const magicP = useMemo(() => {
-    if (!magic?.prefixId) return null;
-    const kind = kinds.find((k) => k.source === 'roll' && k.side === 'P' && k.tiers.some((t) => t.id === magic.prefixId));
-    const mod = kind?.tiers.find((t) => t.id === magic.prefixId);
-    return kind && mod ? { kind, mod } : null;
-  }, [magic?.prefixId, kinds]);
-  const magicS = useMemo(() => {
-    if (!magic?.suffixId) return null;
-    const kind = kinds.find((k) => k.source === 'roll' && k.side === 'S' && k.tiers.some((t) => t.id === magic.suffixId));
-    const mod = kind?.tiers.find((t) => t.id === magic.suffixId);
-    return kind && mod ? { kind, mod } : null;
-  }, [magic?.suffixId, kinds]);
+  const magicP = useMemo(() => findHeld(kinds, 'P', magic?.prefixId), [magic?.prefixId, kinds]);
+  const magicS = useMemo(() => findHeld(kinds, 'S', magic?.suffixId), [magic?.suffixId, kinds]);
   /**
    * Every target. A modifier already on the item is one at its own tier, unless the player picked another tier for it.
    * Derived, so it always follows the item. Those on the item come first and stay put when their tier is picked.
@@ -149,7 +138,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   const nothingToMake = magicSpec !== null && chosen.length > 0 && missing.length === 0;
 
   const moveTo = (id: string, lvl: number) => {
-    const nextKinds = kindsFor(id, lvl);
+    const nextKinds = kindsFor(data, id, lvl);
     const nextClass = data.bases.find((b) => b.id === id)?.itemClass ?? 'Bow';
     const { kept, dropped } = carryPicks(picks, kinds, nextKinds, getItemProfile(nextClass));
     const { magic: nextMagic, dropped: magicDropped } = carryMagic(magic, kinds, nextKinds);
@@ -221,11 +210,11 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
       if ('rejected' in result) return setNote({ code: 'itemRejected', reason: result.rejected });
       history.replaceState(null, '', link);
       const { plan, skipped } = result;
-      onGo(planToHash(plan, kindsFor(plan.base!.id, plan.ilvl)), { code: 'itemImported', count: plan.picks.length, skipped });
+      onGo(planToHash(plan, kindsFor(data, plan.base!.id, plan.ilvl)), { code: 'itemImported', count: plan.picks.length, skipped });
     };
     addEventListener('paste', onPaste);
     return () => removeEventListener('paste', onPaste);
-  }, [narrow, data, kindsFor, link, onGo]);
+  }, [narrow, data, link, onGo]);
 
   // Re-solve on every change; a newer request replaces the one still running.
   useEffect(() => {
@@ -247,6 +236,8 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
       };
       worker.onerror = () => fail({ code: 'workerCrashed' });
       worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
+        // One worker solves one plan. Left running, it would keep the whole graph in memory.
+        worker?.terminate();
         if (e.data.type === 'ERROR') fail(e.data.error);
         if (e.data.type === 'SOLVED') {
           setTrail([]);
@@ -303,7 +294,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   const toggle = (o: Open) => setOpen((x) => (x === o ? null : o));
   const classBases = data.bases
     .filter((b) => b.itemClass === itemClass)
-    .sort((a, b) => (b.requirements?.level ?? b.dropLevel) - (a.requirements?.level ?? a.dropLevel) || b.dropLevel - a.dropLevel || a.name.localeCompare(b.name));
+    .sort((a, b) => requiredLevelOf(b) - requiredLevelOf(a) || b.dropLevel - a.dropLevel || a.name.localeCompare(b.name));
   const nonRuneBases = classBases.filter((b) => !b.isRuneforged && !/^Rune(forged|mastered) /.test(b.name));
   const presentArchetypes = classProfile?.hasDefenceFilter
     ? DEFENCE_ORDER.filter((a) => nonRuneBases.some((b) => b.defenceArchetype === a))
@@ -332,10 +323,11 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   const macroClasses = data.weaponClasses.filter(
     (c) => getItemProfile(c).macro === macro && data.bases.some((b) => b.itemClass === c)
   );
-  const off = OPTIONAL_MECHANISMS.filter((k) => !mechs[k] && (k !== 'essences' || profile.allowEssences));
+  const canUse = (method: MechanismId) => method !== 'essences' || profile.allowEssences;
+  const off = OPTIONAL_MECHANISMS.filter((k) => !mechs[k] && canUse(k));
 
   const sideBranch = (side: AffixSide) => {
-    const maxSide = side === 'P' ? profile.maxPrefixes : profile.maxSuffixes;
+    const maxSide = maxOnSide(profile, side);
     const mine = chosen.filter((c) => c.kind.side === side);
     const picking = open === side && base && mine.length < maxSide;
     return (
@@ -501,21 +493,9 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                 <Branch
                   node={
                     <div className="n panel bases">
-                      {classProfile?.hasDefenceFilter && presentArchetypes.length > 0 && (
+                      {presentArchetypes.length > 0 && (
                         <div className="tools" role="tablist" aria-label={m.defenceTypes}>
-                          <button
-                            role="tab"
-                            className="chip"
-                            aria-selected={defFilter === 'all'}
-                            aria-pressed={defFilter === 'all'}
-                            onClick={() => {
-                              setDefFilter('all');
-                              setAllBases(false);
-                            }}
-                          >
-                            {m.all}
-                          </button>
-                          {presentArchetypes.map((arch) => (
+                          {(['all', ...presentArchetypes] as const).map((arch) => (
                             <button
                               key={arch}
                               role="tab"
@@ -527,7 +507,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                                 setAllBases(false);
                               }}
                             >
-                              {m.defences[arch]}
+                              {arch === 'all' ? m.all : m.defences[arch]}
                             </button>
                           ))}
                         </div>
@@ -568,7 +548,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                     <div className="n panel limits">
                       <div>
                         {OPTIONAL_MECHANISMS.map((method) => {
-                          const disabled = method === 'essences' && !profile.allowEssences;
+                          const disabled = !canUse(method);
                           const shownIcon = method === 'desecration' ? profile.abyssBone.iconPath : METHOD_ICONS[method];
                           return (
                             <button
@@ -650,7 +630,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                               aria-expanded={magicSide === side}
                               onClick={() => setMagicSide(magicSide === side ? null : side)}
                             >
-                              <i className={side === 'P' ? 'pre' : 'suf'}>{m.side[side]}</i>
+                              <SideTag side={side} />
                               {m.heldNone}
                             </button>
                           );
@@ -694,7 +674,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                     <h2>{chosen.length > missing.length ? m.addMods : m.wantMods}</h2>
                     <ul>
                       {missing.map(({ kind }) => (
-                        <li key={kind.key}><i className={kind.side === 'P' ? 'pre' : 'suf'}>{m.side[kind.side]}</i>{kind.label[locale]}</li>
+                        <li key={kind.key}><SideTag side={kind.side} />{kind.label[locale]}</li>
                       ))}
                     </ul>
                   </>
@@ -719,17 +699,11 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
               <div className={`shop ${solve.status === 'busy' ? 'stale' : ''}`}>
                 <h2>{m.shopping}</h2>
                 <div>
-                  {!route.magic ? (
+                  {route.magic && !route.magic.discardFirst && (
+                    <p><Img path={base.iconPath} />{m.magicBase}<b>1</b></p>
+                  )}
+                  {(!route.magic || route.magic.discardFirst || route.bases >= 0.05) && (
                     <p><Img path={base.iconPath} />{m.whiteBase}<b>{times(route.bases, m)}</b></p>
-                  ) : (
-                    <>
-                      {!route.magic.discardFirst && (
-                        <p><Img path={base.iconPath} />{m.magicBase}<b>1</b></p>
-                      )}
-                      {(route.magic.discardFirst || route.bases >= 0.05) && (
-                        <p><Img path={base.iconPath} />{m.whiteBase}<b>{times(route.bases, m)}</b></p>
-                      )}
-                    </>
                   )}
                   {route.shopping.filter((x) => x.count >= 0.05).map((x) => (
                     <p key={x.name}><Img path={x.iconPath} />{nameOf(x)}<b>{times(x.count, m)}</b></p>

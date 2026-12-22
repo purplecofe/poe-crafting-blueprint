@@ -323,7 +323,8 @@ function gmres(
   const target = tol * bNorm;
   const r = new Float64Array(n);
   const w = new Float64Array(n);
-  const V: Float64Array[] = Array.from({ length: m + 1 }, () => new Float64Array(n));
+  // Grown on demand: most solves converge long before `m` vectors.
+  const V: Float64Array[] = [new Float64Array(n)];
   const H = new Float64Array((m + 1) * m);
   const cs = new Float64Array(m);
   const sn = new Float64Array(m);
@@ -359,6 +360,7 @@ function gmres(
         for (let t = 0; t < n; t++) w[t] -= hij * V[i][t];
       }
       const hNext = Math.sqrt(dot(w, w, n));
+      V[j + 1] ??= new Float64Array(n);
       H[(j + 1) * m + j] = hNext;
       if (hNext > 1e-15) {
         const invH = 1 / hNext;
@@ -516,6 +518,53 @@ function warmInitPolicy(
   return totalSweeps;
 }
 
+/**
+ * The graph's transitions in contiguous arrays, with self-loops summed up front. Value sweeps read every
+ * transition dozens of times, and following one object per action costs more than the arithmetic.
+ */
+interface FlatTransitions {
+  /** Index of each state's first action. */
+  readonly firstAction: Int32Array;
+  readonly isRestart: Uint8Array;
+  readonly selfProb: Float64Array;
+  /** Action `a` owns `targets` and `probs` from `start[a]` up to `start[a + 1]`. */
+  readonly start: Int32Array;
+  readonly targets: Int32Array;
+  readonly probs: Float64Array;
+}
+
+const flatByGraph = new WeakMap<MdpGraph, FlatTransitions>();
+
+function flatten(graph: MdpGraph): FlatTransitions {
+  const numActions = graph.actionsByState.reduce((sum, list) => sum + list.length, 0);
+  const flat: FlatTransitions = {
+    firstAction: new Int32Array(graph.numStates),
+    isRestart: new Uint8Array(numActions),
+    selfProb: new Float64Array(numActions),
+    start: new Int32Array(numActions + 1),
+    targets: new Int32Array(graph.numTransitions),
+    probs: new Float64Array(graph.numTransitions),
+  };
+  let a = 0;
+  let end = 0;
+  graph.actionsByState.forEach((list, s) => {
+    flat.firstAction[s] = a;
+    for (const act of list) {
+      if (act.isRestart) flat.isRestart[a] = 1;
+      for (let i = 0; i < act.targets.length; i++) {
+        if (act.targets[i] === s) {
+          flat.selfProb[a] += act.probs[i];
+        } else {
+          flat.targets[end] = act.targets[i];
+          flat.probs[end++] = act.probs[i];
+        }
+      }
+      flat.start[++a] = end;
+    }
+  });
+  return flat;
+}
+
 export function actionQValue(
   graph: MdpGraph,
   stateId: number,
@@ -523,15 +572,15 @@ export function actionQValue(
   V: Float64Array,
   restartVal: number
 ): number {
-  const act = graph.actionsByState[stateId][actionIdx];
-  if (act.isRestart) return restartVal;
+  let flat = flatByGraph.get(graph);
+  if (!flat) flatByGraph.set(graph, (flat = flatten(graph)));
+  const a = flat.firstAction[stateId] + actionIdx;
+  if (flat.isRestart[a]) return restartVal;
+  const { targets, probs } = flat;
+  const end = flat.start[a + 1];
   let sum = 1;
-  let selfP = 0;
-  for (let i = 0; i < act.targets.length; i++) {
-    const t = act.targets[i];
-    if (t === stateId) selfP += act.probs[i];
-    else sum += act.probs[i] * V[t];
-  }
+  for (let i = flat.start[a]; i < end; i++) sum += probs[i] * V[targets[i]];
+  const selfP = flat.selfProb[a];
   return selfP < 1 - 1e-12 ? sum / (1 - selfP) : Infinity;
 }
 
@@ -671,6 +720,8 @@ function solveMdpViaParametricVI(
   };
 }
 
+const MAX_POLICY_ITERS = 30;
+
 /**
  * Exact Howard Policy Iteration using Reverse BFS bricked-state guard,
  * V.fill(restartVal) GS-VI warm init, closed-loop M-matrix guard, and
@@ -678,9 +729,8 @@ function solveMdpViaParametricVI(
  */
 export function solveMdp(
   graph: MdpGraph,
-  opts: { restartPenalty?: number; maxPolicyIters?: number } = {}
+  { restartPenalty = 0 }: { restartPenalty?: number } = {}
 ): SolverSolution {
-  const { restartPenalty = 0, maxPolicyIters = 30 } = opts;
   const t0 = performance.now();
   const n = graph.numStates;
   const forcedRestart = computeForcedRestart(graph);
@@ -694,43 +744,38 @@ export function solveMdp(
   let consecutiveInvalid = 0;
   let converged: ReturnType<typeof evalPolicyExact> | null = null;
 
-  for (let iter = 0; iter < maxPolicyIters; iter++) {
+  for (let iter = 0; iter < MAX_POLICY_ITERS; iter++) {
     outerIters++;
     const ev = evalPolicyExact(graph, policy, restartPenalty);
     totalMatVecs += ev.iters;
     if (!ev.valid) {
-      consecutiveInvalid++;
-      if (consecutiveInvalid >= 2) {
+      if (++consecutiveInvalid >= 2 || !lastValidV || !lastValidPolicy) {
         return solveMdpViaParametricVI(graph, forcedRestart, restartPenalty, t0);
       }
-      if (lastValidV && lastValidPolicy) {
-        const rv = Math.max(20000, lastValidV[0] + restartPenalty);
-        for (let s = 0; s < n; s++) {
-          V[s] = graph.isGoal[s] ? 0 : Math.min(lastValidV[s], rv);
-          policy[s] = lastValidPolicy[s];
-        }
-        for (let sw = 0; sw < 50; sw++) {
-          totalMatVecs++;
-          for (let s = n - 1; s >= 0; s--) {
-            if (graph.isGoal[s]) { V[s] = 0; policy[s] = -1; continue; }
-            if (forcedRestart[s]) {
-              policy[s] = restartIndex(graph.actionsByState[s]);
-              V[s] = rv;
-              continue;
-            }
-            const list = graph.actionsByState[s];
-            let bestIdx = policy[s];
-            let bestQ = actionQValue(graph, s, bestIdx, V, rv);
-            for (let a = 0; a < list.length; a++) {
-              const q = actionQValue(graph, s, a, V, rv);
-              if (q < bestQ - 1e-8) { bestQ = q; bestIdx = a; }
-            }
-            V[s] = bestQ;
-            policy[s] = bestIdx;
+      const rv = Math.max(20000, lastValidV[0] + restartPenalty);
+      for (let s = 0; s < n; s++) {
+        V[s] = graph.isGoal[s] ? 0 : Math.min(lastValidV[s], rv);
+        policy[s] = lastValidPolicy[s];
+      }
+      for (let sw = 0; sw < 50; sw++) {
+        totalMatVecs++;
+        for (let s = n - 1; s >= 0; s--) {
+          if (graph.isGoal[s]) { V[s] = 0; policy[s] = -1; continue; }
+          const list = graph.actionsByState[s];
+          if (forcedRestart[s]) {
+            policy[s] = restartIndex(list);
+            V[s] = rv;
+            continue;
           }
+          let bestIdx = policy[s];
+          let bestQ = actionQValue(graph, s, bestIdx, V, rv);
+          for (let a = 0; a < list.length; a++) {
+            const q = actionQValue(graph, s, a, V, rv);
+            if (q < bestQ - 1e-8) { bestQ = q; bestIdx = a; }
+          }
+          V[s] = bestQ;
+          policy[s] = bestIdx;
         }
-      } else {
-        return solveMdpViaParametricVI(graph, forcedRestart, restartPenalty, t0);
       }
       continue;
     }

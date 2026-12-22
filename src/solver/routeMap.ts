@@ -4,9 +4,11 @@ import {
   getEssenceNameZh,
   ORB_BASE_EN,
   ORB_BASE_ZH,
-  parseTieredAction,
+  parseAction,
+  STEP_IDS,
   TIER_PREFIX_EN,
   TIER_PREFIX_ZH,
+  type StepId,
 } from '../rules/mechanicsRegistry';
 import { desJunkOf, FRAC_DEAD, fracJunkOf, getStateCountsC, type ResolvedGoalContext } from '../rules/transitionEngine';
 import type { SolverSolution } from './howardSolver';
@@ -121,7 +123,7 @@ const omen = (name: string, nameZh: string, iconPath: string): RouteMaterial => 
   nameZh: `${nameZh}之兆`,
   iconPath,
 });
-const OMEN: Readonly<Record<string, RouteMaterial>> = {
+const OMEN: Readonly<Partial<Record<StepId, RouteMaterial>>> = {
   OMEN_SINISTRAL_EXALT: omen('Sinistral Exaltation', '左旋提升', ICON.omen_sinistral_exalt),
   OMEN_DEXTRAL_EXALT: omen('Dextral Exaltation', '右旋提升', ICON.omen_dextral_exalt),
   OMEN_SINISTRAL_ERASURE_CHAOS: omen('Sinistral Erasure', '左旋抹除', ICON.omen_sinistral_erasure),
@@ -134,47 +136,17 @@ const OMEN: Readonly<Record<string, RouteMaterial>> = {
   ESSENCE_DEXTRAL_CRYST: omen('Dextral Crystallisation', '右旋結晶', ICON.omen_dextral_cryst),
 };
 const NECROMANCY = {
-  P: omen('Sinistral Necromancy', '左旋死靈術', 'Art/2DItems/Currency/Omens/OmenOnAbyssAddPrefixes.webp'),
-  S: omen('Dextral Necromancy', '右旋死靈術', 'Art/2DItems/Currency/Omens/OmenOnAbyssAddSuffixes.webp'),
+  P: omen('Sinistral Necromancy', '左旋死靈術', ICON.omen_sinistral_necromancy),
+  S: omen('Dextral Necromancy', '右旋死靈術', ICON.omen_dextral_necromancy),
 } as const;
 
-export const STEP_IDS = [
-  'NEW_BASE_TRANSMUTE',
-  'AUGMENT',
-  'REGAL',
-  'EXALT',
-  'OMEN_SINISTRAL_EXALT',
-  'OMEN_DEXTRAL_EXALT',
-  'CHAOS',
-  'OMEN_SINISTRAL_ERASURE_CHAOS',
-  'OMEN_DEXTRAL_ERASURE_CHAOS',
-  'OMEN_WHITTLING_CHAOS',
-  'ANNUL',
-  'OMEN_SINISTRAL_ANNUL',
-  'OMEN_DEXTRAL_ANNUL',
-  'OMEN_LIGHT_ANNUL',
-  'FRACTURE',
-  'ESSENCE_REGAL',
-  'ESSENCE_PERFECT',
-  'ESSENCE_SINISTRAL_CRYST',
-  'ESSENCE_DEXTRAL_CRYST',
-  'DESECRATE_SINISTRAL',
-  'DESECRATE_DEXTRAL',
-  'DESECRATE_SINISTRAL_ECHOES',
-  'DESECRATE_DEXTRAL_ECHOES',
-] as const;
-export type StepId = (typeof STEP_IDS)[number];
+export { STEP_IDS, type StepId };
 
 function stepOf(action: string): StepId {
-  const { base } = splitAction(action);
-  const id = STEP_IDS.find((s) => s === base);
+  const { baseKey } = parseAction(action);
+  const id = STEP_IDS.find((s) => s === baseKey);
   if (!id) throw new Error(`No route step for action ${action}`);
   return id;
-}
-
-function splitAction(action: string): { base: string; targetIdx: number } {
-  const [head, idx] = action.split(':');
-  return { base: idx === undefined ? parseTieredAction(action).baseKey : head, targetIdx: Number(idx ?? -1) };
 }
 
 /** What one use of `action` consumes on an item in state `st`. */
@@ -183,9 +155,10 @@ export function actionMaterials(
   st: LevelCState,
   ctx: ResolvedGoalContext
 ): readonly RouteMaterial[] {
-  const { base, targetIdx } = splitAction(action);
-  const lead = OMEN[base] ? [OMEN[base]] : [];
-  const { family, tier } = parseTieredAction(action);
+  const base = stepOf(action);
+  const { targetIdx, family, tier } = parseAction(action);
+  const omenUsed = OMEN[base];
+  const lead = omenUsed ? [omenUsed] : [];
   if (family) {
     const name = TIER_PREFIX_EN[tier] + ORB_BASE_EN[family];
     return [...lead, { name, nameZh: TIER_PREFIX_ZH[tier] + ORB_BASE_ZH[family], iconPath: ICON[family] }];
@@ -295,6 +268,41 @@ function outcomeOf(
   return { text: { type: 'stillJunk' }, tone: 'neutral' };
 }
 
+/** Binary min-heap of plain numbers. */
+class MinHeap {
+  private readonly items: number[] = [];
+
+  push(value: number) {
+    const { items } = this;
+    let i = items.length;
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (items[parent] <= value) break;
+      items[i] = items[parent];
+      i = parent;
+    }
+    items[i] = value;
+  }
+
+  pop(): number | undefined {
+    const { items } = this;
+    const top = items[0];
+    const last = items.pop();
+    if (last === undefined || items.length === 0) return top;
+    let i = 0;
+    for (;;) {
+      let child = 2 * i + 1;
+      if (child >= items.length) break;
+      if (child + 1 < items.length && items[child + 1] < items[child]) child++;
+      if (items[child] >= last) break;
+      items[i] = items[child];
+      i = child;
+    }
+    items[i] = last;
+    return top;
+  }
+}
+
 /**
  * Expected visits (and visit-weighted total time) of each state within one base, under the policy:
  * v = e0 + Pᵀv and w = Pᵀ(v + w), with the goal and discarded bases absorbing.
@@ -330,19 +338,19 @@ function occupancyFrom(graph: MdpGraph, sol: SolverSolution, rootId: number) {
   const n = order.length;
   const original = succ.map((row) => [...row]);
   const exit = succ.map((row) => (row.size === 0 ? 1 : 0));
-  const alive = new Set(order.keys());
+  // Cheapest state first, lowest index on ties: elimination order affects rounding, so it must stay fixed.
+  // A state is queued again whenever its cost changes, and entries with an outdated cost are skipped.
+  const costOf = (j: number) => pred[j].size * succ[j].size;
+  const queue = new MinHeap();
+  const enqueue = (j: number) => queue.push(costOf(j) * n + j);
+  for (let j = 0; j < n; j++) enqueue(j);
+  const done = new Uint8Array(n);
   const plan: { k: number; out: number; from: [number, number][]; to: [number, number][] }[] = [];
-  while (alive.size > 0) {
-    let k = -1;
-    let best = Infinity;
-    for (const j of alive) {
-      const cost = pred[j].size * succ[j].size;
-      if (cost < best) {
-        best = cost;
-        k = j;
-      }
-    }
-    alive.delete(k);
+  while (plan.length < n) {
+    const entry = queue.pop()!;
+    const k = entry % n;
+    if (done[k] || entry !== costOf(k) * n + k) continue;
+    done[k] = 1;
     succ[k].delete(k);
     pred[k].delete(k);
     const from = [...pred[k]];
@@ -359,6 +367,8 @@ function occupancyFrom(graph: MdpGraph, sol: SolverSolution, rootId: number) {
         pred[m].set(i, p);
       }
     }
+    for (const [i] of from) enqueue(i);
+    for (const [m] of to) enqueue(m);
   }
 
   const solve = (b: Float64Array) => {
@@ -469,7 +479,7 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = 
         const total = (prev?.prob ?? 0) + prob;
         lows.set(key, [...(lows.get(key) ?? []), lowJunk(graph.states[t])]);
         merged.set(key, {
-          id: `${d.id}>${key}`,
+          id: prev?.id ?? `${d.id}>${merged.size}`,
           tone: kind === 'goal' ? 'good' : kind === 'restart' ? 'brick' : tone,
           kind,
           prob: total,

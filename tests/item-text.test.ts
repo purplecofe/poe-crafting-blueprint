@@ -5,7 +5,7 @@ import { ALL_MECHANISMS_ENABLED, getItemProfile, type ResolvedMod, type WeaponBa
 import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
 import { resolveGoalContext } from '../src/rules/transitionEngine';
 import { buildMdpGraph } from '../src/solver/mdpGraph';
-import { buildKinds, clashWith, toTarget, type AffixKind } from '../src/ui/affixes';
+import { clashWith, kindsFor, toTarget, type AffixKind } from '../src/ui/affixes';
 import { importItem } from '../src/ui/itemText';
 import { planFromHash, planToHash, type Plan } from '../src/ui/planLink';
 import { dataset as data } from './fixtures';
@@ -17,7 +17,7 @@ const FIXTURES: {
   samples: Record<string, string>;
 } = JSON.parse(fs.readFileSync('tests/item-text-fixtures.json', 'utf8'));
 
-const kindsOf = (base: WeaponBase, ilvl: number) => buildKinds(resolveWeaponPool(data, base.id, ilvl, DEFAULT_COMMUNITY_OVERLAY));
+const kindsOf = (base: WeaponBase, ilvl: number) => kindsFor(data, base.id, ilvl);
 
 function imported(text: string) {
   const result = importItem(data, text);

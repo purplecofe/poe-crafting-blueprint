@@ -1,5 +1,16 @@
 import type { Locale } from '../i18n/locale';
-import type { AffixSide, CraftingTargetSpec, ItemCategoryProfile, ResolvedMod, ResolvedWeaponPool } from '../data/types';
+import { resolveWeaponPool } from '../data/loader';
+import {
+  maxOnSide,
+  modsShareGroup,
+  type AffixSide,
+  type CraftingTargetSpec,
+  type ItemCategoryProfile,
+  type ResolvedMod,
+  type ResolvedWeaponPool,
+  type WeaponDataset,
+} from '../data/types';
+import { DEFAULT_COMMUNITY_OVERLAY } from '../data/weightOverlay';
 import { findEssenceForMods } from '../rules/mechanicsRegistry';
 
 export type AffixSource = 'roll' | 'abyss' | 'essence';
@@ -79,6 +90,10 @@ export function buildKinds(pool: ResolvedWeaponPool): AffixKind[] {
   });
 }
 
+/** Every affix a base can have at an item level. */
+export const kindsFor = (data: WeaponDataset, baseId: string, ilvl: number) =>
+  buildKinds(resolveWeaponPool(data, baseId, ilvl, DEFAULT_COMMUNITY_OVERLAY));
+
 export const accepted = (kind: AffixKind, minReq: number) => kind.tiers.filter((m) => m.requiredLevel >= minReq);
 
 /** Share of one random roll on this side, for orbs without a minimum modifier level. */
@@ -109,8 +124,7 @@ export type Clash =
 
 /** Why `kind` cannot join the affixes already chosen on one item, or null if it can. */
 export function clashWith(kind: AffixKind, chosen: readonly AffixKind[], profile: ItemCategoryProfile): Clash | null {
-  const maxSide = kind.side === 'P' ? profile.maxPrefixes : profile.maxSuffixes;
-  if (chosen.filter((c) => c.side === kind.side).length >= maxSide) return { code: 'sideFull', side: kind.side };
+  if (chosen.filter((c) => c.side === kind.side).length >= maxOnSide(profile, kind.side)) return { code: 'sideFull', side: kind.side };
   const clash = chosen.find((c) => overlaps(c, kind));
   if (clash) return { code: 'sameGroup', other: clash };
   if (kind.source === 'abyss' && chosen.some((c) => c.source === 'abyss')) return { code: 'oneAbyss' };
@@ -120,6 +134,17 @@ export function clashWith(kind: AffixKind, chosen: readonly AffixKind[], profile
 export interface Held {
   readonly kind: AffixKind;
   readonly mod: ResolvedMod;
+}
+
+/** The modifier `modId` as something a Magic item can hold on this side, or null if these affixes do not have it. */
+export function findHeld(kinds: readonly AffixKind[], side: AffixSide, modId: string | null | undefined): Held | null {
+  if (!modId) return null;
+  for (const kind of kinds) {
+    if (kind.source !== 'roll' || kind.side !== side) continue;
+    const mod = kind.tiers.find((t) => t.id === modId);
+    if (mod) return { kind, mod };
+  }
+  return null;
 }
 
 /** Whether a modifier already on the item can be a target of its own, next to the ones the player picked. */
@@ -169,35 +194,18 @@ export function carryMagic(
   to: readonly AffixKind[]
 ): { magic: MagicPlan | null; dropped: AffixKind[] } {
   if (!magic) return { magic: null, dropped: [] };
-  const findRoll = (kinds: readonly AffixKind[], side: AffixSide, modId: string) =>
-    kinds.find((k) => k.source === 'roll' && k.side === side && k.tiers.some((m) => m.id === modId));
   const dropped: AffixKind[] = [];
-
-  let prefixId = magic.prefixId;
-  const pKind = prefixId ? findRoll(to, 'P', prefixId) : undefined;
-  if (prefixId && !pKind) {
-    const lost = findRoll(from, 'P', prefixId);
-    if (lost) dropped.push(lost);
-    prefixId = null;
+  const fit = (side: AffixSide, modId: string | null) => {
+    const held = findHeld(to, side, modId);
+    const lost = held ? null : findHeld(from, side, modId);
+    if (lost) dropped.push(lost.kind);
+    return held;
+  };
+  const prefix = fit('P', magic.prefixId);
+  let suffix = fit('S', magic.suffixId);
+  if (prefix && suffix && modsShareGroup(prefix.mod, suffix.mod)) {
+    dropped.push(suffix.kind);
+    suffix = null;
   }
-
-  let suffixId = magic.suffixId;
-  let sKind = suffixId ? findRoll(to, 'S', suffixId) : undefined;
-  if (suffixId && !sKind) {
-    const lost = findRoll(from, 'S', suffixId);
-    if (lost) dropped.push(lost);
-    suffixId = null;
-  }
-
-  if (prefixId && suffixId && pKind && sKind) {
-    const pMod = pKind.tiers.find((m) => m.id === prefixId)!;
-    const sMod = sKind.tiers.find((m) => m.id === suffixId)!;
-    if (pMod.groups.some((g) => sMod.groups.includes(g))) {
-      dropped.push(sKind);
-      suffixId = null;
-      sKind = undefined;
-    }
-  }
-
-  return { magic: { prefixId, suffixId }, dropped };
+  return { magic: { prefixId: prefix?.mod.id ?? null, suffixId: suffix?.mod.id ?? null }, dropped };
 }

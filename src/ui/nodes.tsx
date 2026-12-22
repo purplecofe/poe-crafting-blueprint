@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { getEssenceIconPath, getFallbackAssetUrl, getPrimaryAssetUrl } from '../data/assets';
-import type { AffixSide, ResolvedMod, WeaponBase } from '../data/types';
+import { requiredLevelOf, type AffixSide, type ResolvedMod, type WeaponBase } from '../data/types';
 import { useWords, type Messages } from '../i18n';
 import type { TargetName } from '../i18n/zh';
 import { getEssenceNameZh } from '../rules/mechanicsRegistry';
@@ -70,10 +70,43 @@ export function BaseCard({ b, on, onPick }: { b: WeaponBase; on: boolean; onPick
         {!!p.evasion && <span>{m.evasion(p.evasion)}</span>}
         {!!p.energyShield && <span>{m.energyShield(p.energyShield)}</span>}
         {!!p.block && <span>{m.block(p.block)}</span>}
-        <span>{isJewelNoReq ? m.jewelBase : m.requiresLevel(b.requirements?.level ?? b.dropLevel)}</span>
+        <span>{isJewelNoReq ? m.jewelBase : m.requiresLevel(requiredLevelOf(b))}</span>
         {implicit && <span className="im">{implicit}</span>}
       </span>
     </button>
+  );
+}
+
+export function SideTag({ side }: { side: AffixSide }) {
+  const { m } = useWords();
+  return <i className={side === 'P' ? 'pre' : 'suf'}>{m.side[side]}</i>;
+}
+
+function AffixSearch({ side, value, onChange }: { side: AffixSide; value: string; onChange: (q: string) => void }) {
+  const { m } = useWords();
+  return (
+    <input type="search" placeholder={m.findAffix(side)} aria-label={m.findAffix(side)} value={value} onChange={(e) => onChange(e.target.value)} />
+  );
+}
+
+/** One button per tier, best first; nothing to choose when there is only one. */
+function Tiers({ kind, label, isOn, isPressed, onPick }: {
+  kind: AffixKind;
+  label: string;
+  isOn: (tier: ResolvedMod) => boolean;
+  isPressed: (tier: ResolvedMod) => boolean;
+  onPick: (tier: ResolvedMod) => void;
+}) {
+  const { textOf } = useWords();
+  if (kind.tiers.length < 2) return null;
+  return (
+    <div className="tiers" role="group" aria-label={label}>
+      {kind.tiers.map((t, i) => (
+        <button key={t.id} className={isOn(t) ? 'on' : ''} aria-pressed={isPressed(t)} title={textOf(t)} onClick={() => onPick(t)}>
+          T{i + 1}
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -102,7 +135,7 @@ export function AffixPicker({ kinds, side, chosen, blocked, itemClass, onAdd }: 
         {SOURCES.filter((s) => own.some((k) => k.source === s)).map((s) => (
           <button key={s} className="chip" aria-pressed={source === s} onClick={() => setSource(s)}>{m.sources[s]}</button>
         ))}
-        <input type="search" placeholder={m.findAffix(side)} aria-label={m.findAffix(side)} value={q} onChange={(e) => setQ(e.target.value)} />
+        <AffixSearch side={side} value={q} onChange={setQ} />
       </div>
       <ul>
         {list.map(({ k, chance, ess }) => {
@@ -148,21 +181,13 @@ export function Picked({ kind, pick, itemClass, held, onTier, onRemove }: {
       {held && (
         <span className={`role ${met ? 'hit' : 'blocker'}`}>{met ? m.onItem(heldTier) : m.onItemReplace(heldTier, ok.length)}</span>
       )}
-      {kind.tiers.length > 1 && (
-        <div className="tiers" role="group" aria-label={m.lowestTier}>
-          {kind.tiers.map((t, i) => (
-            <button
-              key={t.id}
-              className={t.requiredLevel >= pick.minReq ? 'on' : ''}
-              aria-pressed={t.requiredLevel === pick.minReq}
-              title={textOf(t)}
-              onClick={() => onTier(t.requiredLevel)}
-            >
-              T{i + 1}
-            </button>
-          ))}
-        </div>
-      )}
+      <Tiers
+        kind={kind}
+        label={m.lowestTier}
+        isOn={(t) => t.requiredLevel >= pick.minReq}
+        isPressed={(t) => t.requiredLevel === pick.minReq}
+        onPick={(t) => onTier(t.requiredLevel)}
+      />
       <span className="range">{ok.length > 1 ? m.atLeast(lowest) : lowest}</span>
       {ess && <span className="ess"><Img path={getEssenceIconPath(ess.name)} />{m.essenceGuarantees(nameOf(essence(ess.name)))}</span>}
     </div>
@@ -203,7 +228,7 @@ export function MagicAffixPicker({ kinds, side, targets, otherMagicKind, onPick,
     >
       <div className="tools">
         <b>{m.askHeldMod(side)}</b>
-        <input type="search" placeholder={m.findAffix(side)} aria-label={m.findAffix(side)} value={q} onChange={(e) => setQ(e.target.value)} />
+        <AffixSearch side={side} value={q} onChange={setQ} />
         <button className="chip" onClick={onClose}>{m.close}</button>
       </div>
       {groups.map((g) => (
@@ -243,23 +268,9 @@ export function HeldMod({ side, kind, mod, role, onTier, onRemove }: {
   return (
     <div className="held">
       <button className="x" onClick={onRemove} aria-label={m.remove(label)}>✕</button>
-      <i className={side === 'P' ? 'pre' : 'suf'}>{m.side[side]}</i>
+      <SideTag side={side} />
       <b>{label}</b>
-      {kind.tiers.length > 1 && (
-        <div className="tiers" role="group" aria-label={m.exactTier}>
-          {kind.tiers.map((t, i) => (
-            <button
-              key={t.id}
-              className={t.id === mod.id ? 'on' : ''}
-              aria-pressed={t.id === mod.id}
-              title={textOf(t)}
-              onClick={() => onTier(t.id)}
-            >
-              T{i + 1}
-            </button>
-          ))}
-        </div>
-      )}
+      <Tiers kind={kind} label={m.exactTier} isOn={(t) => t.id === mod.id} isPressed={(t) => t.id === mod.id} onPick={(t) => onTier(t.id)} />
       <span className="range">{textOf(mod)}</span>
       {role && (
         <span className={`role ${typeof role === 'string' ? role : 'blocker'}`}>

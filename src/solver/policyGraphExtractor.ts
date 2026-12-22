@@ -1,5 +1,5 @@
-import type { LevelCState, WeaponProperties, WeaponRequirements } from '../data/types';
-import { parseTieredAction, describeAction, type ActionMeta } from '../rules/mechanicsRegistry';
+import type { AffixSide, LevelCState, WeaponProperties, WeaponRequirements } from '../data/types';
+import { parseAction, describeAction, type ActionMeta } from '../rules/mechanicsRegistry';
 import { desJunkOf, FRAC_DEAD, fracJunkOf, getStateCountsC } from '../rules/transitionEngine';
 import { actionQValue, type SolverSolution } from './howardSolver';
 import type { MdpGraph } from './mdpGraph';
@@ -113,90 +113,43 @@ export interface PolicyGraphModel {
   readonly mainlineNodeIds: readonly string[];
 }
 
-function popCount(m: number): number {
-  let c = 0;
-  let v = m;
-  while (v) {
-    c += v & 1;
-    v >>= 1;
-  }
-  return c;
-}
-
 function buildItemSnapshot(
   st: LevelCState,
   graph: MdpGraph,
   targetLabels: readonly string[]
 ): ItemSnapshot {
   const { targets, maxP, maxS } = graph.ctx;
-  const prefixes: ItemSlotView[] = [];
-  const suffixes: ItemSlotView[] = [];
-
-  for (let i = 0; i < targets.length; i++) {
-    if ((st.mask & (1 << i)) === 0) continue;
-    const t = targets[i];
-    const isFrac = st.fracId === i;
-    const kind: ItemSlotKind = isFrac
-      ? 'fractured_target'
-      : t.isDesecrated
-      ? 'desecrated_target'
-      : 'target';
-    const label = targetLabels[i];
-    if (t.side === 'P') prefixes.push({ kind, label });
-    else suffixes.push({ kind, label });
-  }
-
-  // Account for junk desecrated slot
-  if (desJunkOf(st.desSlot)?.side === 'P') {
-    prefixes.push({ kind: 'desecrated_junk', label: '深淵雜詞' });
-  } else if (desJunkOf(st.desSlot)?.side === 'S') {
-    suffixes.push({ kind: 'desecrated_junk', label: '深淵雜詞' });
-  }
-
-  // Account for fractured junk slot + remaining low/high junk slots
-  let junkPCount = st.lowP + st.highP;
-  let junkSCount = st.lowS + st.highS;
-
+  const abyssJunkSide = desJunkOf(st.desSlot)?.side;
   const lockedJunkSide = fracJunkOf(st.fracId)?.side;
-  if (lockedJunkSide === 'P') {
-    prefixes.push({ kind: 'fractured_junk', label: '鎖定雜詞' });
-    junkPCount = Math.max(0, junkPCount - 1);
-  } else if (lockedJunkSide === 'S') {
-    suffixes.push({ kind: 'fractured_junk', label: '鎖定雜詞' });
-    junkSCount = Math.max(0, junkSCount - 1);
-  }
 
-  let lowP = Math.min(st.lowP, junkPCount);
-  let highP = Math.max(0, junkPCount - lowP);
-  for (let i = 0; i < highP && prefixes.length < maxP; i++) {
-    prefixes.push({ kind: 'junk', label: '隨機前綴' });
-  }
-  for (let i = 0; i < lowP && prefixes.length < maxP; i++) {
-    prefixes.push({ kind: 'junk', label: '低階前綴' });
-  }
-
-  let lowS = Math.min(st.lowS, junkSCount);
-  let highS = Math.max(0, junkSCount - lowS);
-  for (let i = 0; i < highS && suffixes.length < maxS; i++) {
-    suffixes.push({ kind: 'junk', label: '隨機後綴' });
-  }
-  for (let i = 0; i < lowS && suffixes.length < maxS; i++) {
-    suffixes.push({ kind: 'junk', label: '低階後綴' });
-  }
-
-  const maxPerSideP = st.rarity === 0 ? 0 : st.rarity === 1 ? 1 : maxP;
-  const maxPerSideS = st.rarity === 0 ? 0 : st.rarity === 1 ? 1 : maxS;
-  while (prefixes.length < maxP) {
-    prefixes.push({ kind: 'empty', label: prefixes.length < maxPerSideP ? '空前綴' : '—' });
-  }
-  while (suffixes.length < maxS) {
-    suffixes.push({ kind: 'empty', label: suffixes.length < maxPerSideS ? '空後綴' : '—' });
-  }
+  const slotsOf = (side: AffixSide, low: number, high: number, max: number, sideZh: string) => {
+    const slots: ItemSlotView[] = [];
+    targets.forEach((t, i) => {
+      if (t.side !== side || (st.mask & (1 << i)) === 0) return;
+      const kind = st.fracId === i ? 'fractured_target' : t.isDesecrated ? 'desecrated_target' : 'target';
+      slots.push({ kind, label: targetLabels[i] });
+    });
+    if (abyssJunkSide === side) slots.push({ kind: 'desecrated_junk', label: '深淵雜詞' });
+    let junk = low + high;
+    if (lockedJunkSide === side) {
+      slots.push({ kind: 'fractured_junk', label: '鎖定雜詞' });
+      junk = Math.max(0, junk - 1);
+    }
+    const lowLeft = Math.min(low, junk);
+    for (let i = 0; i < junk && slots.length < max; i++) {
+      slots.push({ kind: 'junk', label: `${i < junk - lowLeft ? '隨機' : '低階'}${sideZh}` });
+    }
+    const usable = st.rarity === 0 ? 0 : st.rarity === 1 ? 1 : max;
+    while (slots.length < max) {
+      slots.push({ kind: 'empty', label: slots.length < usable ? `空${sideZh}` : '—' });
+    }
+    return slots.slice(0, max);
+  };
 
   return {
     rarity: st.rarity,
-    prefixes: prefixes.slice(0, maxP),
-    suffixes: suffixes.slice(0, maxS),
+    prefixes: slotsOf('P', st.lowP, st.highP, maxP, '前綴'),
+    suffixes: slotsOf('S', st.lowS, st.highS, maxS, '後綴'),
   };
 }
 
@@ -245,7 +198,7 @@ function buildWhyThisStep(
   totalMods: number
 ): string {
   const key = actMeta.key;
-  const parsed = parseTieredAction(key);
+  const parsed = parseAction(key);
   const tierHint =
     parsed.family && parsed.minModLevel > 1
       ? `（詞綴等級 ≥ ${parsed.minModLevel}，自動剔除低階雜詞）`
@@ -318,6 +271,8 @@ export function extractPolicyGraph(
   const mainlineNodeIds: string[] = [];
   const visitedMainline = new Set<number>();
 
+  const describe = (action: string) => describeAction(action, targetLabels, targetEssenceNames, ctx.profile.abyssBone);
+
   let curId = graph.startId;
   const MAX_STEPS = 16;
 
@@ -331,7 +286,7 @@ export function extractPolicyGraph(
   const ensureRestartNode = () => {
     if (restartNodeAdded) return;
     restartNodeAdded = true;
-    const act = describeAction('RESTART', targetLabels, targetEssenceNames, ctx.profile.abyssBone);
+    const act = describe('RESTART');
     nodes.push({
       id: 'node_restart',
       stateId: graph.startId,
@@ -366,7 +321,7 @@ export function extractPolicyGraph(
     const desc = describeState(st, graph, targetLabels);
     const actIdx = sol.policy[curId];
     const actName = actIdx >= 0 ? graph.actionsByState[curId][actIdx].name : 'GOAL';
-    const actMeta = describeAction(actName, targetLabels, targetEssenceNames, ctx.profile.abyssBone);
+    const actMeta = describe(actName);
 
     if (isGoal) {
       nodes.push({
@@ -390,8 +345,8 @@ export function extractPolicyGraph(
     }
 
     const act = graph.actionsByState[curId][actIdx];
-    const curTargets = popCount(st.mask);
     const curCounts = getStateCountsC(st, ctx.targets);
+    const curTargets = curCounts.tP + curCounts.tS;
 
     // Runner-up actions for Node Detail sheet
     const altList: AlternativeAction[] = [];
@@ -402,7 +357,7 @@ export function extractPolicyGraph(
       const q = actionQValue(graph, curId, a, sol.V, restartVal);
       if (!Number.isFinite(q)) continue;
       altList.push({
-        meta: describeAction(rawAlts[a].name, targetLabels, targetEssenceNames, ctx.profile.abyssBone),
+        meta: describe(rawAlts[a].name),
         qValue: q,
         deltaQ: q - bestQ,
       });
@@ -419,10 +374,10 @@ export function extractPolicyGraph(
       const tid = act.targets[i];
       const tp = act.probs[i];
       const tst = graph.states[tid];
-      const tCount = popCount(tst.mask);
       const tCounts = getStateCountsC(tst, ctx.targets);
+      const tCount = tCounts.tP + tCounts.tS;
       const tActName = sol.policyNames[tid];
-      const tMeta = describeAction(tActName, targetLabels, targetEssenceNames, ctx.profile.abyssBone);
+      const tMeta = describe(tActName);
 
       const gainedTarget = tCount > curTargets;
       const lockedTarget =

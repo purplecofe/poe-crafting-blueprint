@@ -15,6 +15,12 @@ export function useNarrow() {
   return narrow;
 }
 
+/** Animate the next camera move. */
+function glide(world: HTMLElement) {
+  world.classList.add('glide');
+  setTimeout(() => world.classList.remove('glide'), 460);
+}
+
 /**
  * Pan/zoom camera plus wires drawn from the DOM shape `.row > .n-wrap > .n` and `.row > .kids`.
  * On narrow screens the same DOM is a normal scrolling outline, so the camera stays idle.
@@ -126,10 +132,7 @@ export function useCanvas(narrow: boolean) {
         x: innerWidth * (opts.fx ?? 0.5) - (b.l + b.w / 2) * z,
         y: opts.top !== undefined ? TOP_BAR + opts.top - b.t * z : TOP_BAR + room / 2 - (b.t + b.h / 2) * z,
       };
-      if (!calm) {
-        world.current!.classList.add('glide');
-        setTimeout(() => world.current?.classList.remove('glide'), 460);
-      }
+      if (!calm) glide(world.current!);
       apply();
     },
     [narrow]
@@ -148,8 +151,7 @@ export function useCanvas(narrow: boolean) {
       const y = top - b.t * z;
       if (Math.abs(x - c.x) + Math.abs(y - c.y) < 1 && z === c.z) return;
       cam.current = { x, y, z };
-      world.current!.classList.add('glide');
-      setTimeout(() => world.current?.classList.remove('glide'), 460);
+      glide(world.current!);
       apply();
     },
     [narrow]

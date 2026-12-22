@@ -31,24 +31,26 @@ export interface MdpGraph {
 
 export function buildMdpGraph(ctx: ResolvedGoalContext, maxStates = 120000): MdpGraph {
   const t0 = performance.now();
-  const root = startStateC();
-  const rootKey = stateKeyC(root);
-
   const keyToId = new Map<string, number>();
-  const states: LevelCState[] = [root];
-  const stateKeys: string[] = [rootKey];
-  const isGoalArr: boolean[] = [isGoalStateC(root, ctx.fullMask)];
-  keyToId.set(rootKey, 0);
-
-  if (ctx.magicStart) {
-    const magicKey = stateKeyC(ctx.magicStart.state);
-    if (!keyToId.has(magicKey)) {
-      keyToId.set(magicKey, states.length);
-      states.push(ctx.magicStart.state);
-      stateKeys.push(magicKey);
-      isGoalArr.push(isGoalStateC(ctx.magicStart.state, ctx.fullMask));
+  const states: LevelCState[] = [];
+  const stateKeys: string[] = [];
+  const isGoalArr: boolean[] = [];
+  const intern = (state: LevelCState, key: string): number => {
+    let id = keyToId.get(key);
+    if (id === undefined) {
+      id = states.length;
+      keyToId.set(key, id);
+      states.push(state);
+      stateKeys.push(key);
+      isGoalArr.push(isGoalStateC(state, ctx.fullMask));
     }
-  }
+    return id;
+  };
+
+  // State 0 is the white base that every restart returns to.
+  const root = startStateC();
+  intern(root, stateKeyC(root));
+  const startId = ctx.magicStart ? intern(ctx.magicStart.state, stateKeyC(ctx.magicStart.state)) : 0;
 
   const actionsByState: CompiledAction[][] = [];
   let numTransitions = 0;
@@ -61,8 +63,7 @@ export function buildMdpGraph(ctx: ResolvedGoalContext, maxStates = 120000): Mdp
     }
     const id = head++;
     const st = states[id];
-    if (isGoalStateC(st, ctx.fullMask)) {
-      isGoalArr[id] = true;
+    if (isGoalArr[id]) {
       actionsByState.push([]);
       continue;
     }
@@ -76,15 +77,7 @@ export function buildMdpGraph(ctx: ResolvedGoalContext, maxStates = 120000): Mdp
       for (let i = 0; i < act.transitions.length; i++) {
         const tr = act.transitions[i];
         pSum += tr.prob;
-        let tid = keyToId.get(tr.key);
-        if (tid === undefined) {
-          tid = states.length;
-          keyToId.set(tr.key, tid);
-          states.push(tr.state);
-          stateKeys.push(tr.key);
-          isGoalArr.push(isGoalStateC(tr.state, ctx.fullMask));
-        }
-        targets[i] = tid;
+        targets[i] = intern(tr.state, tr.key);
         probs[i] = tr.prob;
       }
       if (Math.abs(pSum - 1.0) > 1e-6) probErrorCount++;
@@ -93,8 +86,6 @@ export function buildMdpGraph(ctx: ResolvedGoalContext, maxStates = 120000): Mdp
     }
     actionsByState.push(compiled);
   }
-
-  const startId = ctx.magicStart ? keyToId.get(stateKeyC(ctx.magicStart.state))! : 0;
 
   return {
     ctx,

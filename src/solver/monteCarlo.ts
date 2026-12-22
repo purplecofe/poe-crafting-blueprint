@@ -1,6 +1,6 @@
 import { ALL_MIN_MOD_LEVELS, type ResolvedMod } from '../data/types';
-import { parseTieredAction } from '../rules/mechanicsRegistry';
-import { desJunkCode, type ResolvedGoalContext } from '../rules/transitionEngine';
+import { parseAction, type StepId } from '../rules/mechanicsRegistry';
+import { desJunkCode, FRAC_DEAD, fracJunkCode, type ResolvedGoalContext } from '../rules/transitionEngine';
 import type { MdpGraph } from './mdpGraph';
 
 export interface MonteCarloReport {
@@ -44,39 +44,39 @@ function makeRng(seed: number) {
   };
 }
 
+/** Cases of the `switch` in the trial loop. */
+const ACTION_CODES: Readonly<Record<StepId | 'RESTART' | 'GOAL', number>> = {
+  RESTART: 0,
+  NEW_BASE_TRANSMUTE: 1,
+  AUGMENT: 2,
+  REGAL: 3,
+  ESSENCE_REGAL: 4,
+  EXALT: 5,
+  OMEN_SINISTRAL_EXALT: 6,
+  OMEN_DEXTRAL_EXALT: 7,
+  CHAOS: 8,
+  OMEN_SINISTRAL_ERASURE_CHAOS: 9,
+  OMEN_DEXTRAL_ERASURE_CHAOS: 10,
+  OMEN_WHITTLING_CHAOS: 11,
+  ANNUL: 12,
+  OMEN_SINISTRAL_ANNUL: 13,
+  OMEN_DEXTRAL_ANNUL: 14,
+  OMEN_LIGHT_ANNUL: 15,
+  ESSENCE_SINISTRAL_CRYST: 16,
+  ESSENCE_DEXTRAL_CRYST: 17,
+  FRACTURE: 18,
+  DESECRATE_SINISTRAL: 19,
+  DESECRATE_SINISTRAL_ECHOES: 20,
+  DESECRATE_DEXTRAL: 21,
+  DESECRATE_DEXTRAL_ECHOES: 22,
+  ESSENCE_PERFECT: 23,
+  GOAL: 99,
+};
+
 function encodeActionCode(name: string): { code: number; arg: number; minLvl: number } {
-  const parsed = parseTieredAction(name);
-  const minLvl = parsed.minModLevel;
-  switch (parsed.baseKey) {
-    case 'RESTART': return { code: 0, arg: 0, minLvl: 1 };
-    case 'NEW_BASE_TRANSMUTE': return { code: 1, arg: 0, minLvl };
-    case 'AUGMENT': return { code: 2, arg: 0, minLvl };
-    case 'REGAL': return { code: 3, arg: 0, minLvl };
-    case 'EXALT': return { code: 5, arg: 0, minLvl };
-    case 'OMEN_SINISTRAL_EXALT': return { code: 6, arg: 0, minLvl };
-    case 'OMEN_DEXTRAL_EXALT': return { code: 7, arg: 0, minLvl };
-    case 'CHAOS': return { code: 8, arg: 0, minLvl };
-    case 'OMEN_SINISTRAL_ERASURE_CHAOS': return { code: 9, arg: 0, minLvl };
-    case 'OMEN_DEXTRAL_ERASURE_CHAOS': return { code: 10, arg: 0, minLvl };
-    case 'OMEN_WHITTLING_CHAOS': return { code: 11, arg: 0, minLvl };
-    case 'ANNUL': return { code: 12, arg: 0, minLvl: 1 };
-    case 'OMEN_SINISTRAL_ANNUL': return { code: 13, arg: 0, minLvl: 1 };
-    case 'OMEN_DEXTRAL_ANNUL': return { code: 14, arg: 0, minLvl: 1 };
-    case 'OMEN_LIGHT_ANNUL': return { code: 15, arg: 0, minLvl: 1 };
-    case 'FRACTURE': return { code: 18, arg: 0, minLvl: 1 };
-    case 'GOAL': return { code: 99, arg: 0, minLvl: 1 };
-  }
-  const [prefix, argStr] = name.split(':');
-  const arg = Number(argStr);
-  if (prefix === 'ESSENCE_REGAL') return { code: 4, arg, minLvl: 1 };
-  if (prefix === 'ESSENCE_PERFECT') return { code: 23, arg, minLvl: 1 };
-  if (prefix === 'ESSENCE_SINISTRAL_CRYST') return { code: 16, arg, minLvl: 1 };
-  if (prefix === 'ESSENCE_DEXTRAL_CRYST') return { code: 17, arg, minLvl: 1 };
-  if (prefix === 'DESECRATE_SINISTRAL') return { code: 19, arg, minLvl: 1 };
-  if (prefix === 'DESECRATE_SINISTRAL_ECHOES') return { code: 20, arg, minLvl: 1 };
-  if (prefix === 'DESECRATE_DEXTRAL') return { code: 21, arg, minLvl: 1 };
-  if (prefix === 'DESECRATE_DEXTRAL_ECHOES') return { code: 22, arg, minLvl: 1 };
-  throw new Error(`Unknown MC action: ${name}`);
+  const { baseKey, targetIdx, minModLevel } = parseAction(name);
+  if (!Object.hasOwn(ACTION_CODES, baseKey)) throw new Error(`Unknown MC action: ${name}`);
+  return { code: ACTION_CODES[baseKey as keyof typeof ACTION_CODES], arg: targetIdx, minLvl: minModLevel };
 }
 
 function cdfPick(cdf: Float64Array, total: number, n: number, rng: () => number): number {
@@ -232,7 +232,7 @@ export function runConcreteMonteCarlo(
   });
 
   // Flat Level C policy lookup table (zero string allocations inside the 50k loop)
-  const encodeFrac = (f: number) => (f === -1 ? 0 : f === 100 ? 14 : f === 101 ? 15 : f === 102 ? 13 : f === 103 ? 11 : f === 104 ? 12 : f + 1);
+  const encodeFrac = (f: number) => (f === -1 ? 0 : f === 100 ? 14 : f === 101 ? 15 : f === FRAC_DEAD ? 13 : f === 103 ? 11 : f === 104 ? 12 : f + 1);
   const packC = (
     r: number,
     m: number,
@@ -601,11 +601,13 @@ export function runConcreteMonteCarlo(
           if (fc >= 4) {
             fracSlot = candBuf[Math.floor(rng() * fc)];
             const ti = slotTIdx[fracSlot];
-            fracCode = ti >= 0
-              ? ti + 1
-              : slotBlocks[fracSlot] >= 0
-                ? 13
-                : (slotIsLow[fracSlot] ? 11 : 14) + slotSide[fracSlot];
+            fracCode = encodeFrac(
+              ti >= 0
+                ? ti
+                : slotBlocks[fracSlot] >= 0
+                  ? FRAC_DEAD
+                  : fracJunkCode(slotSide[fracSlot] === 0 ? 'P' : 'S', slotIsLow[fracSlot] === 1)
+            );
           }
           break;
         }

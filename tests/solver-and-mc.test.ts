@@ -1,18 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { resolveWeaponPool } from '../src/data/loader';
-import {
-  ALL_MECHANISMS_ENABLED,
-  type CraftingGoal,
-  type MagicStartSpec,
-} from '../src/data/types';
-import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
-import { resolveGoalContext } from '../src/rules/transitionEngine';
+import type { MagicStartSpec } from '../src/data/types';
 import { evaluateLowWeightFirstHeuristic } from '../src/solver/heuristicBaseline';
-import { solveMdp } from '../src/solver/howardSolver';
-import { buildMdpGraph } from '../src/solver/mdpGraph';
 import { runConcreteMonteCarlo } from '../src/solver/monteCarlo';
 import { extractPolicyGraph } from '../src/solver/policyGraphExtractor';
-import { dataset, solveGoal, TEST_GOALS, TIMELOST_RUBY, TIMELOST_RUBY_TARGETS, type GoalFixture } from './fixtures';
+import { solveGoal, TEST_GOALS, TIMELOST_RUBY, TIMELOST_RUBY_TARGETS, type GoalFixture } from './fixtures';
 
 const NON_WEAPON_GOALS: readonly GoalFixture[] = [
   {
@@ -143,16 +134,7 @@ describe('Layer C: Exact Howard MDP + 50,000-trial concrete MC backtests', () =>
   for (const mcCase of magicMcCases) {
     it(`backtests ${mcCase.id} against 50,000 concrete-item MC trials`, async () => {
       await new Promise((resolve) => setTimeout(resolve, 150));
-      const goal: CraftingGoal = {
-        ...mcCase.fixture,
-        enabledMechanisms: ALL_MECHANISMS_ENABLED,
-        restartPenalty: 0,
-        magicStart: mcCase.magicStart,
-      };
-      const pool = resolveWeaponPool(dataset, goal.baseId, goal.ilvl, DEFAULT_COMMUNITY_OVERLAY);
-      const ctx = resolveGoalContext(pool, goal);
-      const graph = buildMdpGraph(ctx);
-      const sol = solveMdp(graph, { restartPenalty: goal.restartPenalty });
+      const { ctx, graph, sol } = solveGoal({ ...mcCase.fixture, magicStart: mcCase.magicStart });
 
       expect(graph.probErrorCount).toBe(0);
       expect(sol.nanCount).toBe(0);

@@ -15,7 +15,7 @@ export function getFallbackAssetUrl(iconPath: string): string {
   return `${POE2DB_CDN_BASE}${iconPath.replace(/^\/+/, '')}`;
 }
 
-export const CURRENCY_ICON_PATHS: Readonly<Record<string, string>> = {
+export const CURRENCY_ICON_PATHS = {
   transmute: 'Art/2DItems/Currency/CurrencyUpgradeToMagic.webp',
   augment: 'Art/2DItems/Currency/CurrencyAddModToMagic.webp',
   regal: 'Art/2DItems/Currency/CurrencyUpgradeMagicToRare.webp',
@@ -34,9 +34,10 @@ export const CURRENCY_ICON_PATHS: Readonly<Record<string, string>> = {
   omen_abyssal_echoes: 'Art/2DItems/Currency/Omens/OmenOnAbyssRerollOptions.webp',
   omen_sinistral_cryst: 'Art/2DItems/Currency/Omens/OmenOnPerfectEssencePrefix.webp',
   omen_dextral_cryst: 'Art/2DItems/Currency/Omens/OmenOnPerfectEssenceSuffix.webp',
-  jawbone_ancient: 'Art/2DItems/Currency/Abyss/AncientJawbone.webp',
+  omen_sinistral_necromancy: 'Art/2DItems/Currency/Omens/OmenOnAbyssAddPrefixes.webp',
+  omen_dextral_necromancy: 'Art/2DItems/Currency/Omens/OmenOnAbyssAddSuffixes.webp',
   essence_haste: 'Art/2DItems/Currency/Essence/SpeedEssencePerfect.webp',
-};
+} as const;
 
 export function getEssenceIconPath(essenceName?: string | null): string {
   return WEAPON_ESSENCES.find((e) => e.name === essenceName)?.iconPath ?? CURRENCY_ICON_PATHS.essence_haste;
