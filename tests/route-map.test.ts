@@ -8,7 +8,7 @@ import {
 import { WORDS } from '../src/i18n';
 import { runConcreteMonteCarlo } from '../src/solver/monteCarlo';
 import { actionMaterials, extractRouteMap, type RouteMap } from '../src/solver/routeMap';
-import { solveGoal, TEST_GOALS, TIMELOST_RUBY, TIMELOST_RUBY_TARGETS, type GoalFixture } from './fixtures';
+import { SHIFTED_LIMIT_GOALS, solveGoal, TEST_GOALS, TIMELOST_RUBY, TIMELOST_RUBY_TARGETS, type GoalFixture } from './fixtures';
 
 const t = (group: string, side: 'P' | 'S', minReq: number): CraftingTargetSpec => ({
   id: group, label: group, side, group, minReq, isDesecrated: false, isEssenceOnly: group.startsWith('essence:'),
@@ -17,6 +17,7 @@ const SWORD = 'Metadata/Items/Weapons/TwoHandWeapons/TwoHandSwords/FourTwoHandSw
 
 const cases: readonly GoalFixture[] = [
   ...TEST_GOALS,
+  ...SHIFTED_LIMIT_GOALS,
   {
     id: 'sword_3', title: '', description: '', baseId: SWORD, ilvl: 82,
     targets: [t('LocalPhysicalDamagePercent', 'P', 60), t('PhysicalDamage', 'P', 60), t('IncreasedAttackSpeed', 'S', 45)],
@@ -65,9 +66,10 @@ describe('Route map built from the solved policy', () => {
       const uses = map.steps.reduce((a, s) => a + s.uses, 0);
       expect(uses / sol.expectedSteps).toBeCloseTo(1, 3);
       for (const s of situations) {
-        if (s.rarity === 2) {
-          expect(s.board.prefixes.length).toBe(ctx.maxP);
-          expect(s.board.suffixes.length).toBe(ctx.maxS);
+        if (s.rarity > 0) {
+          const limits = s.rarity === 2 ? ctx.profile.rareLimits : ctx.profile.magicLimits;
+          expect(s.board.prefixes.length).toBe(limits.P);
+          expect(s.board.suffixes.length).toBe(limits.S);
         }
         expect(s.outcomes.reduce((a, o) => a + o.prob, 0)).toBeCloseTo(1, 6);
         for (const o of s.outcomes) {
@@ -131,6 +133,26 @@ describe('Concrete items never get stuck on the solved policy', () => {
     'Time-Lost Ruby 2P+1S with Preserved Cranium': [TIMELOST_RUBY, TIMELOST_RUBY_TARGETS],
     'only a level 1 abyss modifier wanted on a jewel': [
       'Metadata/Items/Jewels/JewelStr', [{ ...abyss('AbyssJewelMod', 'P'), modId: 'AbyssModJewelPrefixAbyssalWastingEffect', minReq: 1 }],
+    ],
+    'Dusk Ring, 4 / 2, with an abyss prefix': [
+      'Metadata/Items/Rings/FourRingLake1',
+      [abyss('AttackDamage', 'P'), t('ColdDamage', 'P', 60), t('ColdDamagePercentage', 'P', 45), t('FireDamage', 'P', 60), t('ColdResistance', 'S', 60)],
+    ],
+    'Gloam Amulet, 2 / 4, with an abyss suffix': [
+      'Metadata/Items/Amulets/FourAmuletLake2',
+      [t('IncreasedLife', 'P', 54), abyss('AuraEffect', 'S'), t('AllResistances', 'S', 45), t('Dexterity', 'S', 45), t('Strength', 'S', 45)],
+    ],
+    'Penumbra Ring, 5 / 1': [
+      'Metadata/Items/Rings/FourRingLake3',
+      [...['ColdDamage', 'ColdDamagePercentage', 'FireDamage', 'FireDamagePercentage'].map((g) => t(g, 'P', 45)), t('ColdResistance', 'S', 45)],
+    ],
+    'Tenebrous Ring, 1 / 5': [
+      'Metadata/Items/Rings/FourRingLake4',
+      [t('IncreasedLife', 'P', 45), ...['ColdResistance', 'FireResistance', 'LightningResistance', 'Dexterity'].map((g) => t(g, 'S', 45))],
+    ],
+    'Twisted Amulet, 2 / 3': [
+      'Metadata/Items/Amulets/FourAmuletDelirium1',
+      [t('IncreasedLife', 'P', 54), t('AllResistances', 'S', 45), t('Dexterity', 'S', 45)],
     ],
   };
   for (const [name, [baseId, targets]] of Object.entries(stuck)) {

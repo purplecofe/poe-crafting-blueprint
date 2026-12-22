@@ -118,7 +118,7 @@ function buildItemSnapshot(
   graph: MdpGraph,
   targetLabels: readonly string[]
 ): ItemSnapshot {
-  const { targets, maxP, maxS } = graph.ctx;
+  const { targets, maxP, maxS, profile } = graph.ctx;
   const abyssJunkSide = desJunkOf(st.desSlot)?.side;
   const lockedJunkSide = fracJunkOf(st.fracId)?.side;
 
@@ -139,7 +139,7 @@ function buildItemSnapshot(
     for (let i = 0; i < junk && slots.length < max; i++) {
       slots.push({ kind: 'junk', label: `${i < junk - lowLeft ? '隨機' : '低階'}${sideZh}` });
     }
-    const usable = st.rarity === 0 ? 0 : st.rarity === 1 ? 1 : max;
+    const usable = st.rarity === 0 ? 0 : st.rarity === 1 ? profile.magicLimits[side] : max;
     while (slots.length < max) {
       slots.push({ kind: 'empty', label: slots.length < usable ? `空${sideZh}` : '—' });
     }

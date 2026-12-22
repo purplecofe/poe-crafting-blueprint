@@ -15,7 +15,7 @@ const count = (n: string | number, one: string) => `${n} ${noun(n, one)}`;
 
 const steps: Readonly<Record<StepId, readonly [name: string, why: string]>> = {
   NEW_BASE_TRANSMUTE: ['Transmute a base', 'Gives a white base one random modifier. What you get decides the next move.'],
-  AUGMENT: ['Augment', 'With one modifier on a Magic item, this always fills the open side.'],
+  AUGMENT: ['Augment', 'Adds one more modifier to a Magic item, on a side that still has room.'],
   REGAL: ['Regal', 'Turns the Magic item Rare. It keeps its modifiers and gains a random one.'],
   EXALT: ['Exalt', 'Adds one random modifier, prefix or suffix.'],
   OMEN_SINISTRAL_EXALT: ['Exalt a prefix', 'The omen makes sure this adds a prefix.'],
@@ -389,11 +389,6 @@ export const en: Messages = {
           what: 'Potent Liquid Contempt and similar, for jewels',
           why: 'They give jewels special modifiers or even an extra modifier slot, which are not in the data yet.',
           instead: 'Jewels are planned with two prefixes and two suffixes.',
-        },
-        slotBases: {
-          what: 'Dusk and Gloam amulets and rings',
-          why: 'These bases shift the prefix and suffix limits by one, but the planner always assumes three of each, so the result is wrong.',
-          instead: 'Plan with a different base.',
         },
         rare: {
           what: 'Starting from a Rare item',

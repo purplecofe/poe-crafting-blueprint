@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { resolveWeaponPool } from '../src/data/loader';
-import { ALL_MECHANISMS_ENABLED } from '../src/data/types';
+import { ALL_MECHANISMS_ENABLED, profileOfBase } from '../src/data/types';
 import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
 import { carryMagic, defaultMinReq, kindsFor, type MagicPlan } from '../src/ui/affixes';
 import { DEFAULT_PLAN, planFromHash, planToHash, type Plan } from '../src/ui/planLink';
@@ -110,10 +110,10 @@ describe('plan links', () => {
   });
 
   it('carryMagic keeps valid mods and drops out-of-ilvl or incompatible mods', () => {
-    expect(carryMagic(null, [], [])).toEqual({ magic: null, dropped: [] });
-
     const bow = data.bases.find((b) => b.id.endsWith(BOW))!;
     const wand = data.bases.find((b) => b.itemClass === 'Wand')!;
+    expect(carryMagic(null, [], [], profileOfBase(bow))).toEqual({ magic: null, dropped: [] });
+
     const bow82 = kindsOf(bow.id, 82);
     const bow30 = kindsOf(bow.id, 30);
     const wand82 = kindsOf(wand.id, 82);
@@ -124,16 +124,16 @@ describe('plan links', () => {
     const lowSKind = bow30.find((k) => k.source === 'roll' && k.side === 'S')!;
     const initial: MagicPlan = { prefixId: highPKind.tiers[0].id, suffixId: lowSKind.tiers[0].id };
 
-    expect(carryMagic(initial, bow82, bow82)).toEqual({ magic: initial, dropped: [] });
+    expect(carryMagic(initial, bow82, bow82, profileOfBase(bow))).toEqual({ magic: initial, dropped: [] });
 
-    const lowered = carryMagic(initial, bow82, bow30);
+    const lowered = carryMagic(initial, bow82, bow30, profileOfBase(bow));
     expect(lowered.magic).toEqual({ prefixId: null, suffixId: lowSKind.tiers[0].id });
     expect(lowered.dropped).toEqual([highPKind]);
 
     const bowOnlyP = bow82.find(
       (k) => k.source === 'roll' && k.side === 'P' && !wand82.some((x) => x.source === 'roll' && x.tiers.some((t) => t.id === k.tiers[0].id))
     )!;
-    const movedClass = carryMagic({ prefixId: bowOnlyP.tiers[0].id, suffixId: null }, bow82, wand82);
+    const movedClass = carryMagic({ prefixId: bowOnlyP.tiers[0].id, suffixId: null }, bow82, wand82, profileOfBase(wand));
     expect(movedClass.magic).toEqual({ prefixId: null, suffixId: null });
     expect(movedClass.dropped).toEqual([bowOnlyP]);
   });

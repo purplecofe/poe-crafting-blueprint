@@ -1,11 +1,12 @@
 import { resolveWeaponPool } from '../data/loader';
 import {
   ALL_MECHANISMS_ENABLED,
+  canStartFromMagic,
   CURRENCY_TIER_ORDER,
-  getItemProfile,
   MAX_ITEM_LEVEL,
   modsShareGroup,
   OPTIONAL_MECHANISMS,
+  profileOfBase,
   type CurrencyTier,
   type MechanismId,
   type WeaponBase,
@@ -97,7 +98,7 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
   const ilvl = Number.isInteger(level) && level >= 1 && level <= MAX_ITEM_LEVEL ? level : DEFAULT_PLAN.ilvl;
   const pool = resolveWeaponPool(data, base.id, ilvl, DEFAULT_COMMUNITY_OVERLAY);
   const kinds = buildKinds(pool);
-  const profile = getItemProfile(base.itemClass);
+  const profile = profileOfBase(base);
   const ids = q.get('mods')?.split(',').filter(Boolean) ?? [];
   const chosen: AffixKind[] = [];
   const picks: Pick[] = [];
@@ -113,8 +114,9 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
   const rawBlue = q.get('blue');
   if (rawBlue !== null) {
     const [rawP = '', rawS = ''] = rawBlue.split(',');
-    const pMod = rawP ? pool.prefixes.find((m) => m.id === rawP) : undefined;
-    let sMod = rawS ? pool.suffixes.find((m) => m.id === rawS) : undefined;
+    const canHold = canStartFromMagic(profile);
+    const pMod = rawP && canHold ? pool.prefixes.find((m) => m.id === rawP) : undefined;
+    let sMod = rawS && canHold ? pool.suffixes.find((m) => m.id === rawS) : undefined;
     magicLost = (rawP && !pMod ? 1 : 0) + (rawS && !sMod ? 1 : 0);
     if (pMod && sMod && modsShareGroup(pMod, sMod)) {
       sMod = undefined;

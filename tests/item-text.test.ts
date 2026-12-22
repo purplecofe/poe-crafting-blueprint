@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { resolveWeaponPool } from '../src/data/loader';
-import { ALL_MECHANISMS_ENABLED, getItemProfile, type ResolvedMod, type WeaponBase } from '../src/data/types';
+import { ALL_MECHANISMS_ENABLED, profileOfBase, type ResolvedMod, type WeaponBase } from '../src/data/types';
 import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
 import { resolveGoalContext } from '../src/rules/transitionEngine';
 import { buildMdpGraph } from '../src/solver/mdpGraph';
@@ -136,7 +136,7 @@ describe('pasted item import', () => {
       const zh = i % 2 === 1;
       const ilvl = 82;
       const kinds = kindsOf(base, ilvl).filter((k) => k.source === 'roll');
-      const profile = getItemProfile(base.itemClass);
+      const profile = profileOfBase(base);
       const shield = ['TowerShield', 'Targe', 'CrestShield'].includes(base.itemClass);
       const meta = data.weaponClassMeta[base.itemClass];
       const implicit = zh ? base.implicitZh : base.implicitEn;

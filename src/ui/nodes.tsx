@@ -289,7 +289,7 @@ function Board({ s, name }: { s: RouteSituation; name: TargetName }) {
   return (
     <div className="st">
       <small>{m.rarity[s.rarity]}</small>
-      {[s.board.prefixes, s.board.suffixes].map((side, i) => (
+      {[s.board.prefixes, s.board.suffixes].filter((side) => side.length > 0).map((side, i) => (
         <Fragment key={i}>
           {i > 0 && <hr />}
           {side.map((x, j) => (
