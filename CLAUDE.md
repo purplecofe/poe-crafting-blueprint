@@ -42,9 +42,9 @@ Set `ROUTE_DUMP=1` (Chinese) or `ROUTE_DUMP=en` when running `tests/route-map.te
 Action names are strings: `CHAOS`, `CHAOS_PERFECT` (orb tier suffix), `ESSENCE_REGAL:2` (target index). Adding one means updating:
 
 - `enumerateActionsC` in `transitionEngine.ts`
-- `STATIC_ACTIONS` or `describeAction` in `mechanicsRegistry.ts` (and `TIERED_ACTION_BASES` if tiered)
-- `encodeActionCode` and the simulation in `monteCarlo.ts`
-- `STEP_IDS` and `actionMaterials` in `routeMap.ts`, and `steps` in both `i18n` catalogs
+- `STEP_IDS`, and `STATIC_ACTIONS` or `describeAction`, in `mechanicsRegistry.ts` (and `TIERED_ACTION_BASES` if tiered)
+- `ACTION_CODES` and the simulation in `monteCarlo.ts`
+- `actionMaterials` in `routeMap.ts`, and `steps` in both `i18n` catalogs
 
 ## Data
 

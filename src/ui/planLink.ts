@@ -4,18 +4,16 @@ import {
   CURRENCY_TIER_ORDER,
   getItemProfile,
   MAX_ITEM_LEVEL,
+  modsShareGroup,
   OPTIONAL_MECHANISMS,
-  type AffixSide,
   type CurrencyTier,
   type MechanismId,
   type WeaponBase,
   type WeaponDataset,
 } from '../data/types';
 import { DEFAULT_COMMUNITY_OVERLAY } from '../data/weightOverlay';
-import { accepted, buildKinds, carryMagic, clashWith, type AffixKind, type MagicPlan, type Pick } from './affixes';
+import { accepted, buildKinds, clashWith, findHeld, type AffixKind, type MagicPlan, type Pick } from './affixes';
 import type { ItemRejection } from './itemText';
-
-export { carryMagic, type MagicPlan };
 
 /** Everything the player chose; enough to solve the same route again. */
 export interface Plan {
@@ -55,10 +53,8 @@ export function planToHash(plan: Plan, kinds: readonly AffixKind[]): string {
   if (off.length) q.set('off', off.join(','));
   if (plan.orbTier !== DEFAULT_PLAN.orbTier) q.set('orb', plan.orbTier);
   if (plan.magic !== null) {
-    const validRoll = (side: AffixSide, id: string | null) =>
-      id !== null && kinds.some((k) => k.source === 'roll' && k.side === side && k.tiers.some((m) => m.id === id));
-    const pId = validRoll('P', plan.magic.prefixId) ? plan.magic.prefixId : '';
-    const sId = validRoll('S', plan.magic.suffixId) ? plan.magic.suffixId : '';
+    const pId = findHeld(kinds, 'P', plan.magic.prefixId)?.mod.id ?? '';
+    const sId = findHeld(kinds, 'S', plan.magic.suffixId)?.mod.id ?? '';
     q.set('blue', `${pId},${sId}`);
   }
   return `#${q.toString().replace(/%2F/g, '/').replace(/%2C/g, ',').replace(/%3A/g, ':')}`;
@@ -103,7 +99,7 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
     const pMod = rawP ? pool.prefixes.find((m) => m.id === rawP) : undefined;
     let sMod = rawS ? pool.suffixes.find((m) => m.id === rawS) : undefined;
     magicLost = (rawP && !pMod ? 1 : 0) + (rawS && !sMod ? 1 : 0);
-    if (pMod && sMod && pMod.groups.some((g) => sMod!.groups.includes(g))) {
+    if (pMod && sMod && modsShareGroup(pMod, sMod)) {
       sMod = undefined;
       magicLost++;
     }

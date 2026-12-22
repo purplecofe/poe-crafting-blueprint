@@ -1,7 +1,5 @@
-import { resolveWeaponPool } from '../data/loader';
-import { getItemProfile, MAX_ITEM_LEVEL, type ItemCategoryProfile, type ResolvedMod, type WeaponBase, type WeaponDataset } from '../data/types';
-import { DEFAULT_COMMUNITY_OVERLAY } from '../data/weightOverlay';
-import { buildKinds, clashWith, type AffixKind, type Pick } from './affixes';
+import { getItemProfile, MAX_ITEM_LEVEL, requiredLevelOf, type ItemCategoryProfile, type ResolvedMod, type WeaponBase, type WeaponDataset } from '../data/types';
+import { clashWith, kindsFor, type AffixKind, type Pick } from './affixes';
 import { DEFAULT_PLAN, type Plan } from './planLink';
 
 export type ItemRejection = 'poe1' | 'unique' | 'notEquipment' | 'unknownBase';
@@ -116,7 +114,7 @@ function findBase(data: WeaponDataset, text: string, head: readonly string[], im
     text.split('\n').filter((l) => /^[^:：]+[:：]\s*\d/.test(l) && !/\(augmented\)/.test(l)).flatMap((l) => l.match(/\d+(?:\.\d+)?/g)!.map(Number))
   );
   const score = (b: WeaponBase) => {
-    const level = b.requirements?.level ?? b.dropLevel;
+    const level = requiredLevelOf(b);
     if (level > req || b.dropLevel > ilvl) return -1;
     const p = b.properties ?? {};
     const stats = [p.physMin, p.physMax, p.armour, p.evasion, p.energyShield].filter((v) => v !== undefined);
@@ -266,7 +264,7 @@ export function importItem(data: WeaponDataset, text: string): ItemImport | null
     return { rejected: known ? 'unknownBase' : 'notEquipment' };
   }
 
-  const kinds = buildKinds(resolveWeaponPool(data, base.id, ilvl, DEFAULT_COMMUNITY_OVERLAY));
+  const kinds = kindsFor(data, base.id, ilvl);
   const { chosen, skipped } = explain(lines, usesFor(kinds, lines), getItemProfile(base.itemClass));
   const picks: Pick[] = chosen
     .sort((a, b) => Math.min(...a.lines) - Math.min(...b.lines))

@@ -2,13 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { resolveWeaponPool } from '../src/data/loader';
 import { ALL_MECHANISMS_ENABLED } from '../src/data/types';
 import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
-import { buildKinds, carryMagic, defaultMinReq } from '../src/ui/affixes';
-import { DEFAULT_PLAN, planFromHash, planToHash, type MagicPlan, type Plan } from '../src/ui/planLink';
+import { carryMagic, defaultMinReq, kindsFor, type MagicPlan } from '../src/ui/affixes';
+import { DEFAULT_PLAN, planFromHash, planToHash, type Plan } from '../src/ui/planLink';
 import { dataset as data } from './fixtures';
 
 const BOW = 'Weapons/TwoHandWeapons/Bows/FourBow6Endgame';
 const JEWEL_DEX = 'Items/Jewels/JewelDex';
-const kindsOf = (id: string, ilvl = 82) => buildKinds(resolveWeaponPool(data, id, ilvl, DEFAULT_COMMUNITY_OVERLAY));
+const kindsOf = (id: string, ilvl = 82) => kindsFor(data, id, ilvl);
 
 describe('plan links', () => {
   it('restores every affix and tier of every item class', () => {

@@ -1,4 +1,4 @@
-import type { AffixSide, CurrencyTier, DefenceArchetype, MacroCategory, OPTIONAL_MECHANISMS } from '../data/types';
+import type { AffixSide, CurrencyTier, DefenceArchetype, MacroCategory, MechanismId } from '../data/types';
 import type { ErrorDetail } from '../errors';
 import type { LowJunk, OutcomeText, RouteSlot, StepId } from '../solver/routeMap';
 import type { AffixSource } from '../ui/affixes';
@@ -6,7 +6,7 @@ import type { ItemRejection } from '../ui/itemText';
 
 /** Looks up what the player calls a target, by its index in the solved goal. */
 export type TargetName = (target: number) => string;
-export type Method = (typeof OPTIONAL_MECHANISMS)[number];
+export type Method = MechanismId;
 
 /*
  * Every sentence the UI shows. Numbers that need rounding arrive already formatted. Route text uses

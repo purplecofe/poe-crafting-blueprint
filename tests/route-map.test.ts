@@ -1,20 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { resolveWeaponPool } from '../src/data/loader';
 import {
   ALL_MECHANISMS_ENABLED,
   type CraftingGoal,
   type CraftingTargetSpec,
   type MagicStartSpec,
-  type MechanismId,
 } from '../src/data/types';
-import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
 import { WORDS } from '../src/i18n';
-import { resolveGoalContext } from '../src/rules/transitionEngine';
-import { solveMdp } from '../src/solver/howardSolver';
-import { buildMdpGraph } from '../src/solver/mdpGraph';
 import { runConcreteMonteCarlo } from '../src/solver/monteCarlo';
 import { actionMaterials, extractRouteMap, type RouteMap } from '../src/solver/routeMap';
-import { dataset, solveGoal, TEST_GOALS, TIMELOST_RUBY, TIMELOST_RUBY_TARGETS, type GoalFixture } from './fixtures';
+import { solveGoal, TEST_GOALS, TIMELOST_RUBY, TIMELOST_RUBY_TARGETS, type GoalFixture } from './fixtures';
 
 const t = (group: string, side: 'P' | 'S', minReq: number): CraftingTargetSpec => ({
   id: group, label: group, side, group, minReq, isDesecrated: false, isEssenceOnly: group.startsWith('essence:'),
@@ -149,24 +143,6 @@ describe('Concrete items never get stuck on the solved policy', () => {
     }, 60000);
   }
 
-  const solveMagic = (
-    fixture: GoalFixture,
-    magicStart: MagicStartSpec,
-    enabledMechanisms: Readonly<Record<MechanismId, boolean>> = ALL_MECHANISMS_ENABLED
-  ) => {
-    const goal: CraftingGoal = {
-      ...fixture,
-      enabledMechanisms,
-      restartPenalty: 0,
-      magicStart,
-    };
-    const pool = resolveWeaponPool(dataset, goal.baseId, goal.ilvl, DEFAULT_COMMUNITY_OVERLAY);
-    const ctx = resolveGoalContext(pool, goal);
-    const graph = buildMdpGraph(ctx);
-    const sol = solveMdp(graph, { restartPenalty: goal.restartPenalty });
-    return { ctx, graph, sol };
-  };
-
   const magicStuck: readonly {
     readonly name: string;
     readonly fixture: GoalFixture;
@@ -191,7 +167,7 @@ describe('Concrete items never get stuck on the solved policy', () => {
   ];
   for (const mcCase of magicStuck) {
     it(mcCase.name, () => {
-      const { ctx, graph, sol } = solveMagic(mcCase.fixture, mcCase.magicStart);
+      const { ctx, graph, sol } = solveGoal({ ...mcCase.fixture, magicStart: mcCase.magicStart });
       const mc = runConcreteMonteCarlo(ctx, graph, sol.policyNames, sol.stepV[graph.startId], { trials: 5000 });
       expect(mc.timeoutCount).toBe(0);
       expect(mc.missingPolicyHits).toBe(0);
@@ -207,18 +183,9 @@ describe('Magic-item starting route maps', () => {
   const solveMagicRoute = (
     fixture: GoalFixture,
     magicStart: MagicStartSpec,
-    enabledMechanisms: Readonly<Record<MechanismId, boolean>> = ALL_MECHANISMS_ENABLED
+    enabledMechanisms: CraftingGoal['enabledMechanisms'] = ALL_MECHANISMS_ENABLED
   ) => {
-    const goal: CraftingGoal = {
-      ...fixture,
-      enabledMechanisms,
-      restartPenalty: 0,
-      magicStart,
-    };
-    const pool = resolveWeaponPool(dataset, goal.baseId, goal.ilvl, DEFAULT_COMMUNITY_OVERLAY);
-    const ctx = resolveGoalContext(pool, goal);
-    const graph = buildMdpGraph(ctx);
-    const sol = solveMdp(graph, { restartPenalty: goal.restartPenalty });
+    const { ctx, graph, sol } = solveGoal({ ...fixture, magicStart }, enabledMechanisms);
     const map = extractRouteMap(graph, sol);
     return { ctx, graph, sol, map };
   };

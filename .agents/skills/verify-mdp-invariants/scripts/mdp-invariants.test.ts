@@ -191,7 +191,7 @@ function buildGeneratedGoals(): CraftingGoal[] {
       baseId: bowBaseId,
       ilvl: 75,
       targetCount: 1,
-      mechs: { core_orbs: true, essences: true, omens: false, fracture: false, desecration: false },
+      mechs: { essences: true, omens: false, fracture: false, desecration: false },
       tier: 'normal',
     },
     {

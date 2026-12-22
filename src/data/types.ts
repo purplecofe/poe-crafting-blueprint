@@ -27,15 +27,9 @@ export function enabledOrbTiers(maxTier: CurrencyTier = 'perfect'): readonly Cur
   return CURRENCY_TIER_ORDER.slice(0, CURRENCY_TIER_ORDER.indexOf(maxTier) + 1);
 }
 
-export type MechanismId =
-  | 'core_orbs'
-  | 'essences'
-  | 'omens'
-  | 'fracture'
-  | 'desecration';
-
 /** Methods the player can switch off; basic orbs are always allowed. */
-export const OPTIONAL_MECHANISMS = ['essences', 'omens', 'fracture', 'desecration'] as const satisfies readonly MechanismId[];
+export const OPTIONAL_MECHANISMS = ['essences', 'omens', 'fracture', 'desecration'] as const;
+export type MechanismId = (typeof OPTIONAL_MECHANISMS)[number];
 
 export const MAX_ITEM_LEVEL = 86;
 
@@ -88,83 +82,66 @@ export const ABYSS_BONES: Readonly<Record<AbyssBoneId, AbyssBoneSpec>> = {
   },
 };
 
+/** What every class but jewels has in common. */
+const GEAR = { maxPrefixes: 3, maxSuffixes: 3, allowEssences: true, hasDefenceFilter: false } as const;
+
 const WEAPON_PROFILE: ItemCategoryProfile = {
+  ...GEAR,
   macro: 'weapon',
-  maxPrefixes: 3,
-  maxSuffixes: 3,
-  allowEssences: true,
   abyssBone: ABYSS_BONES.jawbone,
-  hasDefenceFilter: false,
   unitZh: '把',
 };
 
 const ARMOUR_PROFILE: ItemCategoryProfile = {
+  ...GEAR,
   macro: 'armour',
-  maxPrefixes: 3,
-  maxSuffixes: 3,
-  allowEssences: true,
   abyssBone: ABYSS_BONES.rib,
   hasDefenceFilter: true,
   unitZh: '件',
 };
 
 const QUIVER_PROFILE: ItemCategoryProfile = {
+  ...GEAR,
   macro: 'offhand',
-  maxPrefixes: 3,
-  maxSuffixes: 3,
-  allowEssences: true,
   abyssBone: ABYSS_BONES.jawbone,
-  hasDefenceFilter: false,
   unitZh: '個',
 };
 
 const SHIELD_PROFILE: ItemCategoryProfile = {
+  ...GEAR,
   macro: 'offhand',
-  maxPrefixes: 3,
-  maxSuffixes: 3,
-  allowEssences: true,
   abyssBone: ABYSS_BONES.rib,
-  hasDefenceFilter: false,
   unitZh: '面',
 };
 
 const FOCUS_PROFILE: ItemCategoryProfile = {
+  ...GEAR,
   macro: 'offhand',
-  maxPrefixes: 3,
-  maxSuffixes: 3,
-  allowEssences: true,
   abyssBone: ABYSS_BONES.rib,
-  hasDefenceFilter: false,
   unitZh: '個',
 };
 
 const ACCESSORY_STRAP_PROFILE: ItemCategoryProfile = {
+  ...GEAR,
   macro: 'accessory',
-  maxPrefixes: 3,
-  maxSuffixes: 3,
-  allowEssences: true,
   abyssBone: ABYSS_BONES.collarbone,
-  hasDefenceFilter: false,
   unitZh: '條',
 };
 
 const RING_PROFILE: ItemCategoryProfile = {
+  ...GEAR,
   macro: 'accessory',
-  maxPrefixes: 3,
-  maxSuffixes: 3,
-  allowEssences: true,
   abyssBone: ABYSS_BONES.collarbone,
-  hasDefenceFilter: false,
   unitZh: '枚',
 };
 
 const JEWEL_PROFILE: ItemCategoryProfile = {
+  ...GEAR,
   macro: 'jewel',
+  abyssBone: ABYSS_BONES.cranium,
   maxPrefixes: 2,
   maxSuffixes: 2,
   allowEssences: false,
-  abyssBone: ABYSS_BONES.cranium,
-  hasDefenceFilter: false,
   unitZh: '顆',
 };
 
@@ -206,6 +183,9 @@ export const ITEM_CLASS_PROFILE: Readonly<Record<string, ItemCategoryProfile>> =
 export function getItemProfile(itemClass: string): ItemCategoryProfile {
   return ITEM_CLASS_PROFILE[itemClass] ?? WEAPON_PROFILE;
 }
+
+export const maxOnSide = (profile: ItemCategoryProfile, side: AffixSide) =>
+  side === 'P' ? profile.maxPrefixes : profile.maxSuffixes;
 
 export interface WeaponProperties {
   readonly physMin?: number;
@@ -252,6 +232,8 @@ export interface WeaponBase {
   readonly defenceArchetype?: DefenceArchetype;
   readonly isRuneforged?: boolean;
 }
+
+export const requiredLevelOf = (base: WeaponBase) => base.requirements?.level ?? base.dropLevel;
 
 export interface RawWeaponMod {
   readonly id: string;
@@ -321,21 +303,13 @@ export interface SpawnWeightOverlay {
   readonly overrides: Record<string, WeightOverrideEntry>;
 }
 
-export interface ResolvedMod {
-  readonly id: string;
-  readonly name: string;
-  readonly nameZh?: string;
-  readonly side: AffixSide;
-  readonly domain: ModDomain;
-  readonly groups: readonly string[];
-  readonly primaryGroup: string;
-  readonly requiredLevel: number;
-  readonly stats: readonly string[];
-  readonly text: string;
-  readonly textZh?: string;
+export interface ResolvedMod extends Omit<RawWeaponMod, 'spawnWeights'> {
   readonly weight: number;
   readonly provenance: WeightProvenance;
 }
+
+/** An item never holds two modifiers of one group. */
+export const modsShareGroup = (a: ResolvedMod, b: ResolvedMod) => a.groups.some((g) => b.groups.includes(g));
 
 export interface ResolvedWeaponPool {
   readonly base: WeaponBase;
@@ -438,7 +412,6 @@ export interface ActionTransitionList {
 }
 
 export const ALL_MECHANISMS_ENABLED: Readonly<Record<MechanismId, boolean>> = {
-  core_orbs: true,
   essences: true,
   omens: true,
   fracture: true,
