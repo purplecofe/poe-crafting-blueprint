@@ -30,7 +30,7 @@ export interface RouteMaterial {
 
 /** Targets are referred to by their index in the solved goal. */
 export type RouteSlot =
-  | { readonly kind: 'hit' | 'locked' | 'blocker'; readonly target: number; readonly crafted?: boolean }
+  | { readonly kind: 'hit' | 'locked' | 'blocker'; readonly target: number }
   | { readonly kind: 'junk' | 'lockedJunk' | 'empty'; readonly side: AffixSide }
   | { readonly kind: 'abyssJunk'; readonly blocks: number | null };
 
@@ -216,12 +216,7 @@ function boardOf(st: LevelCState, ctx: ResolvedGoalContext): RouteBoard {
     const out: RouteSlot[] = [];
     for (const t of ctx.targets) {
       if (t.side !== s || (st.mask & (1 << t.idx)) === 0) continue;
-      const crafted = st.craftedId === t.idx && t.essence?.tier !== 'perfect' ? true : undefined;
-      out.push({
-        kind: st.fracId === t.idx ? 'locked' : 'hit',
-        target: t.idx,
-        ...(crafted ? { crafted } : {}),
-      });
+      out.push({ kind: st.fracId === t.idx ? 'locked' : 'hit', target: t.idx });
     }
     let junk = s === 'P' ? st.lowP + st.highP : st.lowS + st.highS;
     for (const t of ctx.targets) {

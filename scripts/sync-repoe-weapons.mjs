@@ -980,24 +980,18 @@ async function main() {
     // Resolve Official Traditional Chinese mod name & text with tag/keyword disambiguation
     const rawSpawnTags = m.spawn_weights.map((sw) => sw.tag);
     const cleanedText = cleanModText(m.text);
-    const candidates = (Array.isArray(m.groups) && m.groups.length > 0 ? m.groups : [primaryGroup]).flatMap(
-      (g) => twModByGroup.get(`${domain}|${side}|${g}`) ?? []
-    );
-    // PoE2DB lists bloodmarked mods with empty ModFamilyList as `${domain}|${side}|`.
-    const emptyFamilyCandidates =
-      domain === 'bloodmarked' && (!Array.isArray(m.groups) || m.groups.length === 0)
-        ? twModByGroup.get(`${domain}|${side}|`) ?? []
-        : [];
-    const allCandidates = [...candidates, ...emptyFamilyCandidates];
+    // PoE2DB lists bloodmarked mods without a family under an empty one.
+    const families = domain === 'bloodmarked' && !m.groups?.length ? [...groups, ''] : groups;
+    const candidates = families.flatMap((g) => twModByGroup.get(`${domain}|${side}|${g}`) ?? []);
     const enKey = modTextKey(cleanedText);
-    const sameText = allCandidates.filter((c) => c.enKey && c.enKey === enKey);
+    const sameText = candidates.filter((c) => c.enKey && c.enKey === enKey);
     // Many modifiers share a group and level, so go by the English text and guess from keywords only without it.
-    const pool = sameText.length > 0 ? sameText : allCandidates;
+    const pool = sameText.length > 0 ? sameText : candidates;
     const distance = (c) => Math.abs(c.level - requiredLevel);
     const nearest = Math.min(...pool.map(distance));
-    let hit = MANUAL_MOD_ZH_FALLBACKS[id]
-      ? MANUAL_MOD_ZH_FALLBACKS[id]
-      : pickBestModCandidate(pool.filter((c) => distance(c) === nearest), id, cleanedText, rawSpawnTags);
+    const hit =
+      MANUAL_MOD_ZH_FALLBACKS[id] ??
+      pickBestModCandidate(pool.filter((c) => distance(c) === nearest), id, cleanedText, rawSpawnTags);
     if (MANUAL_MOD_ZH_FALLBACKS[id]) {
       fallbackModZh++;
     } else if (sameText.length > 0) {
@@ -1050,7 +1044,7 @@ async function main() {
     ...parseListingLinks(omenHtml),
   ]);
 
-  const MARKING_NAME_ZH = {
+  const FORGEMARK_NAME_ZH = {
     'Crimson Iron': '腥紅鐵錠',
     'Sanguine Iron': '緋紅鐵錠',
     'Sovereign Iron': '君王鐵錠',
@@ -1061,6 +1055,8 @@ async function main() {
     'Auric Gold': '燦燿金錠',
     'Eternal Gold': '永恆金錠',
     'Raw Bloodstone': '粗劣血石',
+  };
+  const BLOODVIAL_NAME_ZH = {
     'Bloodvial of Komaki': '科馬凱的血瓶',
     'Bloodvial of Eldra': '艾爾德拉的血瓶',
     'Bloodvial of Rithva': '瑞瑟瓦的血瓶',
@@ -1085,7 +1081,7 @@ async function main() {
     const entry = {
       id,
       name: nm,
-      nameZh: MARKING_NAME_ZH[nm] || currencyNameMap.get(normKey(nm)) || nm,
+      nameZh: FORGEMARK_NAME_ZH[nm] || BLOODVIAL_NAME_ZH[nm] || currencyNameMap.get(normKey(nm)) || nm,
       iconPath,
     };
     if (/\bOmen of\b/i.test(nm)) {
@@ -1096,9 +1092,9 @@ async function main() {
       currencies.fracture.push(entry);
     } else if (/Jawbone|Collarbone|\bRib\b|Cranium/i.test(nm)) {
       currencies.desecrate.push(entry);
-    } else if (/^(Crimson Iron|Sanguine Iron|Sovereign Iron|Scarlet Hide|Incurable Hide|Undying Hide|Vermilion Gold|Auric Gold|Eternal Gold|Raw Bloodstone)$/i.test(nm)) {
+    } else if (Object.hasOwn(FORGEMARK_NAME_ZH, nm)) {
       currencies.forgemark.push(entry);
-    } else if (/^Bloodvial of (Komaki|Eldra|Rithva|Sevira)$/i.test(nm)) {
+    } else if (Object.hasOwn(BLOODVIAL_NAME_ZH, nm)) {
       currencies.bloodmark.push(entry);
     } else if (
       /^(Greater |Perfect )?(Orb of Transmutation|Orb of Augmentation|Regal Orb|Exalted Orb|Chaos Orb|Orb of Annulment)$/i.test(

@@ -154,6 +154,9 @@ export const BLOODVIALS: Readonly<Record<BloodvialId, CurrencyMeta>> = {
   },
 };
 
+/** Every bloodmarked modifier has this level. */
+export const BLOODMARK_MIN_ILVL = 65;
+
 export interface ItemCategoryProfile {
   readonly macro: MacroCategory;
   readonly magicLimits: AffixLimits;
@@ -162,6 +165,8 @@ export interface ItemCategoryProfile {
   readonly abyssBone: AbyssBoneSpec;
   readonly forgemark: ForgemarkFamilySpec;
   readonly allowBloodmark: boolean;
+  /** Whether an omen can guarantee a modifier of one Lich when desecrating. */
+  readonly allowLichOmens: boolean;
   readonly defaultBloodvial: BloodvialId | null;
   readonly hasDefenceFilter: boolean;
   /** Chinese measure word; English does not use one. */
@@ -204,15 +209,17 @@ const GEAR = {
   magicLimits: { P: 1, S: 1 },
   rareLimits: { P: 3, S: 3 },
   allowEssences: true,
+  allowBloodmark: true,
+  allowLichOmens: false,
   hasDefenceFilter: false,
 } as const;
 
 const WEAPON_PROFILE: ItemCategoryProfile = {
   ...GEAR,
   macro: 'weapon',
+  allowLichOmens: true,
   abyssBone: ABYSS_BONES.jawbone,
   forgemark: FORGEMARK_FAMILIES.iron,
-  allowBloodmark: true,
   defaultBloodvial: 'komaki',
   unitZh: '把',
 };
@@ -222,7 +229,6 @@ const ARMOUR_PROFILE: ItemCategoryProfile = {
   macro: 'armour',
   abyssBone: ABYSS_BONES.rib,
   forgemark: FORGEMARK_FAMILIES.hide,
-  allowBloodmark: true,
   defaultBloodvial: 'eldra',
   hasDefenceFilter: true,
   unitZh: '件',
@@ -233,7 +239,6 @@ const QUIVER_PROFILE: ItemCategoryProfile = {
   macro: 'offhand',
   abyssBone: ABYSS_BONES.jawbone,
   forgemark: FORGEMARK_FAMILIES.iron,
-  allowBloodmark: true,
   defaultBloodvial: 'komaki',
   unitZh: '個',
 };
@@ -243,7 +248,6 @@ const SHIELD_PROFILE: ItemCategoryProfile = {
   macro: 'offhand',
   abyssBone: ABYSS_BONES.rib,
   forgemark: FORGEMARK_FAMILIES.hide,
-  allowBloodmark: true,
   defaultBloodvial: 'eldra',
   unitZh: '面',
 };
@@ -253,7 +257,6 @@ const FOCUS_PROFILE: ItemCategoryProfile = {
   macro: 'offhand',
   abyssBone: ABYSS_BONES.rib,
   forgemark: FORGEMARK_FAMILIES.hide,
-  allowBloodmark: true,
   defaultBloodvial: 'eldra',
   unitZh: '個',
 };
@@ -261,9 +264,9 @@ const FOCUS_PROFILE: ItemCategoryProfile = {
 const AMULET_PROFILE: ItemCategoryProfile = {
   ...GEAR,
   macro: 'accessory',
+  allowLichOmens: true,
   abyssBone: ABYSS_BONES.collarbone,
   forgemark: FORGEMARK_FAMILIES.gold,
-  allowBloodmark: true,
   defaultBloodvial: 'rithva',
   unitZh: '條',
 };
@@ -271,9 +274,9 @@ const AMULET_PROFILE: ItemCategoryProfile = {
 const BELT_PROFILE: ItemCategoryProfile = {
   ...GEAR,
   macro: 'accessory',
+  allowLichOmens: true,
   abyssBone: ABYSS_BONES.collarbone,
   forgemark: FORGEMARK_FAMILIES.hide,
-  allowBloodmark: true,
   defaultBloodvial: 'sevira',
   unitZh: '條',
 };
@@ -281,9 +284,9 @@ const BELT_PROFILE: ItemCategoryProfile = {
 const RING_PROFILE: ItemCategoryProfile = {
   ...GEAR,
   macro: 'accessory',
+  allowLichOmens: true,
   abyssBone: ABYSS_BONES.collarbone,
   forgemark: FORGEMARK_FAMILIES.gold,
-  allowBloodmark: true,
   defaultBloodvial: 'rithva',
   unitZh: '枚',
 };
@@ -581,6 +584,8 @@ export interface ResolvedTarget {
   readonly side: AffixSide;
   readonly isDesecrated: boolean;
   readonly isBloodmarked: boolean;
+  /** The Bloodvial with the best odds; null unless `isBloodmarked`. */
+  readonly bloodvialId: BloodvialId | null;
   readonly bloodvial: CurrencyMeta | null;
   readonly lich: LichId | null;
   readonly essence: EssenceOption | null;

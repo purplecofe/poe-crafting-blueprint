@@ -123,12 +123,12 @@ function resolveSideWeights(
 
     if (
       exactOverride &&
-      !(exactOverride.provenance !== 'manual_override' && groupOverride?.provenance === 'manual_override')
+      (exactOverride.provenance === 'manual_override' || groupOverride?.provenance !== 'manual_override')
     ) {
       weight = Math.max(1, exactOverride.weight);
       provenance = exactOverride.provenance;
     } else if (mod.domain !== 'item') {
-      // Desecrated (and later bloodmarked) pools have unknown real weights and use flat weights.
+      // Desecrated and bloodmarked pools have unknown real weights and use flat weights.
       weight = overlay.mode === 'repoe_uniform' ? 1 : 100;
       provenance = overlay.mode === 'repoe_uniform' ? 'repoe_exact' : overlay.defaultProvenance;
     } else if (overlay.mode === 'repoe_uniform') {

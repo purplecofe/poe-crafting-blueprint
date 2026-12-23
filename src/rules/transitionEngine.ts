@@ -1,6 +1,7 @@
 import { AppError } from '../errors';
 import {
   ALL_MIN_MOD_LEVELS,
+  BLOODMARK_MIN_ILVL,
   BLOODVIALS,
   canStartFromMagic,
   DESECRATED_SLOT_SHARE,
@@ -38,6 +39,21 @@ export interface RollOutcome {
 interface DesUnveilDist {
   readonly hitProb: number;
   readonly missByJams: readonly { readonly jams: number; readonly isLow: boolean; readonly prob: number }[];
+}
+
+/** Adds up the chances of missing with junk that behaves the same. */
+function missAccumulator() {
+  const byKind = new Map<string, { jams: number; isLow: boolean; prob: number }>();
+  return {
+    add(jams: number, isLow: boolean, prob: number) {
+      if (prob <= 0) return;
+      const key = `${jams}:${isLow ? 1 : 0}`;
+      const prev = byKind.get(key);
+      if (prev) prev.prob += prob;
+      else byKind.set(key, { jams, isLow, prob });
+    },
+    list: () => [...byKind.values()],
+  };
 }
 
 export interface ResolvedMagicStart {
@@ -122,8 +138,6 @@ export interface ResolvedGoalContext {
     lich?: LichId | null
   ): number;
   isGroupBlockedByHeld(targetIdx: number, mask: number): boolean;
-  /** Per target: chosen Bloodvial id when isBloodmarked, else null. */
-  readonly bloodvialIds: readonly (BloodvialId | null)[];
   getBloodmarkDist(targetIdx: number, mask: number, occupied?: number): readonly RollOutcome[];
 }
 
@@ -314,7 +328,7 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
     }
 
     let lich: LichId | null = null;
-    if (spec.isDesecrated && (profile.macro === 'weapon' || profile.macro === 'accessory')) {
+    if (spec.isDesecrated && profile.allowLichOmens) {
       const liches = new Set(matchingMods.map((m) => lichOfModId(m.id)));
       if (liches.size === 1) lich = [...liches][0];
     }
@@ -325,6 +339,7 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
       side: spec.side,
       isDesecrated: spec.isDesecrated,
       isBloodmarked: Boolean(spec.isBloodmarked),
+      bloodvialId,
       bloodvial: bloodvialId ? BLOODVIALS[bloodvialId] : null,
       lich,
       essence,
@@ -334,14 +349,6 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
       minReq,
       baseSideRollProb: sideTotal > 0 ? totalWeight / sideTotal : 0,
     };
-  });
-
-  const bloodvialIds: (BloodvialId | null)[] = targets.map((t) => {
-    if (!t.bloodvial) return null;
-    const hit = (Object.entries(BLOODVIALS) as [BloodvialId, { id: string }][]).find(
-      ([, meta]) => meta.id === t.bloodvial!.id
-    );
-    return hit ? hit[0] : null;
   });
 
   const nonDesTargets = targets.filter((t) => !t.isDesecrated && !t.isBloodmarked);
@@ -769,7 +776,6 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
     let wDes0 = 0;
     let wExp0 = 0;
     let tDes0 = 0;
-    let tExp0 = 0;
     let wLich0 = 0;
     for (const e of entries) {
       if (e.isDes) {
@@ -778,7 +784,6 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
         if (lich && e.lich === lich) wLich0 += e.totW;
       } else {
         wExp0 += e.totW;
-        tExp0 += e.targetW;
       }
     }
     const useLichOnFirst = lich !== null && wLich0 > 0;
@@ -793,14 +798,7 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
     }
 
     const [pDes1, pExp1] = stepPoolShare(wDes0, wExp0);
-    const missAcc = new Map<string, { jams: number; isLow: boolean; prob: number }>();
-    const addMiss = (jams: number, isLow: boolean, prob: number) => {
-      if (prob <= 0) return;
-      const mk = `${jams}:${isLow ? 1 : 0}`;
-      const prev = missAcc.get(mk);
-      if (prev) prev.prob += prob;
-      else missAcc.set(mk, { jams, isLow, prob });
-    };
+    const misses = missAccumulator();
     let missTotal = 0;
 
     const blockedCnt = new Uint8Array(n);
@@ -819,19 +817,18 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
       let wDes1 = wDes0;
       let wExp1 = wExp0;
       let tDes1 = tDes0;
-      let tExp1 = tExp0;
       for (const c of conflicts[i]) {
         if (blockedCnt[c]++ === 0) {
           const ec = entries[c];
           if (ec.isDes) { wDes1 -= ec.totW; tDes1 -= ec.targetW; }
-          else { wExp1 -= ec.totW; tExp1 -= ec.targetW; }
+          else wExp1 -= ec.totW;
         }
       }
 
       if (wDes1 + wExp1 <= 0) {
         missTotal += term1;
-        addMiss(e1.jams, true, term1 * lowShare1);
-        addMiss(e1.jams, false, term1 * highShare1);
+        misses.add(e1.jams, true, term1 * lowShare1);
+        misses.add(e1.jams, false, term1 * highShare1);
       } else {
         const [pDes2, pExp2] = stepPoolShare(wDes1, wExp1);
         let e1Miss = 0;
@@ -846,21 +843,19 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
           let wDes2 = wDes1;
           let wExp2 = wExp1;
           let tDes2 = tDes1;
-          let tExp2 = tExp1;
           for (const c of conflicts[j]) {
             if (blockedCnt[c]++ === 0) {
               const ec = entries[c];
               if (ec.isDes) { wDes2 -= ec.totW; tDes2 -= ec.targetW; }
-              else { wExp2 -= ec.totW; tExp2 -= ec.targetW; }
+              else wExp2 -= ec.totW;
             }
           }
 
           let missProb3 = 1;
           if (wDes2 + wExp2 > 0) {
-            const [pDes3, pExp3] = stepPoolShare(wDes2, wExp2);
-            const hitProb3 =
-              (wDes2 > 0 ? pDes3 * (tDes2 / wDes2) : 0) +
-              (wExp2 > 0 ? pExp3 * (tExp2 / wExp2) : 0);
+            // Only abyss modifiers can be the target.
+            const [pDes3] = stepPoolShare(wDes2, wExp2);
+            const hitProb3 = wDes2 > 0 ? pDes3 * (tDes2 / wDes2) : 0;
             missProb3 = Math.max(0, 1 - hitProb3);
           }
           e1Miss += term2 * missProb3;
@@ -868,8 +863,8 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
           for (const c of conflicts[j]) blockedCnt[c]--;
         }
         missTotal += e1Miss;
-        addMiss(e1.jams, true, e1Miss * lowShare1);
-        addMiss(e1.jams, false, e1Miss * highShare1);
+        misses.add(e1.jams, true, e1Miss * lowShare1);
+        misses.add(e1.jams, false, e1Miss * highShare1);
       }
 
       for (const c of conflicts[i]) blockedCnt[c]--;
@@ -878,7 +873,7 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
     const hitProb = Math.max(0, 1 - missTotal);
     const res: DesUnveilDist = {
       hitProb,
-      missByJams: [...missAcc.values()],
+      missByJams: misses.list(),
     };
     desSingleCache.set(key, res);
     return res;
@@ -933,24 +928,20 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
     }
 
     let hitProb = 0;
-    const missAcc = new Map<string, { jams: number; isLow: boolean; prob: number }>();
+    const misses = missAccumulator();
     for (const [effDesMask, maskProb] of combinedMasks) {
       const single = computeSingleUnveil(side, targetIdx, detTargets, effDesMask, lich);
       const effHit = rerolls > 0 ? single.hitProb + (1 - single.hitProb) * single.hitProb : single.hitProb;
       const missScale = rerolls > 0 ? 1 - single.hitProb : 1;
       hitProb += maskProb * effHit;
       for (const { jams, isLow, prob } of single.missByJams) {
-        const mk = `${jams}:${isLow ? 1 : 0}`;
-        const prev = missAcc.get(mk);
-        const add = maskProb * missScale * prob;
-        if (prev) prev.prob += add;
-        else missAcc.set(mk, { jams, isLow, prob: add });
+        misses.add(jams, isLow, maskProb * missScale * prob);
       }
     }
 
     const res: DesUnveilDist = {
       hitProb,
-      missByJams: [...missAcc.values()],
+      missByJams: misses.list(),
     };
     desStateCache.set(key, res);
     return res;
@@ -1015,9 +1006,9 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
   }
 
   const getBloodmarkDist = (targetIdx: number, mask: number, occupied = 0): readonly RollOutcome[] => {
-    const vialId = bloodvialIds[targetIdx];
     const target = targets[targetIdx];
-    if (!vialId || !target) return [];
+    const vialId = target?.bloodvialId;
+    if (!vialId) return [];
     const activeBits = mask | occupied;
     let hitW = 0;
     let blockerW = 0;
@@ -1070,7 +1061,6 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
     getDesUnveilDist,
     getDesUnveilHitProb,
     isGroupBlockedByHeld,
-    bloodvialIds,
     getBloodmarkDist,
   };
 }
@@ -1183,14 +1173,14 @@ export function enumerateActionsC(
   /** Push normal -> greater -> perfect variants, skipping identical distributions for speed. */
   const pushTieredAction = (
     baseKey: TieredStep,
-    buildForMinLvl: (minModLevel: number) => readonly RawOutcome[]
+    buildForTier: (minModLevel: number, tier: CurrencyTier) => readonly RawOutcome[]
   ) => {
     const family = TIERED_ACTION_BASES[baseKey];
     const emitted: { key: string; prob: number }[][] = [];
     for (const tier of activeTiers) {
       const minLvl = ORB_MIN_MOD_LEVEL[family][tier];
       if (minLvl > 1 && goal.ilvl < minLvl) continue;
-      const raw = buildForMinLvl(minLvl);
+      const raw = buildForTier(minLvl, tier);
       if (raw.length === 0) continue;
       const norm = normalizeTransitions(raw);
       if (emitted.some((prev) => transitionsEqual(prev, norm))) continue;
@@ -1228,6 +1218,17 @@ export function enumerateActionsC(
     return out;
   };
 
+  const rollArgs = (from: LevelCState, side: AffixSide, minModLevel: number, thinned?: AffixSide) =>
+    [
+      from.mask | (shutOut(from) & ~from.blk),
+      from.lowP + from.highP,
+      from.lowS + from.highS,
+      side,
+      minModLevel,
+      from.blk,
+      from.rarity !== 2 ? 'drawn' : thinned === side ? 'thinned' : 'settled',
+    ] as const;
+
   /** Roll one random modifier on one side. `thinned` is the side a piece of plain junk was just removed from. */
   const rollOutcomes = (
     from: LevelCState,
@@ -1237,15 +1238,7 @@ export function enumerateActionsC(
     thinned?: AffixSide
   ): RawOutcome[] => {
     const base: LevelCState = { ...from, rarity: targetRarity };
-    const dist = ctx.getRollDist(
-      base.mask | (shutOut(base) & ~base.blk),
-      base.lowP + base.highP,
-      base.lowS + base.highS,
-      side,
-      minModLevel,
-      base.blk,
-      from.rarity !== 2 ? 'drawn' : thinned === side ? 'thinned' : 'settled'
-    );
+    const dist = ctx.getRollDist(...rollArgs(from, side, minModLevel, thinned));
     return dist.map((o) => {
       if (o.kind === 'target') {
         return { state: { ...base, mask: base.mask | (1 << o.targetIdx!) }, prob: o.prob };
@@ -1256,6 +1249,30 @@ export function enumerateActionsC(
       }
       return { state: addJunk(base, side, o.kind === 'junk_low', 1), prob: o.prob };
     });
+  };
+
+  /** `rollOutcomes`, or nothing when no modifier of that level exists on the side. */
+  const rollSide = (
+    from: LevelCState,
+    side: AffixSide,
+    targetRarity: 1 | 2,
+    minModLevel: number,
+    thinned?: AffixSide
+  ): RawOutcome[] =>
+    ctx.canRollWithMinLevel(side, minModLevel) ? rollOutcomes(from, side, targetRarity, minModLevel, thinned) : [];
+
+  /** Runs `next` on every outcome of `first`. Empty when it is impossible after any of them. */
+  const chain = <T extends RawOutcome>(
+    first: readonly T[],
+    next: (outcome: T) => readonly RawOutcome[]
+  ): RawOutcome[] => {
+    const out: RawOutcome[] = [];
+    for (const a of first) {
+      const then = next(a);
+      if (then.length === 0) return [];
+      for (const b of then) out.push({ state: b.state, key: b.key, prob: a.prob * b.prob });
+    }
+    return out;
   };
 
   /** Roll one random modifier on either open side, weighted by remaining open weight on each side. */
@@ -1275,11 +1292,8 @@ export function enumerateActionsC(
       if (onP.length === 0 && onS.length === 0) return [];
       if (onP.length === 0) return onS;
       if (onS.length === 0) return onP;
-      const effMask = base.mask | (shutOut(base) & ~base.blk);
-      const histP: JunkHistory = base.rarity !== 2 ? 'drawn' : thinned === 'P' ? 'thinned' : 'settled';
-      const histS: JunkHistory = base.rarity !== 2 ? 'drawn' : thinned === 'S' ? 'thinned' : 'settled';
-      const wP = ctx.getExpectedOpenWeight(effMask, base.lowP + base.highP, base.lowS + base.highS, 'P', minModLevel, base.blk, histP);
-      const wS = ctx.getExpectedOpenWeight(effMask, base.lowP + base.highP, base.lowS + base.highS, 'S', minModLevel, base.blk, histS);
+      const wP = ctx.getExpectedOpenWeight(...rollArgs(base, 'P', minModLevel, thinned));
+      const wS = ctx.getExpectedOpenWeight(...rollArgs(base, 'S', minModLevel, thinned));
       if (wP + wS <= 0) return [];
       if (wP <= 0) return onS;
       if (wS <= 0) return onP;
@@ -1442,21 +1456,13 @@ export function enumerateActionsC(
       if (otherCnt <= 0) continue;
       const sac = sacrificeJunkOnSide(st, side);
       if (!sac) continue;
-      const emitted: { key: string; prob: number }[][] = [];
-      for (const tier of activeTiers) {
+      pushTieredAction(baseKey, (minLvl, tier) => {
         const spec = profile.forgemark[tier];
-        if (!spec) continue;
-        if (spec.maxIlvl !== undefined && goal.ilvl > spec.maxIlvl) continue;
-        const minLvl = ORB_MIN_MOD_LEVEL.forgemark[tier];
-        if (minLvl > 1 && goal.ilvl < minLvl) continue;
-        if (!ctx.canRollWithMinLevel(side, minLvl)) continue;
-        const rolls = rollOutcomes(sac.state, side, itemRarity, minLvl, sac.thinned);
-        if (rolls.length === 0) continue;
-        const raw: RawOutcome[] = rolls.map((r) => {
+        if (!spec || (spec.maxIlvl !== undefined && goal.ilvl > spec.maxIlvl)) return [];
+        return rollSide(sac.state, side, itemRarity, minLvl, sac.thinned).map((r) => {
           const gained = r.state.mask & ~sac.state.mask;
           if (gained !== 0) {
-            const tIdx = 31 - Math.clz32(gained);
-            return { state: { ...r.state, fracId: tIdx }, prob: r.prob };
+            return { state: { ...r.state, fracId: 31 - Math.clz32(gained) }, prob: r.prob };
           }
           if (r.state.blk !== sac.state.blk) {
             return { state: { ...r.state, fracId: FRAC_DEAD }, prob: r.prob };
@@ -1464,20 +1470,12 @@ export function enumerateActionsC(
           const isLow = side === 'P' ? r.state.lowP > sac.state.lowP : r.state.lowS > sac.state.lowS;
           return { state: { ...r.state, fracId: fracJunkCode(side, isLow) }, prob: r.prob };
         });
-        const norm = normalizeTransitions(raw);
-        if (emitted.some((prev) => transitionsEqual(prev, norm))) continue;
-        emitted.push(norm);
-        actions.push({
-          action: tieredActionKey(baseKey, tier),
-          isRestart: false,
-          transitions: norm,
-        });
-      }
+      });
     }
   };
 
   const pushBloodmarkActions = () => {
-    if (!mech.bloodmark || !profile.allowBloodmark || st.fracId !== -1 || goal.ilvl < 65 || c.otherS <= 0) return;
+    if (!mech.bloodmark || !profile.allowBloodmark || st.fracId !== -1 || goal.ilvl < BLOODMARK_MIN_ILVL || c.otherS <= 0) return;
     const sac = sacrificeJunkOnSide(st, 'S');
     if (!sac) return;
     for (const t of targets) {
@@ -1491,7 +1489,7 @@ export function enumerateActionsC(
           return { state: { ...sac.state, mask: sac.state.mask | (1 << t.idx), fracId: t.idx }, prob: o.prob };
         }
         if (o.kind === 'blocker') {
-          return { state: { ...addJunk(sac.state, 'S', ctx.trackLow && 65 < ctx.whittleRefReq, 1), fracId: FRAC_DEAD }, prob: o.prob };
+          return { state: { ...addJunk(sac.state, 'S', ctx.trackLow && BLOODMARK_MIN_ILVL < ctx.whittleRefReq, 1), fracId: FRAC_DEAD }, prob: o.prob };
         }
         const isLow = o.kind === 'junk_low';
         return { state: { ...addJunk(sac.state, 'S', isLow, 1), fracId: fracJunkCode('S', isLow) }, prob: o.prob };
@@ -1505,15 +1503,11 @@ export function enumerateActionsC(
     if (c.total > 0) pushTieredAction('AUGMENT', (minLvl) => addAnyModOutcomes(st, 1, minLvl));
     pushTieredAction('REGAL', (minLvl) => addAnyModOutcomes(st, 2, minLvl));
     if (mech.omens) {
-      if (!full.P) {
-        pushTieredAction('OMEN_SINISTRAL_CORONATION_REGAL', (minLvl) =>
-          ctx.canRollWithMinLevel('P', minLvl) ? rollOutcomes(st, 'P', 2, minLvl) : []
-        );
-      }
-      if (!full.S) {
-        pushTieredAction('OMEN_DEXTRAL_CORONATION_REGAL', (minLvl) =>
-          ctx.canRollWithMinLevel('S', minLvl) ? rollOutcomes(st, 'S', 2, minLvl) : []
-        );
+      for (const [side, name] of [
+        ['P', 'OMEN_SINISTRAL_CORONATION_REGAL'],
+        ['S', 'OMEN_DEXTRAL_CORONATION_REGAL'],
+      ] as const) {
+        if (!full[side]) pushTieredAction(name, (minLvl) => rollSide(st, side, 2, minLvl));
       }
     }
     if (mech.essences && profile.allowEssences && st.craftedId === -1) {
@@ -1544,59 +1538,26 @@ export function enumerateActionsC(
         ['P', 'OMEN_SINISTRAL_EXALT'],
         ['S', 'OMEN_DEXTRAL_EXALT'],
       ] as const) {
-        if (full[side]) continue;
-        pushTieredAction(name, (minLvl) =>
-          ctx.canRollWithMinLevel(side, minLvl) ? rollOutcomes(st, side, 2, minLvl) : []
+        if (!full[side]) pushTieredAction(name, (minLvl) => rollSide(st, side, 2, minLvl));
+      }
+      const addTwoOnSide = (side: AffixSide, minLvl: number) =>
+        chain(rollSide(st, side, 2, minLvl), (r) => rollSide(r.state, side, 2, minLvl));
+      if (c.total <= maxTotal - 2) {
+        pushTieredAction('OMEN_GREATER_EXALT', (minLvl) =>
+          chain(addToRare(st, minLvl), (r) => addToRare(r.state, minLvl))
         );
       }
-      const addTwoToRare = (base: LevelCState, minModLevel: number): RawOutcome[] => {
-        const step1 = addToRare(base, minModLevel);
-        if (step1.length === 0) return [];
-        const out: RawOutcome[] = [];
-        for (const s1 of step1) {
-          const step2 = addToRare(s1.state, minModLevel);
-          if (step2.length === 0) return [];
-          for (const s2 of step2) {
-            out.push({ state: s2.state, key: s2.key, prob: s1.prob * s2.prob });
-          }
-        }
-        return out;
-      };
-      const addTwoOnSide = (base: LevelCState, side: AffixSide, minModLevel: number): RawOutcome[] => {
-        if (!ctx.canRollWithMinLevel(side, minModLevel)) return [];
-        const step1 = rollOutcomes(base, side, 2, minModLevel);
-        if (step1.length === 0) return [];
-        const out: RawOutcome[] = [];
-        for (const s1 of step1) {
-          const step2 = rollOutcomes(s1.state, side, 2, minModLevel);
-          if (step2.length === 0) return [];
-          for (const s2 of step2) {
-            out.push({ state: s2.state, prob: s1.prob * s2.prob });
-          }
-        }
-        return out;
-      };
-      if (c.total <= maxTotal - 2) {
-        pushTieredAction('OMEN_GREATER_EXALT', (minLvl) => addTwoToRare(st, minLvl));
-      }
       if (c.p <= maxP - 2) {
-        pushTieredAction('OMEN_SINISTRAL_GREATER_EXALT', (minLvl) => addTwoOnSide(st, 'P', minLvl));
+        pushTieredAction('OMEN_SINISTRAL_GREATER_EXALT', (minLvl) => addTwoOnSide('P', minLvl));
       }
       if (c.s <= maxS - 2) {
-        pushTieredAction('OMEN_DEXTRAL_GREATER_EXALT', (minLvl) => addTwoOnSide(st, 'S', minLvl));
+        pushTieredAction('OMEN_DEXTRAL_GREATER_EXALT', (minLvl) => addTwoOnSide('S', minLvl));
       }
     }
   }
 
-  const addAfter = (rems: readonly Removal[], minModLevel: number): RawOutcome[] => {
-    const out: RawOutcome[] = [];
-    for (const r of rems) {
-      const adds = addToRare(r.state, minModLevel, r.thinned);
-      if (adds.length === 0) return [];
-      for (const a of adds) out.push({ state: a.state, key: a.key, prob: r.prob * a.prob });
-    }
-    return out;
-  };
+  const addAfter = (rems: readonly Removal[], minModLevel: number) =>
+    chain(rems, (r) => addToRare(r.state, minModLevel, r.thinned));
 
   const remAll = getRemovals(st, 'ALL');
   const remP = getRemovals(st, 'P');
@@ -1669,22 +1630,6 @@ export function enumerateActionsC(
   pushBloodmarkActions();
 
   if (mech.desecration && st.desSlot === 0) {
-    const unveilAfterSideRemoval = (
-      rems: readonly Removal[],
-      side: AffixSide,
-      rerolls: number,
-      targetIdx: number,
-      lich: LichId | null = null
-    ): RawOutcome[] => {
-      const out: RawOutcome[] = [];
-      for (const r of rems) {
-        for (const u of unveilOutcomes(r.state, side, rerolls, targetIdx, lich)) {
-          out.push({ state: u.state, prob: r.prob * u.prob });
-        }
-      }
-      return out;
-    };
-
     for (const t of targets) {
       if (!t.isDesecrated) continue;
       if (((st.mask | shutOut(st)) & (1 << t.idx)) !== 0) continue;
@@ -1697,7 +1642,7 @@ export function enumerateActionsC(
       const sideRems = sideFull ? (t.side === 'P' ? remP : remS) : null;
       const runUnveil = (rerolls: number, lich: LichId | null = null) =>
         sideRems
-          ? unveilAfterSideRemoval(sideRems, t.side, rerolls, t.idx, lich)
+          ? chain(sideRems, (r) => unveilOutcomes(r.state, t.side, rerolls, t.idx, lich))
           : unveilOutcomes(st, t.side, rerolls, t.idx, lich);
 
       pushAction(`${name}:${t.idx}`, runUnveil(0));
