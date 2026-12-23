@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveWeaponPool } from '../src/data/loader';
+import { isoDateOf, parseWeaponDataset, resolveWeaponPool } from '../src/data/loader';
 import { AppError } from '../src/errors';
 import { dataset, TEST_GOALS } from './fixtures';
 import { WEAPON_ESSENCES } from '../src/data/essences';
@@ -23,6 +23,47 @@ describe('Layer A: RePoE weapon dataset & pluggable weight overlay', () => {
     expect(dataset.bases.every((b) => Boolean(b.nameZh) && Boolean(b.iconPath))).toBe(true);
     expect(dataset.mods.every((m) => Boolean(m.textZh))).toBe(true);
     expect(Object.keys(dataset.weaponClassMeta).length).toBe(dataset.weaponClasses.length);
+  });
+
+  it('records live RePoE version metadata and parses optional fields safely', () => {
+    expect(dataset.gameVersion).toMatch(/^\d+(?:\.\d+)+$/);
+    expect(isoDateOf(dataset.upstreamUpdatedAt)).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(dataset.fromCache).toBeUndefined();
+
+    const baseRaw = {
+      schemaVersion: '2.0',
+      generatedAt: '2026-12-23T02:00:00.000Z',
+      source: 'repoe-fork.github.io/poe2 + poe2db.tw/tw',
+      bases: [],
+      mods: [],
+      weaponClasses: [],
+      currencies: {},
+    };
+    const withMeta = parseWeaponDataset({
+      ...baseRaw,
+      gameVersion: ' 1.0.0.5.3 ',
+      upstreamUpdatedAt: '2026-12-22T08:33:29.000Z',
+      fromCache: true,
+    });
+    expect(withMeta.gameVersion).toBe('1.0.0.5.3');
+    expect(withMeta.upstreamUpdatedAt).toBe('2026-12-22T08:33:29.000Z');
+    expect(withMeta.fromCache).toBe(true);
+
+    const legacy = parseWeaponDataset(baseRaw);
+    expect(legacy.gameVersion).toBeUndefined();
+    expect(legacy.upstreamUpdatedAt).toBeUndefined();
+    expect(legacy.fromCache).toBeUndefined();
+
+    const malformed = parseWeaponDataset({
+      ...baseRaw,
+      gameVersion: '   ',
+      upstreamUpdatedAt: 'not-a-date',
+      fromCache: 'yes',
+    });
+    expect(malformed.gameVersion).toBeUndefined();
+    expect(malformed.upstreamUpdatedAt).toBeUndefined();
+    expect(malformed.fromCache).toBeUndefined();
+    expect(isoDateOf('not-a-date')).toBeNull();
   });
 
   it('gives each modifier its own Chinese text, not that of another one in its group', () => {

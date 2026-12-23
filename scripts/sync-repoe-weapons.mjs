@@ -294,13 +294,19 @@ async function mapWithConcurrency(items, limit, fn) {
 
 const USE_LOCAL_CACHE = process.argv.includes('--use-cache');
 
+function parseLastModifiedIso(headerValue) {
+  if (!headerValue) return undefined;
+  const ms = Date.parse(headerValue);
+  return Number.isNaN(ms) ? undefined : new Date(ms).toISOString();
+}
+
 async function loadRePoEJson(filename) {
   if (USE_LOCAL_CACHE) {
     const localPath = path.join(PROTO_CACHE_DIR, filename);
     try {
       const raw = await fs.readFile(localPath, 'utf8');
       if (raw.length > 0) {
-        return { data: JSON.parse(raw), source: 'local_cache' };
+        return { data: JSON.parse(raw), source: 'local_cache', fromCache: true, lastModified: undefined };
       }
     } catch {
     }
@@ -310,7 +316,47 @@ async function loadRePoEJson(filename) {
   if (!res.ok) {
     throw new Error(`Failed to fetch ${url}: HTTP ${res.status}`);
   }
-  return { data: await res.json(), source: url };
+  return {
+    data: await res.json(),
+    source: url,
+    fromCache: false,
+    lastModified: parseLastModifiedIso(res.headers.get('last-modified')),
+  };
+}
+
+async function loadRePoEVersion() {
+  if (USE_LOCAL_CACHE) {
+    const localPath = path.join(PROTO_CACHE_DIR, 'version.txt');
+    try {
+      const raw = (await fs.readFile(localPath, 'utf8')).trim();
+      if (/^[0-9A-Za-z._-]{1,32}$/.test(raw)) {
+        return { gameVersion: raw, fromCache: true, lastModified: undefined };
+      }
+    } catch {
+    }
+    return { gameVersion: undefined, fromCache: true, lastModified: undefined };
+  }
+  const url = `${REPOE_BASE_URL}version.txt`;
+  try {
+    const res = await fetch(url, { headers: { 'User-Agent': UA } });
+    if (!res.ok) {
+      console.warn(`  [warn] Failed to fetch ${url}: HTTP ${res.status}`);
+      return { gameVersion: undefined, fromCache: false, lastModified: undefined };
+    }
+    const raw = (await res.text()).trim();
+    if (!/^[0-9A-Za-z._-]{1,32}$/.test(raw)) {
+      console.warn(`  [warn] Unexpected version.txt payload: ${raw.slice(0, 40)}`);
+      return { gameVersion: undefined, fromCache: false, lastModified: undefined };
+    }
+    return {
+      gameVersion: raw,
+      fromCache: false,
+      lastModified: parseLastModifiedIso(res.headers.get('last-modified')),
+    };
+  } catch (err) {
+    console.warn(`  [warn] Failed to fetch ${url}: ${err.message}`);
+    return { gameVersion: undefined, fromCache: false, lastModified: undefined };
+  }
 }
 
 // Wording for stats PoE2DB prints as raw ids. Its English and Chinese pages leave the same ones raw.
@@ -668,9 +714,10 @@ function deriveShortGroupLabel(textZh) {
 }
 
 async function main() {
-  const [baseItemsRes, modsRes] = await Promise.all([
+  const [baseItemsRes, modsRes, versionRes] = await Promise.all([
     loadRePoEJson('base_items.min.json'),
     loadRePoEJson('mods.min.json'),
+    loadRePoEVersion(),
   ]);
 
   const baseItems = baseItemsRes.data;
@@ -1032,9 +1079,21 @@ async function main() {
     currencies[k].sort((a, b) => a.name.localeCompare(b.name));
   }
 
+  const fromCache = Boolean(baseItemsRes.fromCache || modsRes.fromCache);
+  const upstreamTimes = fromCache
+    ? []
+    : [baseItemsRes.lastModified, modsRes.lastModified, versionRes.lastModified]
+        .filter(Boolean)
+        .map((iso) => Date.parse(iso));
+  const upstreamUpdatedAt =
+    upstreamTimes.length > 0 ? new Date(Math.max(...upstreamTimes)).toISOString() : undefined;
+
   const dataset = {
     schemaVersion: '2.0',
+    ...(versionRes.gameVersion ? { gameVersion: versionRes.gameVersion } : {}),
+    ...(upstreamUpdatedAt ? { upstreamUpdatedAt } : {}),
     generatedAt: new Date().toISOString(),
+    ...(fromCache ? { fromCache: true } : {}),
     source: 'repoe-fork.github.io/poe2 + poe2db.tw/tw',
     weightNote: 'RePoE PoE2 client exports contain binary (0/1) spawn weights only. Real numeric weights come from pluggable WeightOverlay layers.',
     weaponClasses: WEAPON_CLASSES,
@@ -1058,6 +1117,7 @@ async function main() {
 
   console.log(`\nSynced RePoE PoE2 + PoE2DB TW dataset -> ${OUT_PATH}`);
   console.log(`  Source: ${baseItemsRes.source}`);
+  console.log(`  GameVersion: ${versionRes.gameVersion ?? 'unknown'} | UpstreamUpdatedAt: ${upstreamUpdatedAt ?? 'unknown'} | FromCache: ${fromCache}`);
   console.log(`  Size: ${(stat.size / 1024).toFixed(1)} KB (${(stat.size / (1024 * 1024)).toFixed(2)} MB)`);
   console.log(`  Classes: ${WEAPON_CLASS_DEFS.length} | Bases: ${bases.length} (skipped runeforged: ${runeforgedSkipped}, Unique leaks: ${uniqueCheck}) | nameZh=${baseZhCount}/${bases.length} | icon=${baseIconCount}/${bases.length}`);
   console.log(`  Mods: ${mods.length} (item=${itemModCount}, desecrated=${desecratedModCount}) | sameTextZh=${exactModZh}, guessedZh=${fallbackModZh}, totalZh=${exactModZh + fallbackModZh}/${mods.length}`);
