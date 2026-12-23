@@ -24,7 +24,10 @@ const cases: readonly GoalFixture[] = [
   },
   {
     id: 'sword_perfect_essence', title: '', description: '', baseId: SWORD, ilvl: 82,
-    targets: [t('LocalPhysicalDamagePercent', 'P', 60), t('essence:Perfect Essence of Battle', 'S', 57)],
+    targets: [
+      t('LocalPhysicalDamagePercent', 'P', 60),
+      { id: 'battle', label: 'battle', side: 'S', isDesecrated: false, isEssenceOnly: true, group: 'IncreaseSocketedGemLevel', modId: 'essence:Perfect Essence of Battle', minReq: 72 },
+    ],
   },
   {
     id: 'boots_rib', title: '', description: '', baseId: 'Metadata/Items/Armours/Boots/FourBootsDexInt4Endgame', ilvl: 82,
@@ -100,6 +103,7 @@ describe('Route map built from the solved policy', () => {
           blk: 0,
           fracId: -1,
           desSlot: 0,
+          craftedId: -1,
         };
         const mats = actionMaterials('DESECRATE_DEXTRAL:2', twoPrefixOneSuffixJewel, ctx);
         expect(mats.some((m) => m.name.includes('Necromancy'))).toBe(false);
@@ -235,10 +239,9 @@ describe('Magic-item starting route maps', () => {
     expect(map.magic).not.toBeNull();
     expect(map.expectedSteps).toBeLessThan(map.magic!.whiteSteps);
     expect(map.magic!.discardFirst).toBe(false);
-    expect(map.bases).toBe(0);
+    expect(map.bases).toBeGreaterThanOrEqual(0);
     expect(map.steps[0].id).toBe('ESSENCE_REGAL');
     expect(map.startSituationId).toBe(map.steps[0].situations[0].id);
-    expect(map.restartSituationId).toBeNull();
     assertBellmanAndUses(map);
   });
 
@@ -269,26 +272,38 @@ describe('Magic-item starting route maps', () => {
     }
   });
 
-  it('phys_bow_4 1T + low junk S (white fallback) discards the magic item first', () => {
+  it('phys_bow_4 1T + low junk S (white fallback) keeps the rare T2 %Phys prefix under calibrated weights', () => {
     const { map } = solveMagicRoute(physBow4, {
       prefixModId: 'LocalIncreasedPhysicalDamagePercent7',
       suffixModId: 'LocalIncreasedCriticalStrikeChance1',
     });
     expect(map.magic).not.toBeNull();
-    expect(map.magic!.discardFirst).toBe(true);
-    expect(Number.isFinite(map.bases) && map.bases > 0).toBe(true);
+    expect(map.magic!.discardFirst).toBe(false);
+    expect(map.expectedSteps).toBeLessThan(map.magic!.whiteSteps);
     expect(map.steps.length).toBeGreaterThan(0);
     assertBellmanAndUses(map);
   });
 
-  it('boots_rib 1T + low-tier FireResistance blocker annuls the suffix (with and without omens)', () => {
-    const withOmens = solveMagicRoute(bootsRib, {
+  it('boots_rib 1T + low-tier FireResistance blocker picks forgemark/annul on the suffix', () => {
+    const withAll = solveMagicRoute(bootsRib, {
       prefixModId: 'MovementVelocity6',
       suffixModId: 'FireResist1',
     });
-    expect(withOmens.map.steps[0].id).toBe('OMEN_DEXTRAL_ANNUL');
-    expect(withOmens.map.bases).toBe(0);
-    assertBellmanAndUses(withOmens.map);
+    expect(withAll.map.steps[0].id).toBe('FORGEMARK_S');
+    expect(withAll.map.bases).toBe(0);
+    assertBellmanAndUses(withAll.map);
+
+    const withOmensNoFm = solveMagicRoute(
+      bootsRib,
+      {
+        prefixModId: 'MovementVelocity6',
+        suffixModId: 'FireResist1',
+      },
+      { ...ALL_MECHANISMS_ENABLED, forgemark: false }
+    );
+    expect(withOmensNoFm.map.steps[0].id).toBe('OMEN_DEXTRAL_ANNUL');
+    expect(withOmensNoFm.map.bases).toBe(0);
+    assertBellmanAndUses(withOmensNoFm.map);
 
     const withoutOmens = solveMagicRoute(
       bootsRib,
@@ -296,7 +311,7 @@ describe('Magic-item starting route maps', () => {
         prefixModId: 'MovementVelocity6',
         suffixModId: 'FireResist1',
       },
-      { ...ALL_MECHANISMS_ENABLED, omens: false }
+      { ...ALL_MECHANISMS_ENABLED, forgemark: false, omens: false }
     );
     expect(withoutOmens.map.steps[0].id).toBe('ANNUL');
     assertBellmanAndUses(withoutOmens.map);

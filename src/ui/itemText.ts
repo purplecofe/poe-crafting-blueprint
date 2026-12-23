@@ -160,6 +160,7 @@ const ALLOWED: Readonly<Record<AffixKind['source'], readonly Source[]>> = {
   roll: ['plain', 'fractured', 'desecrated', 'crafted'],
   abyss: ['desecrated'],
   essence: ['crafted'],
+  bloodmark: ['fractured', 'plain'],
 };
 
 /** Every way one affix tier can explain lines of the item: each part of its text on a different line. */

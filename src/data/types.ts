@@ -1,9 +1,10 @@
 export type AffixSide = 'P' | 'S';
-export type ModDomain = 'item' | 'desecrated';
+export type ModDomain = 'item' | 'desecrated' | 'bloodmarked';
+export type BloodvialId = 'komaki' | 'eldra' | 'rithva' | 'sevira';
 export type WeightProvenance = 'repoe_exact' | 'community_estimated' | 'manual_override';
 export type CurrencyTier = 'normal' | 'greater' | 'perfect';
 
-export type OrbFamily = 'transmute' | 'augment' | 'regal' | 'exalt' | 'chaos';
+export type OrbFamily = 'transmute' | 'augment' | 'regal' | 'exalt' | 'chaos' | 'forgemark';
 
 /**
  * Official PoE2 minimum modifier level per tiered currency orb (verified from poe2db.tw/tw).
@@ -15,6 +16,7 @@ export const ORB_MIN_MOD_LEVEL: Readonly<Record<OrbFamily, Readonly<Record<Curre
   regal: { normal: 1, greater: 35, perfect: 50 },
   exalt: { normal: 1, greater: 35, perfect: 50 },
   chaos: { normal: 1, greater: 35, perfect: 50 },
+  forgemark: { normal: 1, greater: 35, perfect: 50 },
 };
 
 export const ALL_MIN_MOD_LEVELS: readonly number[] = [
@@ -28,7 +30,7 @@ export function enabledOrbTiers(maxTier: CurrencyTier = 'perfect'): readonly Cur
 }
 
 /** Methods the player can switch off; basic orbs are always allowed. */
-export const OPTIONAL_MECHANISMS = ['essences', 'omens', 'fracture', 'desecration'] as const;
+export const OPTIONAL_MECHANISMS = ['essences', 'omens', 'fracture', 'desecration', 'forgemark', 'bloodmark'] as const;
 export type MechanismId = (typeof OPTIONAL_MECHANISMS)[number];
 
 export const MAX_ITEM_LEVEL = 86;
@@ -42,10 +44,115 @@ export interface AbyssBoneSpec {
   readonly name: string;
   readonly nameZh: string;
   readonly iconPath: string;
+  readonly minModLevel: number;
 }
+
+/** Share of each Desecration unveil choice drawn from the desecrated-domain pool vs normal explicits. */
+export const DESECRATED_SLOT_SHARE = 0.45;
 
 /** How many prefixes and suffixes an item can hold. */
 export type AffixLimits = Readonly<Record<AffixSide, number>>;
+
+export interface ForgemarkSpec {
+  readonly name: string;
+  readonly nameZh: string;
+  readonly iconPath: string;
+  /** Normal Forgemarks (except Raw Bloodstone) only work up to this item level. */
+  readonly maxIlvl?: number;
+}
+
+export type ForgemarkFamilySpec = Readonly<Partial<Record<CurrencyTier, ForgemarkSpec>>>;
+
+export const FORGEMARK_FAMILIES: Readonly<Record<'iron' | 'hide' | 'gold' | 'bloodstone', ForgemarkFamilySpec>> = {
+  iron: {
+    normal: {
+      name: 'Crimson Iron',
+      nameZh: '腥紅鐵錠',
+      iconPath: 'Art/2DItems/Currency/ConquerorsofWraeclast/CrimsonIron.webp',
+      maxIlvl: 64,
+    },
+    greater: {
+      name: 'Sanguine Iron',
+      nameZh: '緋紅鐵錠',
+      iconPath: 'Art/2DItems/Currency/ConquerorsofWraeclast/RefinedCrimsonIron.webp',
+    },
+    perfect: {
+      name: 'Sovereign Iron',
+      nameZh: '君王鐵錠',
+      iconPath: 'Art/2DItems/Currency/ConquerorsofWraeclast/PerfectCrimsonIron.webp',
+    },
+  },
+  hide: {
+    normal: {
+      name: 'Scarlet Hide',
+      nameZh: '鮮紅皮革',
+      iconPath: 'Art/2DItems/Currency/ConquerorsofWraeclast/ScarletHide.webp',
+      maxIlvl: 64,
+    },
+    greater: {
+      name: 'Incurable Hide',
+      nameZh: '無救皮革',
+      iconPath: 'Art/2DItems/Currency/ConquerorsofWraeclast/RefinedScarletHide.webp',
+    },
+    perfect: {
+      name: 'Undying Hide',
+      nameZh: '不死皮革',
+      iconPath: 'Art/2DItems/Currency/ConquerorsofWraeclast/PerfectScarletHide.webp',
+    },
+  },
+  gold: {
+    normal: {
+      name: 'Vermilion Gold',
+      nameZh: '朱紅金錠',
+      iconPath: 'Art/2DItems/Currency/ConquerorsofWraeclast/VermilionGold.webp',
+      maxIlvl: 64,
+    },
+    greater: {
+      name: 'Auric Gold',
+      nameZh: '燦燿金錠',
+      iconPath: 'Art/2DItems/Currency/ConquerorsofWraeclast/RefinedVermilionGold.webp',
+    },
+    perfect: {
+      name: 'Eternal Gold',
+      nameZh: '永恆金錠',
+      iconPath: 'Art/2DItems/Currency/ConquerorsofWraeclast/PerfectVermilionGold.webp',
+    },
+  },
+  bloodstone: {
+    normal: {
+      name: 'Raw Bloodstone',
+      nameZh: '粗劣血石',
+      iconPath: 'Art/2DItems/Currency/ConquerorsofWraeclast/RawBloodstone.webp',
+    },
+  },
+};
+
+export const BLOODVIALS: Readonly<Record<BloodvialId, CurrencyMeta>> = {
+  komaki: {
+    id: 'Metadata/Items/Currency/ConquerorsReforgeKarui',
+    name: 'Bloodvial of Komaki',
+    nameZh: '科馬凱的血瓶',
+    iconPath: 'Art/2DItems/Currency/ConquerorsofWraeclast/KaruiBossBloodVial.webp',
+  },
+  eldra: {
+    id: 'Metadata/Items/Currency/ConquerorsReforgeEzomyte',
+    name: 'Bloodvial of Eldra',
+    nameZh: '艾爾德拉的血瓶',
+    iconPath: 'Art/2DItems/Currency/ConquerorsofWraeclast/EzomyteBossBloodVial.webp',
+  },
+  rithva: {
+    id: 'Metadata/Items/Currency/ConquerorsReforgeMaraketh',
+    name: 'Bloodvial of Rithva',
+    nameZh: '瑞瑟瓦的血瓶',
+    iconPath: 'Art/2DItems/Currency/ConquerorsofWraeclast/MarakethBossBloodVial.webp',
+  },
+  sevira: {
+    id: 'Metadata/Items/Currency/ConquerorsReforgeVampireJewellery',
+    name: 'Bloodvial of Sevira',
+    nameZh: '瑟薇拉的血瓶',
+    iconPath: 'Art/2DItems/Currency/ConquerorsofWraeclast/VampireBossBloodVial1.webp',
+  },
+};
 
 export interface ItemCategoryProfile {
   readonly macro: MacroCategory;
@@ -53,6 +160,9 @@ export interface ItemCategoryProfile {
   readonly rareLimits: AffixLimits;
   readonly allowEssences: boolean;
   readonly abyssBone: AbyssBoneSpec;
+  readonly forgemark: ForgemarkFamilySpec;
+  readonly allowBloodmark: boolean;
+  readonly defaultBloodvial: BloodvialId | null;
   readonly hasDefenceFilter: boolean;
   /** Chinese measure word; English does not use one. */
   readonly unitZh: string;
@@ -64,24 +174,28 @@ export const ABYSS_BONES: Readonly<Record<AbyssBoneId, AbyssBoneSpec>> = {
     name: 'Ancient Jawbone',
     nameZh: '古老的顎骨',
     iconPath: 'Art/2DItems/Currency/Abyss/AncientJawbone.webp',
+    minModLevel: 40,
   },
   rib: {
     id: 'rib',
     name: 'Ancient Rib',
     nameZh: '古老的肋骨',
     iconPath: 'Art/2DItems/Currency/Abyss/AncientRibs.webp',
+    minModLevel: 40,
   },
   collarbone: {
     id: 'collarbone',
     name: 'Ancient Collarbone',
     nameZh: '古老的鎖骨',
     iconPath: 'Art/2DItems/Currency/Abyss/AncientClavicle.webp',
+    minModLevel: 40,
   },
   cranium: {
     id: 'cranium',
     name: 'Preserved Cranium',
     nameZh: '保存良好的顱骨',
     iconPath: 'Art/2DItems/Currency/Abyss/PreservedCranium.webp',
+    minModLevel: 1,
   },
 };
 
@@ -97,6 +211,9 @@ const WEAPON_PROFILE: ItemCategoryProfile = {
   ...GEAR,
   macro: 'weapon',
   abyssBone: ABYSS_BONES.jawbone,
+  forgemark: FORGEMARK_FAMILIES.iron,
+  allowBloodmark: true,
+  defaultBloodvial: 'komaki',
   unitZh: '把',
 };
 
@@ -104,6 +221,9 @@ const ARMOUR_PROFILE: ItemCategoryProfile = {
   ...GEAR,
   macro: 'armour',
   abyssBone: ABYSS_BONES.rib,
+  forgemark: FORGEMARK_FAMILIES.hide,
+  allowBloodmark: true,
+  defaultBloodvial: 'eldra',
   hasDefenceFilter: true,
   unitZh: '件',
 };
@@ -112,6 +232,9 @@ const QUIVER_PROFILE: ItemCategoryProfile = {
   ...GEAR,
   macro: 'offhand',
   abyssBone: ABYSS_BONES.jawbone,
+  forgemark: FORGEMARK_FAMILIES.iron,
+  allowBloodmark: true,
+  defaultBloodvial: 'komaki',
   unitZh: '個',
 };
 
@@ -119,6 +242,9 @@ const SHIELD_PROFILE: ItemCategoryProfile = {
   ...GEAR,
   macro: 'offhand',
   abyssBone: ABYSS_BONES.rib,
+  forgemark: FORGEMARK_FAMILIES.hide,
+  allowBloodmark: true,
+  defaultBloodvial: 'eldra',
   unitZh: '面',
 };
 
@@ -126,13 +252,29 @@ const FOCUS_PROFILE: ItemCategoryProfile = {
   ...GEAR,
   macro: 'offhand',
   abyssBone: ABYSS_BONES.rib,
+  forgemark: FORGEMARK_FAMILIES.hide,
+  allowBloodmark: true,
+  defaultBloodvial: 'eldra',
   unitZh: '個',
 };
 
-const ACCESSORY_STRAP_PROFILE: ItemCategoryProfile = {
+const AMULET_PROFILE: ItemCategoryProfile = {
   ...GEAR,
   macro: 'accessory',
   abyssBone: ABYSS_BONES.collarbone,
+  forgemark: FORGEMARK_FAMILIES.gold,
+  allowBloodmark: true,
+  defaultBloodvial: 'rithva',
+  unitZh: '條',
+};
+
+const BELT_PROFILE: ItemCategoryProfile = {
+  ...GEAR,
+  macro: 'accessory',
+  abyssBone: ABYSS_BONES.collarbone,
+  forgemark: FORGEMARK_FAMILIES.hide,
+  allowBloodmark: true,
+  defaultBloodvial: 'sevira',
   unitZh: '條',
 };
 
@@ -140,6 +282,9 @@ const RING_PROFILE: ItemCategoryProfile = {
   ...GEAR,
   macro: 'accessory',
   abyssBone: ABYSS_BONES.collarbone,
+  forgemark: FORGEMARK_FAMILIES.gold,
+  allowBloodmark: true,
+  defaultBloodvial: 'rithva',
   unitZh: '枚',
 };
 
@@ -147,6 +292,9 @@ const JEWEL_PROFILE: ItemCategoryProfile = {
   ...GEAR,
   macro: 'jewel',
   abyssBone: ABYSS_BONES.cranium,
+  forgemark: FORGEMARK_FAMILIES.bloodstone,
+  allowBloodmark: false,
+  defaultBloodvial: null,
   rareLimits: { P: 2, S: 2 },
   allowEssences: false,
   unitZh: '顆',
@@ -181,8 +329,8 @@ export const ITEM_CLASS_PROFILE: Readonly<Record<string, ItemCategoryProfile>> =
   Buckler: SHIELD_PROFILE,
   CrestShield: SHIELD_PROFILE,
   Focus: FOCUS_PROFILE,
-  Amulet: ACCESSORY_STRAP_PROFILE,
-  Belt: ACCESSORY_STRAP_PROFILE,
+  Amulet: AMULET_PROFILE,
+  Belt: BELT_PROFILE,
   Ring: RING_PROFILE,
   Jewel: JEWEL_PROFILE,
 };
@@ -286,6 +434,8 @@ export interface RawWeaponMod {
   readonly textZh?: string;
   /** Ordered [tag, binaryWeight] pairs preserved from RePoE spawn_weights. */
   readonly spawnWeights: readonly (readonly [string, number])[];
+  /** Bloodvials that can grant this modifier when domain === 'bloodmarked'. */
+  readonly bloodvials?: readonly BloodvialId[];
 }
 
 export interface CurrencyMeta {
@@ -311,6 +461,8 @@ export interface WeaponDataset {
     readonly omens: readonly CurrencyMeta[];
     readonly fracture: readonly CurrencyMeta[];
     readonly desecrate: readonly CurrencyMeta[];
+    readonly forgemark: readonly CurrencyMeta[];
+    readonly bloodmark: readonly CurrencyMeta[];
   };
 }
 
@@ -355,6 +507,8 @@ export interface ResolvedWeaponPool {
   readonly suffixes: readonly ResolvedMod[];
   readonly desecratedPrefixes: readonly ResolvedMod[];
   readonly desecratedSuffixes: readonly ResolvedMod[];
+  /** Granted exclusively by Bloodvials (domain === 'bloodmarked', suffix only). */
+  readonly bloodmarkedSuffixes: readonly ResolvedMod[];
   /** Added by Perfect essences only; weight 0 because they never roll. */
   readonly essenceMods: readonly ResolvedMod[];
 }
@@ -380,6 +534,8 @@ export interface CraftingTargetSpec {
   readonly minReq: number;
   /** Modifier that only a Perfect essence can add. */
   readonly isEssenceOnly?: boolean;
+  /** Modifier that only a Bloodvial can add (domain === 'bloodmarked'). */
+  readonly isBloodmarked?: boolean;
   /** null disables essences for this target; otherwise the best one is derived. */
   readonly essenceName?: string | null;
 }
@@ -404,11 +560,23 @@ export interface CraftingGoal {
   readonly magicStart?: MagicStartSpec;
 }
 
+export type LichId = 'ulaman' | 'amanamu' | 'kurgal';
+
+export function lichOfModId(id: string): LichId | null {
+  if (id.includes('Ulaman')) return 'ulaman';
+  if (id.includes('Amanamu')) return 'amanamu';
+  if (id.includes('Kurgal')) return 'kurgal';
+  return null;
+}
+
 export interface ResolvedTarget {
   readonly idx: number;
   readonly label: string;
   readonly side: AffixSide;
   readonly isDesecrated: boolean;
+  readonly isBloodmarked: boolean;
+  readonly bloodvial: CurrencyMeta | null;
+  readonly lich: LichId | null;
   readonly essence: EssenceOption | null;
   readonly matchingMods: readonly ResolvedMod[];
   readonly matchingIds: ReadonlySet<string>;
@@ -431,8 +599,10 @@ export interface LevelCState {
   readonly blk: number;
   /** -1 = none, 0..n-1 = target idx, 100/101 = high junk P/S, 103/104 = low junk P/S, 102 = junk that shuts a target out (dead item) */
   readonly fracId: number;
-  /** 0 = none, 1 = targetP, 2 = targetS, 3+ = abyss junk, see `desJunkOf` */
+  /** 0 = none, 1 = targetP, 2 = targetS, 3..30 = abyss junk, see `desJunkOf` */
   readonly desSlot: number;
+  /** -1 = none, 0..n-1 = target idx added via Essence (crafted modifier cap = 1) */
+  readonly craftedId: number;
 }
 
 export interface ActionTransitionOutcome {
@@ -452,4 +622,6 @@ export const ALL_MECHANISMS_ENABLED: Readonly<Record<MechanismId, boolean>> = {
   omens: true,
   fracture: true,
   desecration: true,
+  forgemark: true,
+  bloodmark: true,
 };

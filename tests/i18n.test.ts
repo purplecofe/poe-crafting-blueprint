@@ -3,7 +3,7 @@ import path from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { WEAPON_ESSENCES } from '../src/data/essences';
-import { ABYSS_BONES, getItemProfile, type MacroCategory } from '../src/data/types';
+import { ABYSS_BONES, BLOODVIALS, FORGEMARK_FAMILIES, getItemProfile, type MacroCategory } from '../src/data/types';
 import { errorDetail, type ErrorDetail } from '../src/errors';
 import { WORDS } from '../src/i18n';
 import { faqPathFor, pathFor, pickLocale, type Locale } from '../src/i18n/locale';
@@ -24,7 +24,7 @@ const kindsOf = (baseId: string) => kindsFor(dataset, baseId, 82);
 const goals = (['weapon', 'armour', 'offhand', 'accessory', 'jewel'] satisfies MacroCategory[]).map((macro) => {
   const base = basesByClass.find((b) => getItemProfile(b.itemClass).macro === macro)!;
   const chosen: AffixKind[] = [];
-  for (const source of ['roll', 'abyss', 'essence'] as const) {
+  for (const source of ['roll', 'abyss', 'essence', 'bloodmark'] as const) {
     const next = kindsOf(base.id).find((k) => k.source === source && !clashWith(k, chosen, getItemProfile(base.itemClass)));
     if (next) chosen.push(next);
   }
@@ -72,7 +72,13 @@ describe('both languages describe the same route', () => {
   it('names materials as the game data does', () => {
     const official = new Map(Object.values(dataset.currencies).flat().map((c) => [c.name, c.nameZh]));
     expect(materials.size).toBeGreaterThan(5);
-    for (const x of [...materials.values(), ...Object.values(ABYSS_BONES), ...WEAPON_ESSENCES]) {
+    for (const x of [
+      ...materials.values(),
+      ...Object.values(ABYSS_BONES),
+      ...WEAPON_ESSENCES,
+      ...Object.values(FORGEMARK_FAMILIES).flatMap((f) => Object.values(f).filter((s) => s !== undefined)),
+      ...Object.values(BLOODVIALS),
+    ]) {
       expect(official.get(x.name), x.name).toBe(x.nameZh);
     }
   });
@@ -83,7 +89,7 @@ describe('both languages describe the same route', () => {
       { type: 'lockedBlocker' },
       { type: 'lockedTarget', target: 0 },
       { type: 'gainedAndLost', gained: [0, 1], lost: [2] },
-      ...(['roll', 'essence', 'abyss'] as const).flatMap((via) =>
+      ...(['roll', 'essence', 'abyss', 'forgemark', 'bloodmark'] as const).flatMap((via) =>
         [null, ...sides].map((replaced) => ({ type: 'gained' as const, via, gained: [0], replaced }))
       ),
       { type: 'lostToBlocker', lost: [0] },

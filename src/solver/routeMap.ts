@@ -30,7 +30,7 @@ export interface RouteMaterial {
 
 /** Targets are referred to by their index in the solved goal. */
 export type RouteSlot =
-  | { readonly kind: 'hit' | 'locked' | 'blocker'; readonly target: number }
+  | { readonly kind: 'hit' | 'locked' | 'blocker'; readonly target: number; readonly crafted?: boolean }
   | { readonly kind: 'junk' | 'lockedJunk' | 'empty'; readonly side: AffixSide }
   | { readonly kind: 'abyssJunk'; readonly blocks: number | null };
 
@@ -41,7 +41,7 @@ export type OutcomeText =
   | { readonly type: 'gainedAndLost'; readonly gained: readonly number[]; readonly lost: readonly number[] }
   | {
       readonly type: 'gained';
-      readonly via: 'roll' | 'essence' | 'abyss';
+      readonly via: 'roll' | 'essence' | 'abyss' | 'forgemark' | 'bloodmark';
       readonly gained: readonly number[];
       readonly replaced: AffixSide | null;
     }
@@ -124,6 +124,8 @@ const omen = (name: string, nameZh: string, iconPath: string): RouteMaterial => 
   iconPath,
 });
 const OMEN: Readonly<Partial<Record<StepId, RouteMaterial>>> = {
+  OMEN_SINISTRAL_CORONATION_REGAL: omen('Sinistral Coronation', '左旋加冕', ICON.omen_sinistral_coronation),
+  OMEN_DEXTRAL_CORONATION_REGAL: omen('Dextral Coronation', '右旋加冕', ICON.omen_dextral_coronation),
   OMEN_SINISTRAL_EXALT: omen('Sinistral Exaltation', '左旋提升', ICON.omen_sinistral_exalt),
   OMEN_DEXTRAL_EXALT: omen('Dextral Exaltation', '右旋提升', ICON.omen_dextral_exalt),
   OMEN_SINISTRAL_ERASURE_CHAOS: omen('Sinistral Erasure', '左旋抹除', ICON.omen_sinistral_erasure),
@@ -135,6 +137,11 @@ const OMEN: Readonly<Partial<Record<StepId, RouteMaterial>>> = {
   ESSENCE_SINISTRAL_CRYST: omen('Sinistral Crystallisation', '左旋結晶', ICON.omen_sinistral_cryst),
   ESSENCE_DEXTRAL_CRYST: omen('Dextral Crystallisation', '右旋結晶', ICON.omen_dextral_cryst),
 };
+const LICH_OMEN = {
+  ulaman: omen('the Sovereign', '領主', ICON.omen_sovereign),
+  amanamu: omen('the Liege', '諸侯', ICON.omen_liege),
+  kurgal: omen('the Blackblooded', '黑血者', ICON.omen_blackblooded),
+} as const;
 const NECROMANCY = {
   P: omen('Sinistral Necromancy', '左旋死靈術', ICON.omen_sinistral_necromancy),
   S: omen('Dextral Necromancy', '右旋死靈術', ICON.omen_dextral_necromancy),
@@ -159,9 +166,17 @@ export function actionMaterials(
   const { targetIdx, family, tier } = parseAction(action);
   const omenUsed = OMEN[base];
   const lead = omenUsed ? [omenUsed] : [];
+  if (family === 'forgemark') {
+    const spec = ctx.profile.forgemark[tier];
+    return spec ? [{ name: spec.name, nameZh: spec.nameZh, iconPath: spec.iconPath }] : [];
+  }
   if (family) {
     const name = TIER_PREFIX_EN[tier] + ORB_BASE_EN[family];
     return [...lead, { name, nameZh: TIER_PREFIX_ZH[tier] + ORB_BASE_ZH[family], iconPath: ICON[family] }];
+  }
+  if (base === 'BLOODMARK') {
+    const vial = ctx.targets[targetIdx].bloodvial;
+    if (vial) return [{ name: vial.name, nameZh: vial.nameZh, iconPath: vial.iconPath }];
   }
   if (base === 'FRACTURE') return [{ name: 'Fracturing Orb', nameZh: '破裂石', iconPath: ICON.fracture }];
   if (base.endsWith('ANNUL')) return [...lead, ANNUL];
@@ -171,9 +186,14 @@ export function actionMaterials(
   }
   if (base.startsWith('DESECRATE')) {
     const c = getStateCountsC(st, ctx.targets);
+    const side = ctx.targets[targetIdx].side;
     const out: RouteMaterial[] = [];
-    // With both sides open the bone picks a side at random unless an omen fixes it.
-    if (c.p < ctx.maxP && c.s < ctx.maxS) out.push(NECROMANCY[ctx.targets[targetIdx].side]);
+    // Necromancy is needed unless the other side is the only full side forcing the bone onto `side`.
+    const sideFull = side === 'P' ? c.p >= ctx.maxP : c.s >= ctx.maxS;
+    const otherFull = side === 'P' ? c.s >= ctx.maxS : c.p >= ctx.maxP;
+    if (!otherFull || sideFull) out.push(NECROMANCY[side]);
+    const lich = base.includes('_LICH') ? ctx.targets[targetIdx].lich : null;
+    if (lich) out.push(LICH_OMEN[lich]);
     if (base.endsWith('ECHOES')) out.push(omen('Abyssal Echoes', '深淵迴響', ICON.omen_abyssal_echoes));
     const { name, nameZh, iconPath } = ctx.profile.abyssBone;
     out.push({ name, nameZh, iconPath });
@@ -187,7 +207,12 @@ function boardOf(st: LevelCState, ctx: ResolvedGoalContext): RouteBoard {
     const out: RouteSlot[] = [];
     for (const t of ctx.targets) {
       if (t.side !== s || (st.mask & (1 << t.idx)) === 0) continue;
-      out.push({ kind: st.fracId === t.idx ? 'locked' : 'hit', target: t.idx });
+      const crafted = st.craftedId === t.idx && t.essence?.tier !== 'perfect' ? true : undefined;
+      out.push({
+        kind: st.fracId === t.idx ? 'locked' : 'hit',
+        target: t.idx,
+        ...(crafted ? { crafted } : {}),
+      });
     }
     let junk = s === 'P' ? st.lowP + st.highP : st.lowS + st.highS;
     for (const t of ctx.targets) {
@@ -220,7 +245,16 @@ function lowJunkHint(counts: readonly number[], ctx: ResolvedGoalContext): LowJu
 }
 
 const lookOf = (st: LevelCState) =>
-  [st.rarity, st.mask, st.lowP + st.highP, st.lowS + st.highS, st.blk, fracJunkOf(st.fracId)?.side ?? st.fracId, st.desSlot].join('.');
+  [
+    st.rarity,
+    st.mask,
+    st.lowP + st.highP,
+    st.lowS + st.highS,
+    st.blk,
+    fracJunkOf(st.fracId)?.side ?? st.fracId,
+    st.desSlot < 3 ? st.desSlot : st.desSlot & ~1,
+    st.craftedId,
+  ].join('.');
 
 function outcomeOf(
   base: StepId,
@@ -231,6 +265,11 @@ function outcomeOf(
   const targetsIn = (bits: number) => ctx.targets.filter((t) => bits & (1 << t.idx)).map((t) => t.idx);
   if (to.fracId === FRAC_DEAD) return { text: { type: 'lockedBlocker' }, tone: 'loss' };
   if (from.fracId === -1 && to.fracId !== -1) {
+    if (to.fracId < 100 && (base === 'FORGEMARK_P' || base === 'FORGEMARK_S' || base === 'BLOODMARK')) {
+      const via = base === 'BLOODMARK' ? 'bloodmark' : 'forgemark';
+      const replaced: AffixSide = base === 'FORGEMARK_P' ? 'P' : 'S';
+      return { text: { type: 'gained', via, gained: [to.fracId], replaced }, tone: 'good' };
+    }
     return to.fracId < 100
       ? { text: { type: 'lockedTarget', target: to.fracId }, tone: 'good' }
       : { text: { type: 'lockedJunk', side: fracJunkOf(to.fracId)?.side ?? 'S' }, tone: 'loss' };

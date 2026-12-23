@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { CURRENCY_ICON_PATHS } from './data/assets';
 import { parseWeaponDataset } from './data/loader';
 import {
+  BLOODVIALS,
   canStartFromMagic,
   CURRENCY_TIER_ORDER,
   getItemProfile,
@@ -45,8 +46,8 @@ const DEFENCE_ORDER: readonly DefenceArchetype[] = [
   'str_dex_int',
 ];
 
-/** Desecration is missing because its bone depends on the item. */
-const METHOD_ICONS: Readonly<Record<Exclude<MechanismId, 'desecration'>, string>> = {
+/** Dynamic icons (desecration, forgemark, bloodmark) come from the item profile. */
+const METHOD_ICONS: Readonly<Partial<Record<MechanismId, string>>> = {
   essences: CURRENCY_ICON_PATHS.essence_haste,
   omens: CURRENCY_ICON_PATHS.omen_sinistral_exalt,
   fracture: CURRENCY_ICON_PATHS.fracture,
@@ -173,8 +174,11 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     if (clash?.code === 'sideFull') return m.sideFull(clash.side);
     if (clash?.code === 'sameGroup') return m.sameGroup(clash.other.label[locale]);
     if (clash?.code === 'oneAbyss') return m.oneAbyss;
+    if (clash?.code === 'oneEssence') return m.oneEssence;
+    if (clash?.code === 'oneBloodmark') return m.oneBloodmark;
     if (k.source === 'abyss' && !mechs.desecration) return m.methodOff('desecration');
     if (k.source === 'essence' && !mechs.essences) return m.methodOff('essences');
+    if (k.source === 'bloodmark' && !mechs.bloodmark) return m.methodOff('bloodmark');
     return null;
   };
   const noteText = (n: PlanNote): string => {
@@ -334,7 +338,8 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   const macroClasses = data.weaponClasses.filter(
     (c) => getItemProfile(c).macro === macro && data.bases.some((b) => b.itemClass === c)
   );
-  const canUse = (method: MechanismId) => method !== 'essences' || profile.allowEssences;
+  const canUse = (method: MechanismId) =>
+    method === 'essences' ? profile.allowEssences : method === 'bloodmark' ? profile.allowBloodmark : true;
   const off = OPTIONAL_MECHANISMS.filter((k) => !mechs[k] && canUse(k));
 
   const sideBranch = (side: AffixSide) => {
@@ -560,18 +565,26 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                       <div>
                         {OPTIONAL_MECHANISMS.map((method) => {
                           const disabled = !canUse(method);
-                          const shownIcon = method === 'desecration' ? profile.abyssBone.iconPath : METHOD_ICONS[method];
+                          const whyDisabled = method === 'bloodmark' ? m.noBloodmarkOnJewels : m.noEssenceOnJewels;
+                          const shownIcon =
+                            method === 'desecration'
+                              ? profile.abyssBone.iconPath
+                              : method === 'forgemark'
+                                ? (profile.forgemark.perfect ?? profile.forgemark.normal)!.iconPath
+                                : method === 'bloodmark'
+                                  ? (profile.defaultBloodvial ? BLOODVIALS[profile.defaultBloodvial] : BLOODVIALS.komaki).iconPath
+                                  : METHOD_ICONS[method]!;
                           return (
                             <button
                               key={method}
                               disabled={disabled}
-                              title={disabled ? m.noEssenceOnJewels : undefined}
+                              title={disabled ? whyDisabled : undefined}
                               aria-pressed={disabled ? false : mechs[method]}
                               onClick={() => setMechs({ ...mechs, [method]: !mechs[method] })}
                             >
                               <Img path={shownIcon} />
                               {m.methods[method]}
-                              {disabled && <small>{m.noEssenceOnJewels}</small>}
+                              {disabled && <small>{whyDisabled}</small>}
                             </button>
                           );
                         })}

@@ -17,6 +17,8 @@ const steps: Readonly<Record<StepId, readonly [name: string, why: string]>> = {
   NEW_BASE_TRANSMUTE: ['Transmute a base', 'Gives a white base one random modifier. What you get decides the next move.'],
   AUGMENT: ['Augment', 'Adds one more modifier to a Magic item, on a side that still has room.'],
   REGAL: ['Regal', 'Turns the Magic item Rare. It keeps its modifiers and gains a random one.'],
+  OMEN_SINISTRAL_CORONATION_REGAL: ['Regal a prefix', 'The omen makes sure this Regal Orb adds a prefix.'],
+  OMEN_DEXTRAL_CORONATION_REGAL: ['Regal a suffix', 'The omen makes sure this Regal Orb adds a suffix.'],
   EXALT: ['Exalt', 'Adds one random modifier, prefix or suffix.'],
   OMEN_SINISTRAL_EXALT: ['Exalt a prefix', 'The omen makes sure this adds a prefix.'],
   OMEN_DEXTRAL_EXALT: ['Exalt a suffix', 'The omen makes sure this adds a suffix.'],
@@ -29,6 +31,9 @@ const steps: Readonly<Record<StepId, readonly [name: string, why: string]>> = {
   OMEN_DEXTRAL_ANNUL: ['Annul a suffix', 'Only removes a suffix. Prefixes are safe.'],
   OMEN_LIGHT_ANNUL: ['Annul the desecrated modifier', 'Only removes the desecrated modifier. The rest are safe.'],
   FRACTURE: ['Fracture', 'Locks one random modifier for good. If it picks the right one, you can never lose it.'],
+  FORGEMARK_P: ['Forgemark a prefix', 'Sacrifices a junk prefix to roll and lock a new prefix, keeping the rarity.'],
+  FORGEMARK_S: ['Forgemark a suffix', 'Sacrifices a junk suffix to roll and lock a new suffix, keeping the rarity.'],
+  BLOODMARK: ['Bloodmark a suffix', 'Sacrifices a junk suffix to roll and lock a Bloodvial suffix, keeping the rarity.'],
   ESSENCE_REGAL: ['Use an essence', 'Turns the Magic item Rare with a guaranteed modifier. !It does not work on Rare items.!'],
   ESSENCE_PERFECT: ['Use a Perfect Essence', 'Swaps a random modifier for a guaranteed one. Rare items only.'],
   ESSENCE_SINISTRAL_CRYST: ['Essence over a prefix', 'The omen makes the Perfect Essence remove only a prefix.'],
@@ -37,6 +42,10 @@ const steps: Readonly<Record<StepId, readonly [name: string, why: string]>> = {
   DESECRATE_DEXTRAL: ['Desecrate a suffix', 'Reveals three modifiers to choose from. Yours may be one of them.'],
   DESECRATE_SINISTRAL_ECHOES: ['Desecrate a prefix', 'Reveals three modifiers. If yours is missing, reroll them once.'],
   DESECRATE_DEXTRAL_ECHOES: ['Desecrate a suffix', 'Reveals three modifiers. If yours is missing, reroll them once.'],
+  DESECRATE_SINISTRAL_LICH: ['Desecrate a Lich prefix', 'The omen guarantees the first choice is from the target Lich.'],
+  DESECRATE_DEXTRAL_LICH: ['Desecrate a Lich suffix', 'The omen guarantees the first choice is from the target Lich.'],
+  DESECRATE_SINISTRAL_LICH_ECHOES: ['Desecrate a Lich prefix', 'Guarantees the target Lich on the first choice, with one reroll.'],
+  DESECRATE_DEXTRAL_LICH_ECHOES: ['Desecrate a Lich suffix', 'Guarantees the target Lich on the first choice, with one reroll.'],
 };
 
 function outcome(o: OutcomeText, name: TargetName): string {
@@ -47,7 +56,7 @@ function outcome(o: OutcomeText, name: TargetName): string {
     case 'lockedJunk': return `Locked a junk ${SIDE[o.side]}`;
     case 'gainedAndLost': return `Hit ${names(o.gained)}, but lost ${names(o.lost)}`;
     case 'gained': {
-      const verb = { roll: 'Hit', essence: 'Guaranteed', abyss: 'Revealed' }[o.via];
+      const verb = { roll: 'Hit', essence: 'Guaranteed', abyss: 'Revealed', forgemark: 'Forgemarked', bloodmark: 'Bloodmarked' }[o.via];
       return `${verb} ${names(o.gained)}${o.replaced ? `, replacing a junk ${SIDE[o.replaced]}` : ''}`;
     }
     case 'lostToBlocker': return `Lost ${names(o.lost)} and rolled a related modifier that does not count`;
@@ -122,9 +131,11 @@ const methods: Readonly<Record<Method, string>> = {
   omens: 'Omens',
   fracture: 'Fracturing Orb',
   desecration: 'Desecration',
+  forgemark: 'Forgemarks',
+  bloodmark: 'Bloodmarks',
 };
 const orbTiers: Readonly<Record<CurrencyTier, string>> = { normal: 'Normal', greater: 'Greater', perfect: 'Perfect' };
-const sources: Readonly<Record<AffixSource, string>> = { roll: 'Rolled', essence: 'Perfect Essence', abyss: 'Desecrated' };
+const sources: Readonly<Record<AffixSource, string>> = { roll: 'Rolled', essence: 'Perfect Essence', abyss: 'Desecrated', bloodmark: 'Bloodmark' };
 
 export const en: Messages = {
   title: 'PoE Blueprint | PoE2 Crafting Route Planner',
@@ -192,6 +203,8 @@ export const en: Messages = {
   sideFull: (side) => `No open ${SIDE[side]}`,
   sameGroup: (other) => `Cannot be combined with ${other}`,
   oneAbyss: 'Only one desecrated modifier per item',
+  oneEssence: 'Only one Perfect Essence modifier per item',
+  oneBloodmark: 'Only one Bloodmark modifier per item',
   methodOff: (method) => `${methods[method]} turned off`,
   baseGone: 'The base in this link was not found. Pick another one.',
   affixesLost: (n) => `Removed ${count(n, 'modifier')} from the link that this base cannot have`,
@@ -211,6 +224,7 @@ export const en: Messages = {
   everythingAllowed: 'All allowed',
   without: (off) => `No ${or.format(off.map((m) => methods[m]))}`,
   noEssenceOnJewels: 'Essences do not work on jewels',
+  noBloodmarkOnJewels: 'Bloodmarks do not work on jewels',
   highestOrb: 'Best orbs to use',
   itemLevel: 'Item Level',
 
@@ -309,7 +323,7 @@ export const en: Messages = {
         ),
         limits: faq(
           'What if I do not want to use some currency?',
-          'Open "Methods" to turn off Essences, Omens, the Fracturing Orb or Desecration, or to limit orbs to Normal, Greater or Perfect. The route updates after each change.'
+          'Open "Methods" to turn off Essences, Omens, the Fracturing Orb, Desecration, Forgemarks or Bloodmarks, or to limit orbs to Normal, Greater or Perfect. The route updates after each change.'
         ),
         follow: faq(
           'What does "Follow along" do?',
@@ -346,14 +360,9 @@ export const en: Messages = {
       columns: { what: 'Item', why: 'Reason', instead: 'What you can do now' },
       rows: {
         forgemarks: {
-          what: 'Forgemarks (Crimson Iron, Scarlet Hide and similar)',
-          why: 'Not supported at all. This is new this league, and neither the marks nor reforging are built in.',
-          instead: 'Routes never include them or count them, so you have to judge for yourself.',
-        },
-        bloodvials: {
-          what: 'Bloodmarks (Bloodvials)',
-          why: 'Not supported at all. This is new this league, and neither the rules nor the special modifiers are built in.',
-          instead: 'As with Forgemarks, you have to judge for yourself.',
+          what: 'Forgemarks (low-level threads and mark stacking)',
+          why: 'Single-mark reforging is supported. Sanguar Thread upgrades for item level 35 and below, and stacking multiple Forgemarks before one reforge, are not modeled yet.',
+          instead: 'Routes include single Forgemarks directly. Judge multi-mark stacking for yourself.',
         },
         modifierRunes: {
           what: "Runes that change modifiers (Kolr's Hunt and similar)",

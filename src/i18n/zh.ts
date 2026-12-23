@@ -21,6 +21,8 @@ const steps: Readonly<Record<StepId, readonly [name: string, why: string]>> = {
   NEW_BASE_TRANSMUTE: ['點蛻變', '白底隨機出一條詞，出什麼決定下一手。'],
   AUGMENT: ['補增幅', '幫藍裝再補一條詞，補在還有空位的那一側。'],
   REGAL: ['點富豪', '藍裝變黃裝，原本的詞留著，再隨機多一條。'],
+  OMEN_SINISTRAL_CORONATION_REGAL: ['富豪補前綴', '預兆保證這手富豪只補前綴。'],
+  OMEN_DEXTRAL_CORONATION_REGAL: ['富豪補後綴', '預兆保證這手富豪只補後綴。'],
   EXALT: ['丟崇高', '隨機補一條詞，前後綴都可能。'],
   OMEN_SINISTRAL_EXALT: ['補前綴', '預兆保證這手只補前綴。'],
   OMEN_DEXTRAL_EXALT: ['補後綴', '預兆保證這手只補後綴。'],
@@ -33,6 +35,9 @@ const steps: Readonly<Record<StepId, readonly [name: string, why: string]>> = {
   OMEN_DEXTRAL_ANNUL: ['拔後綴', '只拿掉一條後綴，前綴不動。'],
   OMEN_LIGHT_ANNUL: ['清掉深淵詞', '只拿掉深淵詞，其他詞都不動。'],
   FRACTURE: ['上破裂', '隨機鎖死一條詞。鎖對了，後面怎麼洗都不會丟。'],
+  FORGEMARK_P: ['標記鎖前綴', '犧牲一條前綴雜詞，重骰並永久鎖死新前綴，裝備稀有度不變。'],
+  FORGEMARK_S: ['標記鎖後綴', '犧牲一條後綴雜詞，重骰並永久鎖死新後綴，裝備稀有度不變。'],
+  BLOODMARK: ['上血瓶標記', '犧牲一條後綴雜詞，從血瓶專屬池抽一條後綴並永久鎖死。'],
   ESSENCE_REGAL: ['上精髓', '藍裝變黃裝，而且必定拿到指定的詞。!黃裝點不下去。!'],
   ESSENCE_PERFECT: ['上完美精髓', '隨機拿掉一條詞，換成指定的詞。只能點黃裝。'],
   ESSENCE_SINISTRAL_CRYST: ['精髓換前綴', '預兆讓完美精髓只拿掉前綴。'],
@@ -41,6 +46,10 @@ const steps: Readonly<Record<StepId, readonly [name: string, why: string]>> = {
   DESECRATE_DEXTRAL: ['揭深淵後綴', '三選一，看有沒有要的詞。'],
   DESECRATE_SINISTRAL_ECHOES: ['揭深淵前綴', '三選一沒中，可以再重抽一次。'],
   DESECRATE_DEXTRAL_ECHOES: ['揭深淵後綴', '三選一沒中，可以再重抽一次。'],
+  DESECRATE_SINISTRAL_LICH: ['揭氏族深淵前綴', '氏族預兆保證第一項出現該氏族的詞。'],
+  DESECRATE_DEXTRAL_LICH: ['揭氏族深淵後綴', '氏族預兆保證第一項出現該氏族的詞。'],
+  DESECRATE_SINISTRAL_LICH_ECHOES: ['揭氏族深淵前綴', '保證第一項是該氏族的詞，沒中還能重抽一次。'],
+  DESECRATE_DEXTRAL_LICH_ECHOES: ['揭氏族深淵後綴', '保證第一項是該氏族的詞，沒中還能重抽一次。'],
 };
 
 function outcome(o: OutcomeText, name: TargetName): string {
@@ -51,7 +60,7 @@ function outcome(o: OutcomeText, name: TargetName): string {
     case 'lockedJunk': return `鎖到沒用的${SIDE[o.side]}`;
     case 'gainedAndLost': return `出 ${names(o.gained)}，但洗掉 ${names(o.lost)}`;
     case 'gained': {
-      const verb = { roll: '出', essence: '必定拿到', abyss: '揭到' }[o.via];
+      const verb = { roll: '出', essence: '必定拿到', abyss: '揭到', forgemark: '標記鎖出', bloodmark: '血瓶鎖出' }[o.via];
       return `${verb} ${names(o.gained)}${o.replaced ? `，換掉一條${SIDE[o.replaced]}雜詞` : ''}`;
     }
     case 'lostToBlocker': return `洗掉 ${names(o.lost)}，補回一條同類但不合格的詞`;
@@ -124,9 +133,11 @@ const methods: Readonly<Record<Method, string>> = {
   omens: '預兆',
   fracture: '破裂石',
   desecration: '深淵揭示',
+  forgemark: '熔爐標記',
+  bloodmark: '鮮血標記',
 };
 const orbTiers: Readonly<Record<CurrencyTier, string>> = { normal: '一般', greater: '高階', perfect: '完美' };
-const sources: Readonly<Record<AffixSource, string>> = { roll: '一般', essence: '完美精髓', abyss: '深淵' };
+const sources: Readonly<Record<AffixSource, string>> = { roll: '一般', essence: '完美精髓', abyss: '深淵', bloodmark: '鮮血標記' };
 
 /** One paragraph of an answer: plain text, text around a link, or the colour legend. */
 export type FaqPart =
@@ -205,6 +216,8 @@ export const zh = {
   sideFull: (side: AffixSide) => `${SIDE[side]}已滿`,
   sameGroup: (other: string) => `和「${other}」不能並存`,
   oneAbyss: '一件只能有一條深淵詞',
+  oneEssence: '一件只能有一條完美精髓詞',
+  oneBloodmark: '一件只能有一條鮮血標記詞',
   methodOff: (method: Method) => `${methods[method]}已關閉`,
   baseGone: '找不到連結裡的底子，請重新選一個。',
   affixesLost: (count: number) => `連結裡有 ${count} 條詞綴不能用在這個底子上，已經拿掉`,
@@ -224,6 +237,7 @@ export const zh = {
   everythingAllowed: '全部可用',
   without: (off: readonly Method[]) => `不用${list(off.map((m) => methods[m]))}`,
   noEssenceOnJewels: '珠寶不適用精髓',
+  noBloodmarkOnJewels: '珠寶不適用鮮血標記',
   highestOrb: '通貨最高用到',
   itemLevel: '物品等級',
 
@@ -324,7 +338,7 @@ export const zh = {
         ),
         limits: faq(
           '不想用某些通貨怎麼辦？',
-          '點「做法」，可以關掉精髓、預兆、破裂石和深淵揭示，也可以限制通貨最高用到一般、高階或完美。改完會重新算。'
+          '點「做法」，可以關掉精髓、預兆、破裂石、深淵揭示、熔爐標記和鮮血標記，也可以限制通貨最高用到一般、高階或完美。改完會重新算。'
         ),
         follow: faq(
           '「跟著做」是什麼？',
@@ -361,14 +375,9 @@ export const zh = {
       columns: { what: '項目', why: '原因', instead: '現在可以怎麼做' },
       rows: {
         forgemarks: {
-          what: '熔爐標記（腥紅鐵錠、鮮紅皮革等）',
-          why: '完全不支援。這是本季新機制，標記和重鑄的規則都還沒寫進來。',
-          instead: '做法裡不會出現，也不會算進手數，要用只能自己判斷。',
-        },
-        bloodvials: {
-          what: '鮮血標記（各種血瓶）',
-          why: '完全不支援。這是本季新機制，規則和血瓶專屬的詞都還沒加進來。',
-          instead: '和熔爐標記一樣，只能自己判斷。',
+          what: '熔爐標記（低等線材與多標記疊加）',
+          why: '已支援單顆熔爐標記重鑄並鎖定詞綴。低於 35 等的桑古亞線材升級，以及重鑄前一次疊加多個標記，暫時還沒納入模型。',
+          instead: '單顆標記會直接排進路線，多標記疊加請自行判斷。',
         },
         modifierRunes: {
           what: '會改變詞綴的符文（克洛爾的狩獵等）',
