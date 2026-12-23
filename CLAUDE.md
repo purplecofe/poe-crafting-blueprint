@@ -1,6 +1,6 @@
 # PoE2 Crafting Route Planner
 
-Client-only React 19 + Vite app. The player picks a Path of Exile 2 weapon base, item level, target affixes and allowed methods; a web worker solves the crafting process as an MDP and the UI draws the optimal policy as a mind map (steps, odds, shopping list).
+React 19 + Vite app; everything but short links runs in the browser. The player picks a Path of Exile 2 weapon base, item level, target affixes and allowed methods; a web worker solves the crafting process as an MDP and the UI draws the optimal policy as a mind map (steps, odds, shopping list).
 
 The objective is the expected number of **actions** (currency uses), not market cost. There is no price data.
 
@@ -62,6 +62,7 @@ Action names are strings: `CHAOS`, `CHAOS_PERFECT` (orb tier suffix), `ESSENCE_R
 - Data, rules, solver and worker never produce sentences. `routeMap.ts` returns `OutcomeText`/`RouteSlot`/`StepId`, errors are `AppError` codes (`errors.ts`), and targets are referred to by index. Ids and affix keys contain no display text. A language switch must not start a worker.
 - Game names and modifier text are stored as pairs in the data (`name`/`nameZh`, `text`/`textZh`, `implicitEn`/`implicitZh`). Take English from RePoE or poe2db.tw/us, never by translating.
 - `/` is the Chinese page and `/en/` the English one (`en/index.html`); keep their meta tags in step. The FAQ (`src/faq.tsx`, `ui/faq.tsx`) has its own pair, `/faq/` and `/en/faq/`; update its text when a feature it calls missing is added. `i18n/locale.ts` picks the language: saved choice, then `/en/`, then the browser. Copied links always use `/`, so they open in the recipient's language.
+- "Copy link" sends the plan fragment to `functions/s/` (Pages Functions + D1), which stores it under a short code and redirects `/s/<code>` to `/#<plan>`. It copies the full link when that fails, as it does under `npm run dev`. A new `planToHash` parameter must be added to `PLAN` in `functions/s/index.ts`, or every plan that uses it falls back.
 - Loading, error and 404 screens share `ui/blueprint.svg` and `styles/status.css`. `vite.config.ts` inlines both into every page, because they must work when nothing under `/assets/` loads. The `#boot` markup in the HTML files must match `ui/status.tsx`; `bootGuard.js` fills in its texts. The loading state stays hidden for its first 400 ms, so that a fast load never flashes it; error states show at once. Run `npm run check:loading` after changing any of this.
 - Route text uses `[currency] {modifier} !warning!` markup, parsed in `ui/nodes.tsx`.
 - `ui/canvas.ts` draws wires from the DOM shape `.row > .n-wrap > .n` and `.row > .kids`; keep that structure. The first camera placement runs in a layout effect without the glide; later or animated, the page visibly jumps in from the left (`npm run check:loading`). At 760px and below the same DOM becomes a plain scrolling outline.

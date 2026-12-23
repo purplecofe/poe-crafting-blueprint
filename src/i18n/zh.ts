@@ -286,6 +286,7 @@ export const zh = {
   copied: '已複製',
   copyLink: '複製連結',
   linkCopied: '已複製連結',
+  fullLinkCopied: '暫時無法產生短網址，已複製完整連結。',
   copyBlocked: '瀏覽器不允許複製，請直接複製網址列的網址。',
   menu: '選單',
   undo: '復原',
@@ -425,7 +426,7 @@ export const zh = {
     share: {
       title: '保存和回報',
       items: {
-        save: faq('怎麼保存或分享做法？', '你的選擇都存在網址裡。按「複製連結」，加到書籤或傳給別人，打開就是同一份做法。'),
+        save: faq('怎麼保存或分享做法？', '你的選擇都存在網址列的網址裡，加到書籤就能保存。按「複製連結」會把這些選擇存到本站，換成一個短網址；傳給別人，打開就是同一份做法。'),
         report: faq('發現錯誤要去哪裡說？', {
           before: '詞綴翻譯、權重或做裝規則有錯，請到 ',
           link: 'issues',
