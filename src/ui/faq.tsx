@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useState } from 'react';
 import { isoDateOf } from '../data/loader';
 import { LocaleProvider, WORDS, useWords } from '../i18n';
 import { faqPathFor, HTML_LANG, initialLocale, pathFor, saveLocale } from '../i18n/locale';
-import type { FaqItem, FaqPart } from '../i18n/zh';
+import type { FaqItem, FaqPart, FaqTable } from '../i18n/zh';
 import { rememberedPlan } from './planLink';
 import { LanguageButton } from './topbar';
 
@@ -87,20 +87,7 @@ function Faq() {
         {section('accuracy', accuracy.title, accuracy.items)}
         <section id="missing">
           <h2>{missing.title}</h2>
-          <table>
-            <thead>
-              <tr>{Object.entries(missing.columns).map(([key, name]) => <th key={key} scope="col">{name}</th>)}</tr>
-            </thead>
-            <tbody>
-              {Object.entries(missing.rows).map(([key, { what, why, instead }]) => (
-                <tr key={key}>
-                  <th scope="row">{what}</th>
-                  <td data-label={missing.columns.why}>{why}</td>
-                  <td data-label={missing.columns.instead}>{instead}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <Table table={missing} />
         </section>
         {section('share', share.title, share.items)}
         <footer id="data" className="data-foot">
@@ -114,6 +101,25 @@ function Faq() {
   );
 }
 
+function Table({ table }: { table: FaqTable }) {
+  const [[head], ...cells] = Object.entries(table.columns);
+  return (
+    <table>
+      <thead>
+        <tr>{Object.entries(table.columns).map(([key, name]) => <th key={key} scope="col">{name}</th>)}</tr>
+      </thead>
+      <tbody>
+        {Object.entries(table.rows).map(([id, row]) => (
+          <tr key={id}>
+            <th scope="row">{row[head]}</th>
+            {cells.map(([key, name]) => <td key={key} data-label={name}>{row[key]}</td>)}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 function Part({ part }: { part: FaqPart }) {
   const { m } = useWords();
   if (typeof part === 'string') return <p>{part}</p>;
@@ -121,6 +127,7 @@ function Part({ part }: { part: FaqPart }) {
     const { href, name } = LINKS[part.link];
     return <p>{part.before}<a href={href} target="_blank" rel="noreferrer">{name}</a>{part.after}</p>;
   }
+  if ('rows' in part) return <Table table={part} />;
   return (
     <ul className="colours">
       {Object.entries(m.helpColourList).map(([tone, [colour, meaning]]) => (
