@@ -315,6 +315,31 @@ export const en: Messages = {
           'What if I do not want to use some currency?',
           'Open "Methods" to turn off Essences, Omens, the Fracturing Orb or Desecration, or to limit orbs to Normal, Greater or Perfect. The route updates after each change.'
         ),
+        currencies: faq(
+          'Which currency is supported?',
+          {
+            columns: { kind: 'Type', items: 'Supported' },
+            rows: {
+              orbs: {
+                kind: 'Orbs',
+                items: 'Orb of Transmutation, Orb of Augmentation, Regal Orb, Exalted Orb, Chaos Orb, Orb of Annulment, Fracturing Orb',
+              },
+              essences: {
+                kind: 'Essences',
+                items: 'Abrasion, Alacrity, Battle, Command, Electricity, Enhancement, Flames, Grounding, Haste, Ice, Insulation, Opulence, Ruin, Seeking, Sorcery, Thawing, the Body, the Mind',
+              },
+              omens: {
+                kind: 'Omens',
+                items: 'Omen of Sinistral Exaltation, Omen of Dextral Exaltation, Omen of Sinistral Erasure, Omen of Dextral Erasure, Omen of Whittling, Omen of Sinistral Annulment, Omen of Dextral Annulment, Omen of Light, Omen of Sinistral Crystallisation, Omen of Dextral Crystallisation, Omen of Sinistral Necromancy, Omen of Dextral Necromancy, Omen of Abyssal Echoes',
+              },
+              bones: {
+                kind: 'Abyssal bones',
+                items: 'Ancient Jawbone, Ancient Rib, Ancient Collarbone, Preserved Cranium',
+              },
+            },
+          },
+          'Greater and Perfect orbs and every tier of these essences work too. Anything else not listed is not supported yet. "Missing features and limits" covers the common ones.'
+        ),
         follow: faq(
           'What does "Follow along" do?',
           'It guides you while you craft. After each use in game, pick the result you got and the view moves to the next step. Press "Back" if you picked the wrong one.'

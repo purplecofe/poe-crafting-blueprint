@@ -3,11 +3,12 @@ import path from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { WEAPON_ESSENCES } from '../src/data/essences';
-import { ABYSS_BONES, getItemProfile, type MacroCategory } from '../src/data/types';
+import { ABYSS_BONES, getItemProfile, type LevelCState, type MacroCategory } from '../src/data/types';
 import { errorDetail, type ErrorDetail } from '../src/errors';
 import { WORDS } from '../src/i18n';
 import { faqPathFor, pathFor, pickLocale, type Locale } from '../src/i18n/locale';
-import { STEP_IDS, extractRouteMap, type OutcomeText, type RouteMaterial, type RouteSlot } from '../src/solver/routeMap';
+import type { ResolvedGoalContext } from '../src/rules/transitionEngine';
+import { STEP_IDS, actionMaterials, extractRouteMap, type OutcomeText, type RouteMaterial, type RouteSlot } from '../src/solver/routeMap';
 import { clashWith, defaultMinReq, kindsFor, matchesSearch, toTarget, type AffixKind } from '../src/ui/affixes';
 import { dataset, solveGoal } from './fixtures';
 
@@ -224,6 +225,26 @@ describe('choosing a language', () => {
     expect(new Set([...ids, 'missing', 'root', 'top', 'faq']).size).toBe(ids.length + 4);
     expect(Object.keys(missing.rows)).toEqual(Object.keys(WORDS.en.m.faq.missing.rows));
     expect(JSON.stringify(WORDS.en.m.faq)).not.toMatch(CJK);
+  });
+
+  it('lists every currency a route can use in the FAQ', () => {
+    // Two open sides and a target on each, so desecration needs both Necromancy omens.
+    const ctx = {
+      targets: [{ side: 'P' }, { side: 'S' }], maxP: 3, maxS: 3, profile: getItemProfile('Bow'),
+    } as unknown as ResolvedGoalContext;
+    const st = { mask: 0, lowP: 0, highP: 0, lowS: 0, highS: 0 } as LevelCState;
+    const used = STEP_IDS
+      .flatMap((id) => [0, 1].flatMap((t) => actionMaterials(`${id}:${t}`, st, ctx)))
+      .filter((x) => x.name !== 'Essence');
+    const essences = WEAPON_ESSENCES.map((e) => ({
+      name: e.name.replace(/^.*Essence of /, ''),
+      nameZh: e.nameZh.replace(/^(低階|高階|完美)|精髓$/g, ''),
+    }));
+    const [zh, en] = LOCALES.map((l) => JSON.stringify(WORDS[l].m.faq.start.items.currencies.a));
+    for (const x of [...used, ...essences, ...Object.values(ABYSS_BONES)]) {
+      expect(zh).toContain(x.nameZh);
+      expect(en).toContain(x.name);
+    }
   });
 
   it('formats data version labels cleanly in both locales', () => {
