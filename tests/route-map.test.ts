@@ -82,6 +82,14 @@ describe('Route map built from the solved policy', () => {
         const after = s.outcomes.reduce((a, o) => a + o.prob * o.remaining, 0);
         expect((after + 1) / s.remaining).toBeCloseTo(1, 2);
       }
+      // Items that look alike share a look, or the "how many are low" hint that tells them apart goes missing.
+      const looks = new Map<string, Set<string>>();
+      for (const s of situations) {
+        const look = s.id.split('|')[0];
+        const shown = JSON.stringify([s.rarity, s.board, look.split('.').at(-1)]);
+        looks.set(shown, (looks.get(shown) ?? new Set()).add(look));
+      }
+      expect([...looks.values()].filter((x) => x.size > 1).map((x) => [...x])).toEqual([]);
       if (c.id === 'boots_rib') {
         expect(map.shopping.some((m) => m.name === 'Ancient Rib')).toBe(true);
       }

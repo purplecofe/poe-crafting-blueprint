@@ -248,17 +248,20 @@ function lowJunkHint(counts: readonly number[], ctx: ResolvedGoalContext): LowJu
   return { below: ctx.whittleRefReq, min: Math.min(...counts), max: Math.max(...counts) };
 }
 
-const lookOf = (st: LevelCState) =>
-  [
+/** What the player can see of an item. Whether junk is low is left out; the hint covers it. */
+const lookOf = (st: LevelCState) => {
+  const abyss = desJunkOf(st.desSlot);
+  return [
     st.rarity,
     st.mask,
     st.lowP + st.highP,
     st.lowS + st.highS,
     st.blk,
     fracJunkOf(st.fracId)?.side ?? st.fracId,
-    st.desSlot < 3 ? st.desSlot : st.desSlot & ~1,
+    abyss ? `${abyss.side}${abyss.jams}` : st.desSlot,
     st.craftedId,
   ].join('.');
+};
 
 function outcomeOf(
   base: StepId,
