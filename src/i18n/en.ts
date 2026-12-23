@@ -1,5 +1,6 @@
 import type { AffixSide, CurrencyTier, DefenceArchetype, MacroCategory } from '../data/types';
 import type { ErrorDetail } from '../errors';
+import type { CurrencyGroupId, EssenceTier } from '../rules/mechanicsRegistry';
 import type { LowJunk, OutcomeText, RouteSlot, StepId } from '../solver/routeMap';
 import type { AffixSource } from '../ui/affixes';
 import type { Messages } from './index';
@@ -18,6 +19,9 @@ const steps: Readonly<Record<StepId, readonly [name: string, why: string]>> = {
   AUGMENT: ['Augment', 'Adds one more modifier to a Magic item, on a side that still has room.'],
   REGAL: ['Regal', 'Turns the Magic item Rare. It keeps its modifiers and gains a random one.'],
   EXALT: ['Exalt', 'Adds one random modifier, prefix or suffix.'],
+  OMEN_GREATER_EXALT: ['Exalt two modifiers', 'The omen makes this Exalted Orb add two modifiers at once.'],
+  OMEN_GREATER_SINISTRAL_EXALT: ['Exalt two prefixes', 'Both omens together add two modifiers, filling prefixes first.'],
+  OMEN_GREATER_DEXTRAL_EXALT: ['Exalt two suffixes', 'Both omens together add two modifiers, filling suffixes first.'],
   OMEN_SINISTRAL_EXALT: ['Exalt a prefix', 'The omen makes sure this adds a prefix.'],
   OMEN_DEXTRAL_EXALT: ['Exalt a suffix', 'The omen makes sure this adds a suffix.'],
   CHAOS: ['Chaos', 'Removes a random modifier, then adds a random one.'],
@@ -48,10 +52,18 @@ function outcome(o: OutcomeText, name: TargetName): string {
     case 'gainedAndLost': return `Hit ${names(o.gained)}, but lost ${names(o.lost)}`;
     case 'gained': {
       const verb = { roll: 'Hit', essence: 'Guaranteed', abyss: 'Revealed' }[o.via];
-      return `${verb} ${names(o.gained)}${o.replaced ? `, replacing a junk ${SIDE[o.replaced]}` : ''}`;
+      const tail = o.replaced
+        ? `, replacing a junk ${SIDE[o.replaced]}`
+        : o.also?.kind === 'blocked'
+        ? `, but the other blocks ${names([o.also.target])}`
+        : o.also?.kind === 'junk'
+        ? `, plus a junk ${SIDE[o.also.side]}`
+        : '';
+      return `${verb} ${names(o.gained)}${tail}`;
     }
     case 'lostToBlocker': return `Lost ${names(o.lost)} and rolled a related modifier that does not count`;
-    case 'blocked': return `Rolled a related modifier that does not count and blocks ${names(o.targets)}`;
+    case 'blocked':
+      return `Rolled a related modifier that does not count and blocks ${names(o.targets)}${o.alsoJunk ? `, plus a junk ${SIDE[o.alsoJunk]}` : ''}`;
     case 'unblocked': return `Removed the modifier blocking ${names(o.targets)}`;
     case 'lost': return `Lost ${names(o.lost)}${o.added ? ` and rolled a junk ${SIDE[o.added]}` : ''}`;
     case 'abyssMissed':
@@ -60,7 +72,13 @@ function outcome(o: OutcomeText, name: TargetName): string {
         : `Missed, and the junk you have to take blocks ${names([o.blocks])}`;
     case 'removedJunk': return `Removed a junk ${o.side ? SIDE[o.side] : 'modifier'}`;
     case 'swappedJunk': return `Swapped a junk ${SIDE[o.removed]} for a junk ${SIDE[o.added]}`;
-    case 'addedJunk': return `Rolled a junk ${SIDE[o.side]}`;
+    case 'addedJunk':
+      if (o.second) {
+        return o.side === o.second
+          ? `Rolled two junk ${o.side === 'P' ? 'prefixes' : 'suffixes'}`
+          : `Rolled a junk ${SIDE[o.side]} and a junk ${SIDE[o.second]}`;
+      }
+      return `Rolled a junk ${SIDE[o.side]}`;
     case 'stillJunk': return 'Still junk';
   }
 }
@@ -123,6 +141,18 @@ const methods: Readonly<Record<Method, string>> = {
   fracture: 'Fracturing Orb',
   desecration: 'Desecration',
 };
+const currencyGroups: Readonly<Record<CurrencyGroupId, string>> = {
+  orbs: 'Basic orbs',
+  omens: 'Omens',
+  essences: 'Essences',
+  desecration: 'Desecration',
+};
+const essenceTiers: Readonly<Record<EssenceTier, string>> = {
+  lesser: 'Lesser Essences',
+  normal: 'Regular Essences',
+  greater: 'Greater Essences',
+  perfect: 'Perfect Essences',
+};
 const orbTiers: Readonly<Record<CurrencyTier, string>> = { normal: 'Normal', greater: 'Greater', perfect: 'Perfect' };
 const sources: Readonly<Record<AffixSource, string>> = { roll: 'Rolled', essence: 'Perfect Essence', abyss: 'Desecrated' };
 
@@ -133,6 +163,8 @@ export const en: Messages = {
   macros,
   defences,
   methods,
+  currencyGroups,
+  essenceTiers,
   orbTiers,
   sources,
   numberFormat: new Intl.NumberFormat('en'),
@@ -210,6 +242,11 @@ export const en: Messages = {
   limits: 'Methods',
   everythingAllowed: 'All allowed',
   without: (off) => `No ${or.format(off.map((m) => methods[m]))}`,
+  withoutItems: (names) => `No ${or.format(names)}`,
+  disabledCount: (n) => `${count(n, 'currency')} turned off`,
+  currencyOff: (name) => `${name} turned off`,
+  turnAllOn: 'All on',
+  turnAllOff: 'All off',
   noEssenceOnJewels: 'Essences do not work on jewels',
   highestOrb: 'Best orbs to use',
   itemLevel: 'Item Level',
@@ -249,6 +286,12 @@ export const en: Messages = {
   usedTimes: (n) => `${count(n, 'use')} on average`,
   moreSituations: (n) => `Show ${n} more ${noun(n, 'situation')}`,
   hiddenSituations: (n, visits) => `${n} hidden, reached ${count(visits, 'time')} on average in total`,
+  moreOutcomes: (n) => `${n} more rare ${noun(n, 'outcome')}`,
+  hiddenOutcomes: (restPct, head, headPct) => `${restPct} total (top ${head} cover ${headPct})`,
+  showAllOutcomes: (n) => `Show all ${n}`,
+  onlyGoodOutcomes: (n) => `Hits only (${n})`,
+  onlyBlockedOutcomes: (n) => `Blockers only (${n})`,
+  foldOutcomes: 'Hide rare outcomes',
   rarity: { 1: 'Magic', 2: 'Rare' },
   locked: 'Locked',
   use: (materials) => {
@@ -313,7 +356,7 @@ export const en: Messages = {
         ),
         limits: faq(
           'What if I do not want to use some currency?',
-          'Open "Methods" to turn off Essences, Omens, the Fracturing Orb or Desecration, or to limit orbs to Normal, Greater or Perfect. The route updates after each change.'
+          'Open "Methods" to toggle every basic orb, omen, essence tier and abyssal bone individually, or limit orbs to Normal, Greater or Perfect. The route updates after each change.'
         ),
         currencies: faq(
           'Which currency is supported?',
@@ -330,7 +373,7 @@ export const en: Messages = {
               },
               omens: {
                 kind: 'Omens',
-                items: 'Omen of Sinistral Exaltation, Omen of Dextral Exaltation, Omen of Sinistral Erasure, Omen of Dextral Erasure, Omen of Whittling, Omen of Sinistral Annulment, Omen of Dextral Annulment, Omen of Light, Omen of Sinistral Crystallisation, Omen of Dextral Crystallisation, Omen of Sinistral Necromancy, Omen of Dextral Necromancy, Omen of Abyssal Echoes',
+                items: 'Omen of Greater Exaltation, Omen of Sinistral Exaltation, Omen of Dextral Exaltation, Omen of Sinistral Erasure, Omen of Dextral Erasure, Omen of Whittling, Omen of Sinistral Annulment, Omen of Dextral Annulment, Omen of Light, Omen of Sinistral Crystallisation, Omen of Dextral Crystallisation, Omen of Sinistral Necromancy, Omen of Dextral Necromancy, Omen of Abyssal Echoes',
               },
               bones: {
                 kind: 'Abyssal bones',
@@ -416,7 +459,7 @@ export const en: Messages = {
         },
         otherCurrency: {
           what: 'Orb of Alchemy and some Omens',
-          why: 'Omen of Greater Exaltation adds two modifiers at once and an Orb of Alchemy gives four. These rules are not built in yet.',
+          why: 'An Orb of Alchemy gives four modifiers at once, and rules for Omens such as Omen of Greater Annulment are not built in yet.',
           instead: 'Routes use other currency instead.',
         },
         liquids: {

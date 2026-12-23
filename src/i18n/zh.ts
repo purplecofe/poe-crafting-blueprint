@@ -1,5 +1,6 @@
 import type { AffixSide, CurrencyTier, DefenceArchetype, MacroCategory, MechanismId } from '../data/types';
 import type { ErrorDetail } from '../errors';
+import type { CurrencyGroupId, EssenceTier } from '../rules/mechanicsRegistry';
 import type { LowJunk, OutcomeText, RouteSlot, StepId } from '../solver/routeMap';
 import type { AffixSource } from '../ui/affixes';
 import type { ItemRejection } from '../ui/itemText';
@@ -22,6 +23,9 @@ const steps: Readonly<Record<StepId, readonly [name: string, why: string]>> = {
   AUGMENT: ['補增幅', '幫藍裝再補一條詞，補在還有空位的那一側。'],
   REGAL: ['點富豪', '藍裝變黃裝，原本的詞留著，再隨機多一條。'],
   EXALT: ['丟崇高', '隨機補一條詞，前後綴都可能。'],
+  OMEN_GREATER_EXALT: ['連補兩詞', '預兆讓這顆崇高一次補兩條詞。'],
+  OMEN_GREATER_SINISTRAL_EXALT: ['連補兩前綴', '雙預兆一次補兩條詞，優先塞進前綴。'],
+  OMEN_GREATER_DEXTRAL_EXALT: ['連補兩後綴', '雙預兆一次補兩條詞，優先塞進後綴。'],
   OMEN_SINISTRAL_EXALT: ['補前綴', '預兆保證這手只補前綴。'],
   OMEN_DEXTRAL_EXALT: ['補後綴', '預兆保證這手只補後綴。'],
   CHAOS: ['洗詞', '隨機拿掉一條，再隨機補一條。'],
@@ -52,17 +56,31 @@ function outcome(o: OutcomeText, name: TargetName): string {
     case 'gainedAndLost': return `出 ${names(o.gained)}，但洗掉 ${names(o.lost)}`;
     case 'gained': {
       const verb = { roll: '出', essence: '必定拿到', abyss: '揭到' }[o.via];
-      return `${verb} ${names(o.gained)}${o.replaced ? `，換掉一條${SIDE[o.replaced]}雜詞` : ''}`;
+      const tail = o.replaced
+        ? `，換掉一條${SIDE[o.replaced]}雜詞`
+        : o.also?.kind === 'blocked'
+        ? `，但另一條卡住 ${names([o.also.target])}`
+        : o.also?.kind === 'junk'
+        ? `，另補沒用的${SIDE[o.also.side]}`
+        : '';
+      return `${verb} ${names(o.gained)}${tail}`;
     }
     case 'lostToBlocker': return `洗掉 ${names(o.lost)}，補回一條同類但不合格的詞`;
-    case 'blocked': return `出 ${names(o.targets)} 的同類詞，但不合格，位子被卡住`;
+    case 'blocked':
+      return `出 ${names(o.targets)} 的同類詞，但不合格，位子被卡住${o.alsoJunk ? `，另補沒用的${SIDE[o.alsoJunk]}` : ''}`;
     case 'unblocked': return `拿掉卡住 ${names(o.targets)} 的同類詞`;
     case 'lost': return `洗掉 ${names(o.lost)}${o.added ? `，補回沒用的${SIDE[o.added]}` : ''}`;
     case 'abyssMissed':
       return o.blocks === null ? '沒揭到，只能先拿一條深淵雜詞' : `沒揭到，拿到會卡住 ${names([o.blocks])} 的深淵雜詞`;
     case 'removedJunk': return `拿掉一條${o.side ? SIDE[o.side] : ''}雜詞`;
     case 'swappedJunk': return `${SIDE[o.removed]}雜詞換成${SIDE[o.added]}雜詞`;
-    case 'addedJunk': return `出沒用的${SIDE[o.side]}`;
+    case 'addedJunk':
+      if (o.second) {
+        return o.side === o.second
+          ? `出 2 條沒用的${SIDE[o.side]}`
+          : `出沒用的${SIDE[o.side]}、${SIDE[o.second]}各 1 條`;
+      }
+      return `出沒用的${SIDE[o.side]}`;
     case 'stillJunk': return '還是雜詞';
   }
 }
@@ -125,6 +143,18 @@ const methods: Readonly<Record<Method, string>> = {
   fracture: '破裂石',
   desecration: '深淵揭示',
 };
+const currencyGroups: Readonly<Record<CurrencyGroupId, string>> = {
+  orbs: '基礎通貨',
+  omens: '預兆',
+  essences: '精髓',
+  desecration: '深淵揭示',
+};
+const essenceTiers: Readonly<Record<EssenceTier, string>> = {
+  lesser: '低階精髓',
+  normal: '一般精髓',
+  greater: '高階精髓',
+  perfect: '完美精髓',
+};
 const orbTiers: Readonly<Record<CurrencyTier, string>> = { normal: '一般', greater: '高階', perfect: '完美' };
 const sources: Readonly<Record<AffixSource, string>> = { roll: '一般', essence: '完美精髓', abyss: '深淵' };
 
@@ -153,6 +183,8 @@ export const zh = {
   macros,
   defences,
   methods,
+  currencyGroups,
+  essenceTiers,
   orbTiers,
   sources,
   numberFormat: new Intl.NumberFormat('zh-Hant'),
@@ -165,7 +197,7 @@ export const zh = {
   outcome,
   slot,
   error,
-  lowJunk: (j: LowJunk) => `沒鎖的雜詞裡，需求等級低於 ${j.below} 的有 ${range(j)} 條`,
+  lowJunk: (j: LowJunk) => `沒鎖的雜詞裡，需求等級低於 ${j.below} 的有\u00a0${range(j)}\u00a0條`,
   loading: '載入中…',
   loadingSlow: '載入得比平常久',
   loadingSlowNote: '請再等一下。如果一直沒有畫面，請重新整理。',
@@ -232,6 +264,11 @@ export const zh = {
   limits: '做法',
   everythingAllowed: '全部可用',
   without: (off: readonly Method[]) => `不用${list(off.map((m) => methods[m]))}`,
+  withoutItems: (names: readonly string[]) => `不用${list(names)}`,
+  disabledCount: (n: number) => `已關閉 ${n} 項通貨`,
+  currencyOff: (name: string) => `${name}已關閉`,
+  turnAllOn: '全開',
+  turnAllOff: '全關',
   noEssenceOnJewels: '珠寶不適用精髓',
   highestOrb: '通貨最高用到',
   itemLevel: '物品等級',
@@ -268,6 +305,12 @@ export const zh = {
   usedTimes: (n: string) => `平均用 ${n} 次`,
   moreSituations: (n: number) => `再看 ${n} 種情況`,
   hiddenSituations: (n: number, visits: string) => `還有 ${n} 種，合計平均遇到 ${visits} 次`,
+  moreOutcomes: (n: number) => `再看 ${n} 種小機率結果`,
+  hiddenOutcomes: (restPct: string, head: number, headPct: string) => `合計 ${restPct}（前 ${head} 項已涵蓋 ${headPct}）`,
+  showAllOutcomes: (n: number) => `展開全部 ${n} 種`,
+  onlyGoodOutcomes: (n: number) => `只看中目標 (${n})`,
+  onlyBlockedOutcomes: (n: number) => `只看出卡詞 (${n})`,
+  foldOutcomes: '收合小機率結果',
   rarity: { 1: '藍裝', 2: '黃裝' },
   locked: '已鎖',
   use: (materials: readonly string[]) => {
@@ -334,7 +377,7 @@ export const zh = {
         ),
         limits: faq(
           '不想用某些通貨怎麼辦？',
-          '點「做法」，可以關掉精髓、預兆、破裂石和深淵揭示，也可以限制通貨最高用到一般、高階或完美。改完會重新算。'
+          '點「做法」，可以直接逐一開關每種基礎通貨、預兆、各階精髓與深淵骨頭，也可以限制通貨最高用到一般、高階或完美。改完會重新算。'
         ),
         currencies: faq(
           '支援哪些通貨？',
@@ -351,7 +394,7 @@ export const zh = {
               },
               omens: {
                 kind: '預兆',
-                items: '左旋提升之兆、右旋提升之兆、左旋抹除之兆、右旋抹除之兆、削切之兆、左旋廢止之兆、右旋廢止之兆、光明之兆、左旋結晶之兆、右旋結晶之兆、左旋死靈術之兆、右旋死靈術之兆、深淵迴響之兆',
+                items: '大幅提升之兆、左旋提升之兆、右旋提升之兆、左旋抹除之兆、右旋抹除之兆、削切之兆、左旋廢止之兆、右旋廢止之兆、光明之兆、左旋結晶之兆、右旋結晶之兆、左旋死靈術之兆、右旋死靈術之兆、深淵迴響之兆',
               },
               bones: {
                 kind: '深淵骨頭',
@@ -437,7 +480,7 @@ export const zh = {
         },
         otherCurrency: {
           what: '點金石、部分預兆',
-          why: '像大幅提升之兆會一次補兩條詞，點金石一次出四條，這些規則還沒寫進來。',
+          why: '點金石一次出四條，大幅廢止之兆等預兆的規則也還沒寫進來。',
           instead: '目前的做法會用其他通貨代替。',
         },
         liquids: {

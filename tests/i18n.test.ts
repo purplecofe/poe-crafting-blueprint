@@ -7,6 +7,7 @@ import { ABYSS_BONES, getItemProfile, type LevelCState, type MacroCategory } fro
 import { errorDetail, type ErrorDetail } from '../src/errors';
 import { WORDS } from '../src/i18n';
 import { faqPathFor, pathFor, pickLocale, type Locale } from '../src/i18n/locale';
+import { CURRENCY_TOGGLES } from '../src/rules/mechanicsRegistry';
 import type { ResolvedGoalContext } from '../src/rules/transitionEngine';
 import { STEP_IDS, actionMaterials, extractRouteMap, type OutcomeText, type RouteMaterial, type RouteSlot } from '../src/solver/routeMap';
 import { clashWith, defaultMinReq, kindsFor, matchesSearch, toTarget, type AffixKind } from '../src/ui/affixes';
@@ -73,8 +74,13 @@ describe('both languages describe the same route', () => {
   it('names materials as the game data does', () => {
     const official = new Map(Object.values(dataset.currencies).flat().map((c) => [c.name, c.nameZh]));
     expect(materials.size).toBeGreaterThan(5);
-    for (const x of [...materials.values(), ...Object.values(ABYSS_BONES), ...WEAPON_ESSENCES]) {
+    expect(CURRENCY_TOGGLES).toHaveLength(29);
+    for (const x of [...materials.values(), ...Object.values(ABYSS_BONES), ...WEAPON_ESSENCES, ...CURRENCY_TOGGLES.filter((t) => !t.essenceTier)]) {
       expect(official.get(x.name), x.name).toBe(x.nameZh);
+    }
+    for (const t of CURRENCY_TOGGLES.filter((t) => t.essenceTier)) {
+      expect(t.name).toBe(WORDS.en.m.essenceTiers[t.essenceTier!]);
+      expect(t.nameZh).toBe(WORDS.zh.m.essenceTiers[t.essenceTier!]);
     }
   });
 
@@ -87,8 +93,13 @@ describe('both languages describe the same route', () => {
       ...(['roll', 'essence', 'abyss'] as const).flatMap((via) =>
         [null, ...sides].map((replaced) => ({ type: 'gained' as const, via, gained: [0], replaced }))
       ),
+      { type: 'gained', via: 'roll', gained: [0], replaced: null, also: { kind: 'junk', side: 'P' } },
+      { type: 'gained', via: 'roll', gained: [0], replaced: null, also: { kind: 'junk', side: 'S' } },
+      { type: 'gained', via: 'roll', gained: [0], replaced: null, also: { kind: 'blocked', target: 1 } },
       { type: 'lostToBlocker', lost: [0] },
       { type: 'blocked', targets: [0] },
+      { type: 'blocked', targets: [0], alsoJunk: 'P' },
+      { type: 'blocked', targets: [0], alsoJunk: 'S' },
       { type: 'unblocked', targets: [0] },
       ...[null, ...sides].map((added) => ({ type: 'lost' as const, lost: [0], added })),
       { type: 'abyssMissed', blocks: null },
@@ -96,6 +107,9 @@ describe('both languages describe the same route', () => {
       ...[null, ...sides].map((side) => ({ type: 'removedJunk' as const, side })),
       { type: 'swappedJunk', removed: 'P', added: 'S' },
       ...sides.flatMap((side) => [{ type: 'addedJunk' as const, side }, { type: 'lockedJunk' as const, side }]),
+      { type: 'addedJunk', side: 'P', second: 'P' },
+      { type: 'addedJunk', side: 'S', second: 'S' },
+      { type: 'addedJunk', side: 'P', second: 'S' },
       { type: 'stillJunk' },
     ];
     const slots: RouteSlot[] = [

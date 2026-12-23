@@ -17,7 +17,11 @@ import {
   type ResolvedWeaponPool,
 } from '../data/types';
 import {
+  abyssBoneToggleId,
+  disabledEssenceTiersFromOffSet,
+  essenceTierToggleId,
   findEssenceForMods,
+  offSetFromGoal,
   tieredActionKey,
   TIERED_ACTION_BASES,
   type TargetedAction,
@@ -27,6 +31,14 @@ import {
 export interface RollOutcome {
   readonly kind: 'target' | 'blocker' | 'junk_low' | 'junk_high';
   readonly targetIdx?: number;
+  readonly prob: number;
+}
+
+export interface DoubleRollDelta {
+  readonly tMask: number;
+  readonly bMask: number;
+  readonly dLow: number;
+  readonly dHigh: number;
   readonly prob: number;
 }
 
@@ -79,6 +91,7 @@ export interface ResolvedGoalContext {
   readonly rareRolls: Map<string, readonly RawOutcome[]>;
   /** Index of the target an abyss modifier blocks, or -1. */
   desJams(m: ResolvedMod): number;
+  isCurrencyOn(id: string): boolean;
   canRollWithMinLevel(side: AffixSide, minModLevel: number): boolean;
   getRollDist(
     mask: number,
@@ -87,8 +100,14 @@ export interface ResolvedGoalContext {
     side: AffixSide,
     minModLevel?: number,
     blk?: number,
-    history?: JunkHistory
+    history?: JunkHistory,
+    exactPlain?: { readonly cLow: number; readonly cHigh: number }
   ): readonly RollOutcome[];
+  getDoubleRollDelta(
+    st: LevelCState,
+    side: AffixSide,
+    minModLevel: number
+  ): readonly DoubleRollDelta[];
   getDesUnveilDist(
     side: AffixSide,
     targetIdx: number,
@@ -225,6 +244,10 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
     throw new AppError({ code: 'sidesOverfull', used: { P: pCount, S: sCount }, maxP, maxS });
   }
 
+  const offSet = offSetFromGoal(goal.enabledMechanisms, goal.disabledCurrencies);
+  const disabledEssenceTiers = disabledEssenceTiersFromOffSet(offSet);
+  const isCurrencyOn = (id: string) => !offSet.has(id);
+
   const targets: ResolvedTarget[] = goal.targets.map((spec, idx) => {
     const searchPool = spec.isEssenceOnly
       ? pool.essenceMods.filter((m) => m.side === spec.side)
@@ -251,7 +274,7 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
 
     const essence =
       !spec.isDesecrated && spec.essenceName !== null
-        ? findEssenceForMods(pool.base.itemClass, matchingIds)
+        ? findEssenceForMods(pool.base.itemClass, matchingIds, disabledEssenceTiers)
         : null;
 
     return {
@@ -340,7 +363,106 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
     return getTierPool(minModLevel).sides[side].totalWeight > 0;
   }
 
+  interface JunkGroupEntry {
+    readonly priorLowW: number;
+    readonly priorHighW: number;
+    readonly priorTotW: number;
+    readonly tierLowW: number;
+    readonly tierHighW: number;
+    readonly tierTotW: number;
+  }
+  interface SideRollTable {
+    readonly sideBits: number;
+    readonly onSide: readonly {
+      readonly idx: number;
+      readonly isBlockerSide: boolean;
+      readonly tierTargetW: number;
+      readonly tierBlockerW: number;
+      readonly ownW: number;
+    }[];
+    readonly allJunkGroups: readonly JunkGroupEntry[];
+    readonly tierJunkGroups: readonly JunkGroupEntry[];
+    readonly allJunkLowSum: number;
+    readonly allJunkHighSum: number;
+    readonly allJunkTotSum: number;
+    readonly tierJunkLowSum: number;
+    readonly tierJunkHighSum: number;
+    readonly tierJunkTotSum: number;
+    readonly tierHighJunkCount: number;
+    readonly tierInAllLowCount: number;
+    readonly tierInAllHighCount: number;
+  }
+
+  const sideRollTables = new Map<string, SideRollTable>();
+  for (const minLvl of ALL_MIN_MOD_LEVELS) {
+    for (const side of ['P', 'S'] as const) {
+      const allMods = sideMods(side);
+      const tierMods = allMods.filter((m) => m.requiredLevel >= minLvl);
+      const onSideTargets = targets.filter((t) => t.side === side || blockerSide[t.idx] === side);
+      const sideBits = onSideTargets.reduce((a, t) => a | (1 << t.idx), 0);
+      const onSide = onSideTargets.map((t) => {
+        const tierTargetW =
+          t.side === side && !t.isDesecrated
+            ? t.matchingMods.reduce((s, m) => s + (m.requiredLevel >= minLvl ? m.weight : 0), 0)
+            : 0;
+        const isBlockerSide = blockerSide[t.idx] === side;
+        const tierBlockerW = isBlockerSide
+          ? tierMods.reduce((s, m) => s + (isBlocker(m, t) ? m.weight : 0), 0)
+          : 0;
+        return {
+          idx: t.idx,
+          isBlockerSide,
+          tierTargetW,
+          tierBlockerW,
+          ownW: tierTargetW + tierBlockerW,
+        };
+      });
+      const byGroup = new Map<string, { priorLowW: number; priorHighW: number; tierLowW: number; tierHighW: number }>();
+      for (const m of allMods) {
+        if (!isPlainJunk(m)) continue;
+        let e = byGroup.get(m.primaryGroup);
+        if (!e) {
+          e = { priorLowW: 0, priorHighW: 0, tierLowW: 0, tierHighW: 0 };
+          byGroup.set(m.primaryGroup, e);
+        }
+        const isLow = m.requiredLevel < whittleRefReq;
+        if (isLow) e.priorLowW += m.weight;
+        else e.priorHighW += m.weight;
+        if (m.requiredLevel >= minLvl) {
+          if (isLow) e.tierLowW += m.weight;
+          else e.tierHighW += m.weight;
+        }
+      }
+      const allJunkGroups: JunkGroupEntry[] = [];
+      const tierJunkGroups: JunkGroupEntry[] = [];
+      for (const e of byGroup.values()) {
+        const priorTotW = e.priorLowW + e.priorHighW;
+        const tierTotW = e.tierLowW + e.tierHighW;
+        if (priorTotW <= 0) continue;
+        const entry: JunkGroupEntry = { ...e, priorTotW, tierTotW };
+        allJunkGroups.push(entry);
+        if (tierTotW > 0) tierJunkGroups.push(entry);
+      }
+      sideRollTables.set(`${minLvl}:${side}`, {
+        sideBits,
+        onSide,
+        allJunkGroups,
+        tierJunkGroups,
+        allJunkLowSum: allJunkGroups.reduce((s, g) => s + g.priorLowW, 0),
+        allJunkHighSum: allJunkGroups.reduce((s, g) => s + g.priorHighW, 0),
+        allJunkTotSum: allJunkGroups.reduce((s, g) => s + g.priorTotW, 0),
+        tierJunkLowSum: tierJunkGroups.reduce((s, g) => s + g.tierLowW, 0),
+        tierJunkHighSum: tierJunkGroups.reduce((s, g) => s + g.tierHighW, 0),
+        tierJunkTotSum: tierJunkGroups.reduce((s, g) => s + g.tierTotW, 0),
+        tierHighJunkCount: tierJunkGroups.filter((g) => g.tierHighW > 0).length,
+        tierInAllLowCount: allJunkGroups.filter((g) => g.priorLowW > 0 && g.tierTotW > 0).length,
+        tierInAllHighCount: allJunkGroups.filter((g) => g.priorHighW > 0 && g.tierTotW > 0).length,
+      });
+    }
+  }
+
   const rollDistCache = new Map<string, readonly RollOutcome[]>();
+  const doubleRollCache = new Map<string, readonly DoubleRollDelta[]>();
 
   function getRollDist(
     mask: number,
@@ -349,8 +471,171 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
     side: AffixSide,
     minModLevel = 1,
     blk = 0,
-    history: JunkHistory = 'drawn'
+    history: JunkHistory = 'drawn',
+    exactPlain?: { readonly cLow: number; readonly cHigh: number }
   ): readonly RollOutcome[] {
+    if (exactPlain) {
+      const tbl = sideRollTables.get(`${minModLevel}:${side}`)!;
+      const taken = (mask | blk) & tbl.sideBits;
+      const cacheKey = `lh:${minModLevel}:${side}:${taken}:${exactPlain.cLow}:${exactPlain.cHigh}:${history}`;
+      const hit = rollDistCache.get(cacheKey);
+      if (hit) return hit;
+
+      let openW = 0;
+      const free: (typeof tbl.onSide)[number][] = [];
+      for (const t of tbl.onSide) {
+        if ((taken & (1 << t.idx)) !== 0 || t.ownW <= 0) continue;
+        free.push(t);
+        openW += t.ownW;
+      }
+      const { cLow, cHigh } = exactPlain;
+      const count = cLow + cHigh;
+      const groups = tbl.allJunkGroups;
+      const mTier = tbl.tierJunkGroups.length;
+      const maxTaken =
+        Math.min(cLow, tbl.tierInAllLowCount) +
+        Math.min(cHigh, minModLevel > 1 ? tbl.tierHighJunkCount : tbl.tierInAllHighCount);
+      if (free.length + Math.max(0, mTier - maxTaken) < 1) {
+        rollDistCache.set(cacheKey, []);
+        return [];
+      }
+
+      const baseTierLow = tbl.tierJunkLowSum;
+      const baseTierHigh = tbl.tierJunkHighSum;
+      const lowDenom = tbl.allJunkLowSum || 1;
+      const highTierMode = minModLevel > 1;
+      const highDenom = (highTierMode ? baseTierHigh : tbl.allJunkHighSum) || 1;
+      const tierTot = tbl.tierJunkTotSum;
+      const allTot = tbl.allJunkTotSum;
+
+      let mass = 0;
+      let sumLow = 0;
+      let sumHigh = 0;
+      const sumT = new Float64Array(free.length);
+      const sumB = new Float64Array(free.length);
+      const record = (p: number, tL: number, tH: number) => {
+        const rL = Math.max(0, baseTierLow - tL);
+        const rH = Math.max(0, baseTierHigh - tH);
+        const W = openW + rL + rH;
+        if (W <= 0) return;
+        mass += p;
+        const inv = p / W;
+        sumLow += inv * rL;
+        sumHigh += inv * rH;
+        for (let i = 0; i < free.length; i++) {
+          if (free[i].tierTargetW > 0) sumT[i] += inv * free[i].tierTargetW;
+          if (free[i].tierBlockerW > 0) sumB[i] += inv * free[i].tierBlockerW;
+        }
+      };
+
+      if (count <= 0 || groups.length === 0 || allTot <= 0) {
+        record(1, 0, 0);
+      } else if (history === 'drawn') {
+        const used = new Uint8Array(groups.length);
+        const draw = (rL: number, rH: number, takenPrior: number, p: number, tL: number, tH: number) => {
+          if (rL === 0 && rH === 0) {
+            record(p, tL, tH);
+            return;
+          }
+          const denom = allTot - takenPrior;
+          if (denom <= 0) return;
+          for (let i = 0; i < groups.length; i++) {
+            if (used[i]) continue;
+            const g = groups[i];
+            used[i] = 1;
+            if (rL > 0 && g.priorLowW > 0) {
+              draw(rL - 1, rH, takenPrior + g.priorTotW, p * (g.priorLowW / denom), tL + g.tierLowW, tH + g.tierHighW);
+            }
+            if (rH > 0 && g.priorHighW > 0) {
+              draw(rL, rH - 1, takenPrior + g.priorTotW, p * (g.priorHighW / denom), tL + g.tierLowW, tH + g.tierHighW);
+            }
+            used[i] = 0;
+          }
+        };
+        if (count <= groups.length) draw(cLow, cHigh, 0, 1, 0, 0);
+        if (mass <= 0) {
+          const size = Math.min(count, groups.length);
+          const drawAny = (left: number, takenPrior: number, p: number, tL: number, tH: number) => {
+            if (left === 0) {
+              record(p, tL, tH);
+              return;
+            }
+            const denom = allTot - takenPrior;
+            if (denom <= 0) return;
+            for (let i = 0; i < groups.length; i++) {
+              if (used[i]) continue;
+              const g = groups[i];
+              used[i] = 1;
+              drawAny(left - 1, takenPrior + g.priorTotW, p * (g.priorTotW / denom), tL + g.tierLowW, tH + g.tierHighW);
+              used[i] = 0;
+            }
+          };
+          drawAny(size, 0, 1, 0, 0);
+        }
+      } else {
+        const visitLH = (
+          useTierHigh: boolean,
+          from: number,
+          rL: number,
+          rH: number,
+          prod: number,
+          takenTot: number,
+          tL: number,
+          tH: number
+        ) => {
+          if (rL === 0 && rH === 0) {
+            const w = history === 'thinned' ? prod * Math.max(0, (useTierHigh ? tierTot : allTot) - takenTot) : prod;
+            record(w, tL, tH);
+            return;
+          }
+          const left = rL + rH;
+          const hDenom = useTierHigh ? highDenom : tbl.allJunkHighSum || 1;
+          for (let i = from; i <= groups.length - left; i++) {
+            const g = groups[i];
+            const nextTaken = takenTot + (useTierHigh ? g.tierTotW : g.priorTotW);
+            if (rL > 0 && g.priorLowW > 0) {
+              visitLH(useTierHigh, i + 1, rL - 1, rH, prod * (g.priorLowW / lowDenom), nextTaken, tL + g.tierLowW, tH + g.tierHighW);
+            }
+            const hw = useTierHigh ? g.tierHighW : g.priorHighW;
+            if (rH > 0 && hw > 0) {
+              visitLH(useTierHigh, i + 1, rL, rH - 1, prod * (hw / hDenom), nextTaken, tL + g.tierLowW, tH + g.tierHighW);
+            }
+          }
+        };
+        if (count <= groups.length) visitLH(highTierMode, 0, cLow, cHigh, 1, 0, 0, 0);
+        if (mass <= 0 && highTierMode && count <= groups.length) visitLH(false, 0, cLow, cHigh, 1, 0, 0, 0);
+        if (mass <= 0) {
+          const size = Math.min(count, groups.length);
+          const visitAny = (from: number, left: number, prod: number, takenTot: number, tL: number, tH: number) => {
+            if (left === 0) {
+              const w = history === 'thinned' ? prod * Math.max(0, allTot - takenTot) : prod;
+              record(w, tL, tH);
+              return;
+            }
+            for (let i = from; i <= groups.length - left; i++) {
+              const g = groups[i];
+              visitAny(i + 1, left - 1, prod * (g.priorTotW / allTot), takenTot + g.priorTotW, tL + g.tierLowW, tH + g.tierHighW);
+            }
+          };
+          visitAny(0, size, 1, 0, 0, 0);
+        }
+      }
+
+      if (mass <= 0) {
+        rollDistCache.set(cacheKey, []);
+        return [];
+      }
+      const out: RollOutcome[] = [];
+      for (let i = 0; i < free.length; i++) {
+        if (sumT[i] > 0) out.push({ kind: 'target', targetIdx: free[i].idx, prob: sumT[i] / mass });
+        if (sumB[i] > 0) out.push({ kind: 'blocker', targetIdx: free[i].idx, prob: sumB[i] / mass });
+      }
+      if (sumLow > 0) out.push({ kind: 'junk_low', prob: sumLow / mass });
+      if (sumHigh > 0) out.push({ kind: 'junk_high', prob: sumHigh / mass });
+      rollDistCache.set(cacheKey, out);
+      return out;
+    }
+
     const isP = side === 'P';
     const tp = getTierPool(minModLevel);
     const { totalWeight, lowJunkFrac, groupWeights } = tp.sides[side];
@@ -408,6 +693,241 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
     const dist = outcomes.filter((o) => o.prob > 0).map((o) => ({ ...o, prob: o.prob * scale }));
     rollDistCache.set(cacheKey, dist);
     return dist;
+  }
+
+  function itemPlainCounts(st: LevelCState, side: AffixSide): { cLow: number; cHigh: number } {
+    const plain = { lowP: st.lowP, highP: st.highP, lowS: st.lowS, highS: st.highS };
+    for (const t of targets) {
+      if ((st.blk & (1 << t.idx)) !== 0) plain[junkField(blockerSide[t.idx], blockerIsLow[t.idx])]--;
+    }
+    const locked = fracJunkOf(st.fracId);
+    const lockedField = locked ? junkField(locked.side, locked.isLow) : null;
+    if (lockedField) plain[lockedField]--;
+    const abyssSide = desJunkOf(st.desSlot)?.side;
+    if (abyssSide) {
+      const af = junkField(abyssSide, desJunkIsLow);
+      if (plain[af] > 0) plain[af]--;
+    }
+    if (lockedField) plain[lockedField]++;
+    return side === 'P'
+      ? { cLow: Math.max(0, plain.lowP), cHigh: Math.max(0, plain.highP) }
+      : { cLow: Math.max(0, plain.lowS), cHigh: Math.max(0, plain.highS) };
+  }
+
+  function getDoubleRollDelta(st: LevelCState, side: AffixSide, minModLevel: number): readonly DoubleRollDelta[] {
+    const tbl = sideRollTables.get(`${minModLevel}:${side}`)!;
+    const taken = (st.mask | shutOut(st)) & tbl.sideBits;
+    const { cLow, cHigh } = itemPlainCounts(st, side);
+    const cacheKey = `2:${minModLevel}:${side}:${taken}:${cLow}:${cHigh}`;
+    const hit = doubleRollCache.get(cacheKey);
+    if (hit) return hit;
+
+    let openW = 0;
+    const free: (typeof tbl.onSide)[number][] = [];
+    for (const t of tbl.onSide) {
+      if ((taken & (1 << t.idx)) !== 0 || t.ownW <= 0) continue;
+      free.push(t);
+      openW += t.ownW;
+    }
+    const plainCount = cLow + cHigh;
+    const groups = tbl.allJunkGroups;
+    const highTierMode = minModLevel > 1;
+    const maxTaken =
+      Math.min(cLow, tbl.tierInAllLowCount) +
+      Math.min(cHigh, highTierMode ? tbl.tierHighJunkCount : tbl.tierInAllHighCount);
+    if (free.length + Math.max(0, tbl.tierJunkGroups.length - maxTaken) < 2) {
+      doubleRollCache.set(cacheKey, []);
+      return [];
+    }
+
+    const fLen = free.length;
+    const bIsLow = free.map((t) => (blockerIsLow[t.idx] ? 1 : 0));
+    const jLen = groups.length;
+    const chosen = new Uint8Array(jLen);
+    const baseTierLow = tbl.tierJunkLowSum;
+    const baseTierHigh = tbl.tierJunkHighSum;
+    const lowDenom = tbl.allJunkLowSum || 1;
+    const tierHighDenom = baseTierHigh || 1;
+    const priorHighDenom = tbl.allJunkHighSum || 1;
+    const allTot = tbl.allJunkTotSum;
+
+    let mass = 0;
+    const pTT = new Float64Array(fLen * fLen);
+    const pTB = new Float64Array(fLen * fLen);
+    const pBB = new Float64Array(fLen * fLen);
+    const pTL = new Float64Array(fLen);
+    const pTH = new Float64Array(fLen);
+    const pBL = new Float64Array(fLen);
+    const pBH = new Float64Array(fLen);
+    let pLL = 0;
+    let pLH = 0;
+    let pHH = 0;
+
+    const accumulateSubset = (weight: number, takenTierLow: number, takenTierHigh: number) => {
+      const remLow = Math.max(0, baseTierLow - takenTierLow);
+      const remHigh = Math.max(0, baseTierHigh - takenTierHigh);
+      const W = openW + remLow + remHigh;
+      if (W <= 0) return;
+      mass += weight;
+      const wOverW = weight / W;
+
+      for (let i = 0; i < fLen; i++) {
+        const ti = free[i];
+        const wRem = W - ti.ownW;
+        if (wRem <= 0) continue;
+        const pT1 = wOverW * ti.tierTargetW;
+        const pB1 = wOverW * ti.tierBlockerW;
+        const invRem = 1 / wRem;
+        if (pT1 > 0) {
+          pTL[i] += pT1 * remLow * invRem;
+          pTH[i] += pT1 * remHigh * invRem;
+        }
+        if (pB1 > 0) {
+          pBL[i] += pB1 * remLow * invRem;
+          pBH[i] += pB1 * remHigh * invRem;
+        }
+        for (let j = 0; j < fLen; j++) {
+          if (j === i) continue;
+          const tj = free[j];
+          if (pT1 > 0) {
+            if (tj.tierTargetW > 0) pTT[i * fLen + j] += pT1 * tj.tierTargetW * invRem;
+            if (tj.tierBlockerW > 0) pTB[i * fLen + j] += pT1 * tj.tierBlockerW * invRem;
+          }
+          if (pB1 > 0) {
+            if (tj.tierTargetW > 0) pTB[j * fLen + i] += pB1 * tj.tierTargetW * invRem;
+            if (tj.tierBlockerW > 0) pBB[i * fLen + j] += pB1 * tj.tierBlockerW * invRem;
+          }
+        }
+      }
+
+      let invLowSum = 0;
+      let invHighSum = 0;
+      let ll = 0;
+      let lh = 0;
+      let hh = 0;
+      for (let k = 0; k < jLen; k++) {
+        if (chosen[k]) continue;
+        const g = groups[k];
+        if (g.tierTotW <= 0) continue;
+        const wRem = W - g.tierTotW;
+        if (wRem <= 0) continue;
+        const invRem = 1 / wRem;
+        const gL = g.tierLowW;
+        const gH = g.tierHighW;
+        invLowSum += gL * invRem;
+        invHighSum += gH * invRem;
+        const remLow2 = Math.max(0, remLow - gL);
+        const remHigh2 = Math.max(0, remHigh - gH);
+        ll += gL * remLow2 * invRem;
+        lh += (gL * remHigh2 + gH * remLow2) * invRem;
+        hh += gH * remHigh2 * invRem;
+      }
+
+      if (invLowSum + invHighSum > 0) {
+        for (let i = 0; i < fLen; i++) {
+          const ti = free[i];
+          if (ti.tierTargetW > 0) {
+            pTL[i] += wOverW * ti.tierTargetW * invLowSum;
+            pTH[i] += wOverW * ti.tierTargetW * invHighSum;
+          }
+          if (ti.tierBlockerW > 0) {
+            pBL[i] += wOverW * ti.tierBlockerW * invLowSum;
+            pBH[i] += wOverW * ti.tierBlockerW * invHighSum;
+          }
+        }
+      }
+      pLL += wOverW * ll;
+      pLH += wOverW * lh;
+      pHH += wOverW * hh;
+    };
+
+    const size = Math.min(plainCount, jLen);
+    if (size <= 0 || allTot <= 0) {
+      accumulateSubset(1, 0, 0);
+    } else {
+      const chooseLH = (useTierHigh: boolean, from: number, rL: number, rH: number, prod: number, tL: number, tH: number): void => {
+        if (rL === 0 && rH === 0) {
+          accumulateSubset(prod, tL, tH);
+          return;
+        }
+        const left = rL + rH;
+        const hDenom = useTierHigh ? tierHighDenom : priorHighDenom;
+        for (let i = from; i <= jLen - left; i++) {
+          const g = groups[i];
+          chosen[i] = 1;
+          if (rL > 0 && g.priorLowW > 0) {
+            chooseLH(useTierHigh, i + 1, rL - 1, rH, prod * (g.priorLowW / lowDenom), tL + g.tierLowW, tH + g.tierHighW);
+          }
+          const hw = useTierHigh ? g.tierHighW : g.priorHighW;
+          if (rH > 0 && hw > 0) {
+            chooseLH(useTierHigh, i + 1, rL, rH - 1, prod * (hw / hDenom), tL + g.tierLowW, tH + g.tierHighW);
+          }
+          chosen[i] = 0;
+        }
+      };
+      if (plainCount <= jLen) chooseLH(highTierMode, 0, cLow, cHigh, 1, 0, 0);
+      if (mass <= 0 && highTierMode && plainCount <= jLen) chooseLH(false, 0, cLow, cHigh, 1, 0, 0);
+      if (mass <= 0) {
+        const chooseAny = (from: number, left: number, prod: number, tL: number, tH: number): void => {
+          if (left === 0) {
+            accumulateSubset(prod, tL, tH);
+            return;
+          }
+          for (let i = from; i <= jLen - left; i++) {
+            const g = groups[i];
+            chosen[i] = 1;
+            chooseAny(i + 1, left - 1, prod * (g.priorTotW / allTot), tL + g.tierLowW, tH + g.tierHighW);
+            chosen[i] = 0;
+          }
+        };
+        chooseAny(0, size, 1, 0, 0);
+      }
+    }
+
+    if (mass <= 0) {
+      doubleRollCache.set(cacheKey, []);
+      return [];
+    }
+    const invMass = 1 / mass;
+    const acc = new Map<number, number>();
+    const addAcc = (tMask: number, bMask: number, dLow: number, dHigh: number, prob: number) => {
+      if (prob <= 0) return;
+      const k = ((tMask * 64 + bMask) * 4 + dLow) * 4 + dHigh;
+      acc.set(k, (acc.get(k) ?? 0) + prob);
+    };
+    for (let i = 0; i < fLen; i++) {
+      const bitI = 1 << free[i].idx;
+      const lowI = bIsLow[i];
+      addAcc(bitI, 0, 1, 0, pTL[i] * invMass);
+      addAcc(bitI, 0, 0, 1, pTH[i] * invMass);
+      addAcc(0, bitI, 1 + lowI, 1 - lowI, pBL[i] * invMass);
+      addAcc(0, bitI, lowI, 2 - lowI, pBH[i] * invMass);
+      for (let j = 0; j < fLen; j++) {
+        if (j === i) continue;
+        const bitJ = 1 << free[j].idx;
+        const lowJ = bIsLow[j];
+        if (pTT[i * fLen + j] > 0) addAcc(bitI | bitJ, 0, 0, 0, pTT[i * fLen + j] * invMass);
+        if (pTB[i * fLen + j] > 0) addAcc(bitI, bitJ, lowJ, 1 - lowJ, pTB[i * fLen + j] * invMass);
+        if (pBB[i * fLen + j] > 0) addAcc(0, bitI | bitJ, lowI + lowJ, 2 - lowI - lowJ, pBB[i * fLen + j] * invMass);
+      }
+    }
+    addAcc(0, 0, 2, 0, pLL * invMass);
+    addAcc(0, 0, 1, 1, pLH * invMass);
+    addAcc(0, 0, 0, 2, pHH * invMass);
+
+    const out: DoubleRollDelta[] = [];
+    for (const [k, prob] of acc) {
+      if (prob <= 0) continue;
+      const dHigh = k % 4;
+      const q1 = (k - dHigh) / 4;
+      const dLow = q1 % 4;
+      const q2 = (q1 - dLow) / 4;
+      const bMask = q2 % 64;
+      const tMask = (q2 - bMask) / 64;
+      out.push({ tMask, bMask, dLow, dHigh, prob });
+    }
+    doubleRollCache.set(cacheKey, out);
+    return out;
   }
 
   const itemGroupSet = new Set<string>();
@@ -759,8 +1279,10 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
     desJunkIsLow,
     magicStart,
     rareRolls: new Map(),
+    isCurrencyOn,
     canRollWithMinLevel,
     getRollDist,
+    getDoubleRollDelta,
     desJams,
     getDesUnveilDist,
     getDesUnveilHitProb,
@@ -849,7 +1371,6 @@ export function enumerateActionsC(
   if (isGoalStateC(st, ctx.fullMask)) return [];
   const { targets, goal, maxP, maxS, profile } = ctx;
   const maxTotal = maxP + maxS;
-  const mech = goal.enabledMechanisms;
   const actions: ActionTransitionList[] = [];
 
   const activeTiers: readonly CurrencyTier[] = enabledOrbTiers(goal.maxOrbTier ?? 'perfect');
@@ -926,6 +1447,23 @@ export function enumerateActionsC(
     thinned?: AffixSide
   ): RawOutcome[] => {
     const base: LevelCState = { ...from, rarity: targetRarity };
+    const plain = { lowP: base.lowP, highP: base.highP, lowS: base.lowS, highS: base.highS };
+    for (const t of targets) {
+      if ((base.blk & (1 << t.idx)) !== 0) plain[junkField(ctx.blockerSide[t.idx], ctx.blockerIsLow[t.idx])]--;
+    }
+    const locked = fracJunkOf(base.fracId);
+    const lockedField = locked ? junkField(locked.side, locked.isLow) : null;
+    if (lockedField) plain[lockedField]--;
+    const abyssSide = desJunkOf(base.desSlot)?.side;
+    if (abyssSide) {
+      const af = junkField(abyssSide, ctx.desJunkIsLow);
+      if (plain[af] > 0) plain[af]--;
+    }
+    if (lockedField) plain[lockedField]++;
+    const exactPlain =
+      side === 'P'
+        ? { cLow: Math.max(0, plain.lowP), cHigh: Math.max(0, plain.highP) }
+        : { cLow: Math.max(0, plain.lowS), cHigh: Math.max(0, plain.highS) };
     const dist = ctx.getRollDist(
       base.mask | (shutOut(base) & ~base.blk),
       base.lowP + base.highP,
@@ -933,7 +1471,8 @@ export function enumerateActionsC(
       side,
       minModLevel,
       base.blk,
-      from.rarity !== 2 ? 'drawn' : thinned === side ? 'thinned' : 'settled'
+      from.rarity !== 2 ? 'drawn' : thinned === side ? 'thinned' : 'settled',
+      exactPlain
     );
     return dist.map((o) => {
       if (o.kind === 'target') {
@@ -1062,12 +1601,14 @@ export function enumerateActionsC(
   };
 
   if (st.rarity === 0) {
-    pushTieredAction('NEW_BASE_TRANSMUTE', (minLvl) => addAnyModOutcomes(st, 1, minLvl));
+    if (ctx.isCurrencyOn('transmute')) pushTieredAction('NEW_BASE_TRANSMUTE', (minLvl) => addAnyModOutcomes(st, 1, minLvl));
     return actions;
   }
 
   const c = getStateCountsC(st, targets);
   const full: Readonly<Record<AffixSide, boolean>> = { P: c.p >= maxP, S: c.s >= maxS };
+  const openP = maxP - c.p;
+  const openS = maxS - c.s;
   const restartState = startStateC();
   actions.push({
     action: 'RESTART',
@@ -1080,12 +1621,13 @@ export function enumerateActionsC(
 
   if (st.rarity === 1) {
     // An empty Magic item is worth no more than a new base, so only plan around ones that hold something.
-    if (c.total > 0) pushTieredAction('AUGMENT', (minLvl) => addAnyModOutcomes(st, 1, minLvl));
-    pushTieredAction('REGAL', (minLvl) => addAnyModOutcomes(st, 2, minLvl));
-    if (mech.essences && profile.allowEssences) {
+    if (c.total > 0 && ctx.isCurrencyOn('augment')) pushTieredAction('AUGMENT', (minLvl) => addAnyModOutcomes(st, 1, minLvl));
+    if (ctx.isCurrencyOn('regal')) pushTieredAction('REGAL', (minLvl) => addAnyModOutcomes(st, 2, minLvl));
+    if (profile.allowEssences) {
       for (const t of targets) {
         // Perfect essences only work on Rare items.
         if (!t.essence || t.essence.tier === 'perfect') continue;
+        if (!ctx.isCurrencyOn(essenceTierToggleId(t.essence.tier))) continue;
         if ((st.mask & (1 << t.idx)) !== 0) continue;
         if (shutOut(st) & (1 << t.idx)) continue;
         if (ctx.isGroupBlockedByHeld(t.idx, st.mask)) continue;
@@ -1093,25 +1635,115 @@ export function enumerateActionsC(
         pushAction(`ESSENCE_REGAL:${t.idx}`, [{ state: { ...st, rarity: 2, mask: st.mask | (1 << t.idx) }, prob: 1 }]);
       }
     }
-    pushAction('ANNUL', getRemovals(st, 'ALL'));
-    if (mech.omens) {
-      pushAction('OMEN_SINISTRAL_ANNUL', getRemovals(st, 'P'));
-      pushAction('OMEN_DEXTRAL_ANNUL', getRemovals(st, 'S'));
+    if (ctx.isCurrencyOn('annul')) {
+      pushAction('ANNUL', getRemovals(st, 'ALL'));
+      if (ctx.isCurrencyOn('omen_sinistral_annul')) pushAction('OMEN_SINISTRAL_ANNUL', getRemovals(st, 'P'));
+      if (ctx.isCurrencyOn('omen_dextral_annul')) pushAction('OMEN_DEXTRAL_ANNUL', getRemovals(st, 'S'));
     }
     return actions;
   }
 
-  if (c.total < maxTotal) {
+  const sameSide2 = (side: AffixSide, minLvl: number): RawOutcome[] => {
+    const deltas = ctx.getDoubleRollDelta(st, side, minLvl);
+    if (deltas.length === 0) return [];
+    return deltas.map((d) => ({
+      state: {
+        ...st,
+        rarity: 2,
+        mask: st.mask | d.tMask,
+        blk: st.blk | d.bMask,
+        lowP: st.lowP + (side === 'P' ? d.dLow : 0),
+        highP: st.highP + (side === 'P' ? d.dHigh : 0),
+        lowS: st.lowS + (side === 'S' ? d.dLow : 0),
+        highS: st.highS + (side === 'S' ? d.dHigh : 0),
+      },
+      prob: d.prob,
+    }));
+  };
+
+  const crossSide2 = (side1: AffixSide, side2: AffixSide, minLvl: number): RawOutcome[] => {
+    const d1 = rollOutcomes(st, side1, 2, minLvl);
+    if (d1.length === 0) return [];
+    const out: RawOutcome[] = [];
+    for (const o1 of d1) {
+      const d2 = rollOutcomes(o1.state, side2, 2, minLvl);
+      if (d2.length === 0) return [];
+      for (const o2 of d2) out.push({ state: o2.state, prob: o1.prob * o2.prob });
+    }
+    return out;
+  };
+
+  const buildGreaterExalt = (mode: 'ANY' | 'P' | 'S', minLvl: number): RawOutcome[] => {
+    if (mode === 'P') return openP >= 2 && ctx.canRollWithMinLevel('P', minLvl) ? sameSide2('P', minLvl) : [];
+    if (mode === 'S') return openS >= 2 && ctx.canRollWithMinLevel('S', minLvl) ? sameSide2('S', minLvl) : [];
+    if (openP + openS < 2) return [];
+    const canP = openP >= 1 && ctx.canRollWithMinLevel('P', minLvl);
+    const canS = openS >= 1 && ctx.canRollWithMinLevel('S', minLvl);
+    if (canP && canS) {
+      const out: RawOutcome[] = [];
+      const pushHalf = (same: RawOutcome[], cross: RawOutcome[]) => {
+        if (same.length > 0 && cross.length > 0) {
+          for (const o of same) out.push({ state: o.state, prob: o.prob * 0.25 });
+          for (const o of cross) out.push({ state: o.state, prob: o.prob * 0.25 });
+          return true;
+        }
+        const only = cross.length > 0 ? cross : same;
+        if (only.length === 0) return false;
+        for (const o of only) out.push({ state: o.state, prob: o.prob * 0.5 });
+        return true;
+      };
+      // If Draw 1 exhausts a small pool on one side, Draw 2 spills onto the other open side.
+      const okP = pushHalf(openP >= 2 ? sameSide2('P', minLvl) : [], crossSide2('P', 'S', minLvl));
+      const okS = pushHalf(openS >= 2 ? sameSide2('S', minLvl) : [], crossSide2('S', 'P', minLvl));
+      return okP && okS ? out : [];
+    }
+    if (canP && openP >= 2) return sameSide2('P', minLvl);
+    if (canS && openS >= 2) return sameSide2('S', minLvl);
+    return [];
+  };
+
+  if (c.total < maxTotal && ctx.isCurrencyOn('exalt')) {
     pushTieredAction('EXALT', (minLvl) => addToRare(st, minLvl));
-    if (mech.omens) {
-      for (const [side, name] of [
-        ['P', 'OMEN_SINISTRAL_EXALT'],
-        ['S', 'OMEN_DEXTRAL_EXALT'],
-      ] as const) {
-        if (full[side]) continue;
-        pushTieredAction(name, (minLvl) =>
-          ctx.canRollWithMinLevel(side, minLvl) ? rollOutcomes(st, side, 2, minLvl) : []
-        );
+    for (const [side, name, omenId] of [
+      ['P', 'OMEN_SINISTRAL_EXALT', 'omen_sinistral_exalt'],
+      ['S', 'OMEN_DEXTRAL_EXALT', 'omen_dextral_exalt'],
+    ] as const) {
+      if (full[side] || !ctx.isCurrencyOn(omenId)) continue;
+      pushTieredAction(name, (minLvl) =>
+        ctx.canRollWithMinLevel(side, minLvl) ? rollOutcomes(st, side, 2, minLvl) : []
+      );
+    }
+    if (openP + openS >= 2 && ctx.isCurrencyOn('omen_greater_exalt')) {
+      const greaterEmitted: { key: string; prob: number }[][] = [];
+      const pushGreater = (
+        baseKey: 'OMEN_GREATER_EXALT' | 'OMEN_GREATER_SINISTRAL_EXALT' | 'OMEN_GREATER_DEXTRAL_EXALT',
+        mode: 'ANY' | 'P' | 'S',
+        extraDedup?: readonly (readonly { key: string; prob: number }[])[]
+      ) => {
+        const emitted: { key: string; prob: number }[][] = [];
+        for (const tier of activeTiers) {
+          const minLvl = ORB_MIN_MOD_LEVEL.exalt[tier];
+          if (minLvl > 1 && goal.ilvl < minLvl) continue;
+          const raw = buildGreaterExalt(mode, minLvl);
+          if (raw.length === 0) continue;
+          const norm = normalizeTransitions(raw);
+          if (emitted.some((prev) => transitionsEqual(prev, norm))) continue;
+          if (extraDedup?.some((prev) => transitionsEqual(prev, norm))) continue;
+          emitted.push(norm);
+          if (mode === 'ANY') greaterEmitted.push(norm);
+          actions.push({
+            action: tieredActionKey(baseKey, tier),
+            isRestart: false,
+            transitions: norm,
+          });
+        }
+      };
+      pushGreater('OMEN_GREATER_EXALT', 'ANY');
+      if (openP >= 2 && openS > 0 && ctx.isCurrencyOn('omen_sinistral_exalt')) {
+        pushGreater('OMEN_GREATER_SINISTRAL_EXALT', 'P', greaterEmitted);
+      }
+      if (openS >= 2 && openP > 0 && ctx.isCurrencyOn('omen_dextral_exalt')) {
+        pushGreater('OMEN_GREATER_DEXTRAL_EXALT', 'S', greaterEmitted);
       }
     }
   }
@@ -1130,22 +1762,32 @@ export function enumerateActionsC(
   const remP = getRemovals(st, 'P');
   const remS = getRemovals(st, 'S');
 
-  pushTieredAction('CHAOS', (minLvl) => addAfter(remAll, minLvl));
-  pushAction('ANNUL', remAll);
-  if (mech.omens) {
-    pushTieredAction('OMEN_SINISTRAL_ERASURE_CHAOS', (minLvl) => addAfter(remP, minLvl));
-    pushAction('OMEN_SINISTRAL_ANNUL', remP);
-    pushTieredAction('OMEN_DEXTRAL_ERASURE_CHAOS', (minLvl) => addAfter(remS, minLvl));
-    pushAction('OMEN_DEXTRAL_ANNUL', remS);
-    const remWhittle = getRemovals(st, 'WHITTLING');
-    pushTieredAction('OMEN_WHITTLING_CHAOS', (minLvl) => addAfter(remWhittle, minLvl));
+  if (ctx.isCurrencyOn('chaos')) {
+    pushTieredAction('CHAOS', (minLvl) => addAfter(remAll, minLvl));
+    if (ctx.isCurrencyOn('omen_sinistral_erasure')) {
+      pushTieredAction('OMEN_SINISTRAL_ERASURE_CHAOS', (minLvl) => addAfter(remP, minLvl));
+    }
+    if (ctx.isCurrencyOn('omen_dextral_erasure')) {
+      pushTieredAction('OMEN_DEXTRAL_ERASURE_CHAOS', (minLvl) => addAfter(remS, minLvl));
+    }
+    if (ctx.isCurrencyOn('omen_whittling')) {
+      const remWhittle = getRemovals(st, 'WHITTLING');
+      pushTieredAction('OMEN_WHITTLING_CHAOS', (minLvl) => addAfter(remWhittle, minLvl));
+    }
+  }
+  if (ctx.isCurrencyOn('annul')) {
+    pushAction('ANNUL', remAll);
+    if (ctx.isCurrencyOn('omen_sinistral_annul')) pushAction('OMEN_SINISTRAL_ANNUL', remP);
+    if (ctx.isCurrencyOn('omen_dextral_annul')) pushAction('OMEN_DEXTRAL_ANNUL', remS);
+    if (st.desSlot !== 0 && ctx.isCurrencyOn('omen_light')) {
+      pushAction('OMEN_LIGHT_ANNUL', getRemovals(st, 'DES_ONLY'));
+    }
   }
 
-  if (mech.desecration && st.desSlot !== 0) pushAction('OMEN_LIGHT_ANNUL', getRemovals(st, 'DES_ONLY'));
-
-  if (mech.essences && profile.allowEssences) {
+  if (profile.allowEssences) {
     for (const t of targets) {
       if (t.essence?.tier !== 'perfect') continue;
+      if (!ctx.isCurrencyOn(essenceTierToggleId(t.essence.tier))) continue;
       if ((st.mask & (1 << t.idx)) !== 0) continue;
       if (ctx.isGroupBlockedByHeld(t.idx, st.mask)) continue;
       // A full side forces the removal onto that side to make room for the new modifier.
@@ -1153,14 +1795,17 @@ export function enumerateActionsC(
       const withTarget = (rems: readonly RawOutcome[]): RawOutcome[] =>
         rems.map((r) => ({ state: { ...r.state, mask: r.state.mask | (1 << t.idx) }, prob: r.prob }));
       pushAction(`ESSENCE_PERFECT:${t.idx}`, withTarget(sideFull ? (t.side === 'P' ? remP : remS) : remAll));
-      if (!mech.omens) continue;
       // An omen that removes from the other side cannot make room on a full one.
-      if (!sideFull || t.side === 'P') pushAction(`ESSENCE_SINISTRAL_CRYST:${t.idx}`, withTarget(remP));
-      if (!sideFull || t.side === 'S') pushAction(`ESSENCE_DEXTRAL_CRYST:${t.idx}`, withTarget(remS));
+      if ((!sideFull || t.side === 'P') && ctx.isCurrencyOn('omen_sinistral_cryst')) {
+        pushAction(`ESSENCE_SINISTRAL_CRYST:${t.idx}`, withTarget(remP));
+      }
+      if ((!sideFull || t.side === 'S') && ctx.isCurrencyOn('omen_dextral_cryst')) {
+        pushAction(`ESSENCE_DEXTRAL_CRYST:${t.idx}`, withTarget(remS));
+      }
     }
   }
 
-  if (mech.fracture && st.fracId === -1) {
+  if (ctx.isCurrencyOn('fracture') && st.fracId === -1) {
     // PoE2 1.0.0: Fracturing Orbs require >= 4 fracturable (non-desecrated) modifiers and cannot hit desecrated mods.
     let fracturableTargets = 0;
     for (let i = 0; i < targets.length; i++) {
@@ -1192,15 +1837,20 @@ export function enumerateActionsC(
     }
   }
 
-  if (mech.desecration && st.desSlot === 0) {
+  if (st.desSlot === 0 && ctx.isCurrencyOn(abyssBoneToggleId(profile.abyssBone.id))) {
     for (const t of targets) {
       if (!t.isDesecrated) continue;
       if (((st.mask | st.blk) & (1 << t.idx)) !== 0) continue;
       if (ctx.isGroupBlockedByHeld(t.idx, st.mask)) continue;
       if (full[t.side]) continue;
+      const otherFull = full[t.side === 'P' ? 'S' : 'P'];
+      const necroOn = ctx.isCurrencyOn(t.side === 'P' ? 'omen_sinistral_necromancy' : 'omen_dextral_necromancy');
+      if (!otherFull && !necroOn) continue;
       const name = t.side === 'P' ? 'DESECRATE_SINISTRAL' : 'DESECRATE_DEXTRAL';
       pushAction(`${name}:${t.idx}`, unveilOutcomes(st, t.side, 3, t.idx));
-      pushAction(`${name}_ECHOES:${t.idx}`, unveilOutcomes(st, t.side, 6, t.idx));
+      if (ctx.isCurrencyOn('omen_abyssal_echoes')) {
+        pushAction(`${name}_ECHOES:${t.idx}`, unveilOutcomes(st, t.side, 6, t.idx));
+      }
     }
   }
 

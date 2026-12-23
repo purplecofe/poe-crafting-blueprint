@@ -41,6 +41,36 @@ describe('plan links', () => {
     expect(planFromHash(data, hash)).toEqual({ plan, note: null });
   });
 
+  it('round-trips individual disabled currencies and compact inverted essence groups', () => {
+    const base = data.bases.find((b) => b.id.endsWith(BOW))!;
+    const kinds = kindsOf(base.id, 82);
+    const singleOff: Plan = {
+      ...DEFAULT_PLAN,
+      base,
+      disabled: ['chaos', 'omen_greater_exalt', 'essence_perfect'],
+    };
+    const singleHash = planToHash(singleOff, kinds);
+    expect(singleHash).toContain('off=essence_perfect,omen_greater_exalt,chaos');
+    expect(planFromHash(data, singleHash)).toEqual({ plan: singleOff, note: null });
+
+    const allEssButOne = planFromHash(data, `#base=Items/${BOW}&ilvl=82&off=essences,+essence_perfect`);
+    expect(allEssButOne.plan.mechs.essences).toBe(true);
+    expect(allEssButOne.plan.disabled).toEqual(['essence_lesser', 'essence_normal', 'essence_greater']);
+    const reEncoded = planToHash(allEssButOne.plan, kinds);
+    expect(reEncoded).toContain('off=essences,+essence_perfect');
+    expect(planFromHash(data, reEncoded)).toEqual({ plan: allEssButOne.plan, note: null });
+
+    const allOrbsOff: Plan = {
+      ...DEFAULT_PLAN,
+      base,
+      mechs: { ...ALL_MECHANISMS_ENABLED, fracture: false },
+      disabled: ['transmute', 'augment', 'regal', 'exalt', 'chaos', 'annul'],
+    };
+    const allOrbsHash = planToHash(allOrbsOff, kinds);
+    expect(allOrbsHash).toContain('off=orbs');
+    expect(planFromHash(data, allOrbsHash)).toEqual({ plan: allOrbsOff, note: null });
+  });
+
   it('decodes legacy hashes without blue to magic: null and re-encodes identically', () => {
     const legacy = `#base=Items/${BOW}&ilvl=82&mods=LocalIncreasedPhysicalDamagePercent7`;
     const { plan, note } = planFromHash(data, legacy);

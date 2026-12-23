@@ -78,7 +78,9 @@ describe('Affix limits in the rules', () => {
     const ctx = ctxFor('Dusk Ring', [target('IncreasedLife', 'P')]);
     const adds = (highP: number, highS: number) =>
       enumerateActionsC(junk(2, highP, highS), ctx).map((a) => a.action).filter((a) => a.endsWith('EXALT')).sort();
-    expect(adds(3, 1)).toEqual(['EXALT', 'OMEN_DEXTRAL_EXALT', 'OMEN_SINISTRAL_EXALT']);
+    expect(adds(3, 1)).toEqual(['EXALT', 'OMEN_DEXTRAL_EXALT', 'OMEN_GREATER_EXALT', 'OMEN_SINISTRAL_EXALT']);
+    expect(adds(2, 1)).toContain('OMEN_GREATER_SINISTRAL_EXALT');
+    expect(adds(2, 1)).not.toContain('OMEN_GREATER_DEXTRAL_EXALT');
     expect(adds(3, 2)).toEqual(['EXALT', 'OMEN_SINISTRAL_EXALT']);
     expect(adds(4, 1)).toEqual(['EXALT', 'OMEN_DEXTRAL_EXALT']);
     expect(adds(4, 2)).toEqual([]);

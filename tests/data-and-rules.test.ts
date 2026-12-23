@@ -651,3 +651,97 @@ describe('Essence rules (poe2db)', () => {
     expect(ctxFor(trap, [speed(37)]).targets[0].essence).toBeNull();
   });
 });
+
+describe('Omen of Greater Exaltation (B3) and per-currency toggles', () => {
+  const BOW = 'Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow6Endgame';
+  const SWORD = 'Metadata/Items/Weapons/TwoHandWeapons/TwoHandSwords/FourTwoHandSword16';
+  const WAND = 'Metadata/Items/Weapons/OneHandWeapons/Wands/FourWand6';
+
+  it('enforces >= 2 open slots, prunes redundant directional variants, and spills over on small pools', () => {
+    const bowCtx = resolveGoalContext(resolveWeaponPool(dataset, BOW, 82, DEFAULT_COMMUNITY_OVERLAY), {
+      id: 'g-bow', title: '', description: '', baseId: BOW, ilvl: 82,
+      targets: [
+        { id: 'p', label: 'p', side: 'P', isDesecrated: false, group: 'LocalPhysicalDamagePercent', minReq: 73 },
+        { id: 's', label: 's', side: 'S', isDesecrated: false, group: 'IncreasedAttackSpeed', minReq: 30 },
+      ],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+    });
+    const oneOpen = enumerateActionsC(
+      { rarity: 2, mask: 0, lowP: 0, highP: 2, lowS: 0, highS: 3, blk: 0, fracId: -1, desSlot: 0 },
+      bowCtx
+    ).map((a) => a.action);
+    expect(oneOpen.some((n) => n.startsWith('OMEN_GREATER_'))).toBe(false);
+
+    const onlyPOpen = enumerateActionsC(
+      { rarity: 2, mask: 0, lowP: 0, highP: 1, lowS: 0, highS: 3, blk: 0, fracId: -1, desSlot: 0 },
+      bowCtx
+    ).map((a) => a.action);
+    expect(onlyPOpen).toContain('OMEN_GREATER_EXALT');
+    expect(onlyPOpen.some((n) => n.startsWith('OMEN_GREATER_SINISTRAL_EXALT'))).toBe(false);
+    expect(onlyPOpen.some((n) => n.startsWith('OMEN_GREATER_DEXTRAL_EXALT'))).toBe(false);
+
+    const bothOpen = enumerateActionsC(
+      { rarity: 2, mask: 0, lowP: 0, highP: 1, lowS: 0, highS: 1, blk: 0, fracId: -1, desSlot: 0 },
+      bowCtx
+    ).map((a) => a.action);
+    expect(bothOpen).toContain('OMEN_GREATER_EXALT');
+    expect(bothOpen).toContain('OMEN_GREATER_SINISTRAL_EXALT');
+    expect(bothOpen).toContain('OMEN_GREATER_DEXTRAL_EXALT');
+
+    const wandCtx = resolveGoalContext(resolveWeaponPool(dataset, WAND, 55, DEFAULT_COMMUNITY_OVERLAY), {
+      id: 'g-wand', title: '', description: '', baseId: WAND, ilvl: 55,
+      targets: [
+        { id: 'mana', label: 'mana', side: 'P', isDesecrated: false, group: 'IncreasedMana', minReq: 54 },
+        { id: 'int', label: 'int', side: 'S', isDesecrated: false, group: 'Intelligence', minReq: 55 },
+      ],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+    });
+    const perfGreater = enumerateActionsC(
+      { rarity: 2, mask: 0, lowP: 0, highP: 0, lowS: 0, highS: 0, blk: 0, fracId: -1, desSlot: 0 },
+      wandCtx
+    ).find((a) => a.action === 'OMEN_GREATER_EXALT_PERFECT');
+    expect(perfGreater).toBeDefined();
+    expect(perfGreater!.transitions.reduce((s, t) => s + t.prob, 0)).toBeCloseTo(1, 6);
+  });
+
+  it('gates individual omens, falls back across essence tiers, and requires necromancy only when both sides are open', () => {
+    const swordPool = resolveWeaponPool(dataset, SWORD, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const hasteTarget = { id: 'speed', label: 'speed', side: 'S' as const, isDesecrated: false, group: 'IncreasedAttackSpeed', minReq: 37 };
+    const noGreaterEss = resolveGoalContext(swordPool, {
+      id: 'ess-fb', title: '', description: '', baseId: SWORD, ilvl: 82,
+      targets: [hasteTarget],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      disabledCurrencies: ['essence_greater'],
+      restartPenalty: 0,
+    });
+    expect(noGreaterEss.targets[0].essence?.name).toBe('Essence of Haste');
+
+    const bowPool = resolveWeaponPool(dataset, BOW, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const noGreaterExalt = resolveGoalContext(bowPool, {
+      id: 'no-ge', title: '', description: '', baseId: BOW, ilvl: 82,
+      targets: [
+        { id: 'p', label: 'p', side: 'P', isDesecrated: false, group: 'LocalPhysicalDamagePercent', minReq: 73 },
+        { id: 'a', label: 'a', side: 'P', isDesecrated: true, group: 'LightningResistancePenetration', modId: 'AbyssModGenWeaponUlamanPrefixLightningPenetration', minReq: 65 },
+      ],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      disabledCurrencies: ['omen_greater_exalt', 'omen_abyssal_echoes', 'omen_sinistral_necromancy'],
+      restartPenalty: 0,
+    });
+    const rareOpen = enumerateActionsC(
+      { rarity: 2, mask: 0, lowP: 0, highP: 1, lowS: 0, highS: 1, blk: 0, fracId: -1, desSlot: 0 },
+      noGreaterExalt
+    ).map((a) => a.action);
+    expect(rareOpen.some((n) => n.startsWith('OMEN_GREATER_'))).toBe(false);
+    expect(rareOpen).toContain('OMEN_SINISTRAL_EXALT');
+    expect(rareOpen.some((n) => n.startsWith('DESECRATE_SINISTRAL'))).toBe(false);
+
+    const suffixFull = enumerateActionsC(
+      { rarity: 2, mask: 0, lowP: 0, highP: 1, lowS: 0, highS: 3, blk: 0, fracId: -1, desSlot: 0 },
+      noGreaterExalt
+    ).map((a) => a.action);
+    expect(suffixFull).toContain('DESECRATE_SINISTRAL:1');
+    expect(suffixFull).not.toContain('DESECRATE_SINISTRAL_ECHOES:1');
+  });
+});

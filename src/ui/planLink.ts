@@ -5,7 +5,6 @@ import {
   CURRENCY_TIER_ORDER,
   MAX_ITEM_LEVEL,
   modsShareGroup,
-  OPTIONAL_MECHANISMS,
   profileOfBase,
   type CurrencyTier,
   type MechanismId,
@@ -13,6 +12,14 @@ import {
   type WeaponDataset,
 } from '../data/types';
 import { DEFAULT_COMMUNITY_OVERLAY } from '../data/weightOverlay';
+import {
+  CURRENCY_GROUP_ORDER,
+  CURRENCY_ITEMS_BY_GROUP,
+  CURRENCY_TOGGLE_BY_ID,
+  normalizeOffSet,
+  offSetFromGoal,
+  type CurrencyGroupId,
+} from '../rules/mechanicsRegistry';
 import { accepted, buildKinds, clashWith, findHeld, type AffixKind, type MagicPlan, type Pick } from './affixes';
 import type { ItemRejection } from './itemText';
 
@@ -22,9 +29,14 @@ export interface Plan {
   readonly ilvl: number;
   readonly picks: readonly Pick[];
   readonly mechs: Readonly<Record<MechanismId, boolean>>;
+  /** Individual currency toggle IDs turned off inside an otherwise active group. */
+  readonly disabled?: readonly string[];
   readonly orbTier: CurrencyTier;
   readonly magic: MagicPlan | null;
 }
+
+export const offSetOfPlan = (plan: { readonly mechs: Plan['mechs']; readonly disabled?: Plan['disabled'] }) =>
+  offSetFromGoal(plan.mechs, plan.disabled);
 
 export const DEFAULT_PLAN: Plan = {
   base: null,
@@ -50,15 +62,29 @@ export function planToHash(plan: Plan, kinds: readonly AffixKind[]): string {
     return kind ? accepted(kind, p.minReq).slice(-1).map((m) => m.id) : [];
   });
   if (mods.length) q.set('mods', mods.join(','));
-  const off = OPTIONAL_MECHANISMS.filter((m) => !plan.mechs[m]);
-  if (off.length) q.set('off', off.join(','));
+  const offSet = offSetOfPlan(plan);
+  const offTokens: string[] = [];
+  for (const g of ['essences', 'omens', 'desecration', 'orbs'] as const) {
+    const items = CURRENCY_ITEMS_BY_GROUP[g];
+    const offItems = items.filter((i) => offSet.has(i.id));
+    if (offItems.length === 0) continue;
+    const onItems = items.filter((i) => !offSet.has(i.id));
+    if (offItems.length === items.length) {
+      offTokens.push(g);
+    } else if (items.length >= 4 && offItems.length > onItems.length + 1) {
+      offTokens.push(g, ...onItems.map((i) => `+${i.id}`));
+    } else {
+      offTokens.push(...offItems.map((i) => i.id));
+    }
+  }
+  if (offTokens.length) q.set('off', offTokens.join(','));
   if (plan.orbTier !== DEFAULT_PLAN.orbTier) q.set('orb', plan.orbTier);
   if (plan.magic !== null) {
     const pId = findHeld(kinds, 'P', plan.magic.prefixId)?.mod.id ?? '';
     const sId = findHeld(kinds, 'S', plan.magic.suffixId)?.mod.id ?? '';
     q.set('blue', `${pId},${sId}`);
   }
-  return `#${q.toString().replace(/%2F/g, '/').replace(/%2C/g, ',').replace(/%3A/g, ':')}`;
+  return `#${q.toString().replace(/%2F/g, '/').replace(/%2C/g, ',').replace(/%3A/g, ':').replace(/%2B/g, '+')}`;
 }
 
 const RETURN_KEY = 'plan';
@@ -125,13 +151,30 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
     magic = { prefixId: pMod?.id ?? null, suffixId: sMod?.id ?? null };
   }
 
-  const off = new Set(q.get('off')?.split(','));
-  const mechs = { ...ALL_MECHANISMS_ENABLED };
-  for (const m of OPTIONAL_MECHANISMS) mechs[m] = !off.has(m);
+  const offSet = new Set<string>();
+  const rawOff = /(?:^|[#&])off=([^&]*)/.exec(hash)?.[1];
+  for (const tok of rawOff ? decodeURIComponent(rawOff).split(',').filter(Boolean) : []) {
+    if ((CURRENCY_GROUP_ORDER as readonly string[]).includes(tok)) {
+      for (const item of CURRENCY_ITEMS_BY_GROUP[tok as CurrencyGroupId]) offSet.add(item.id);
+    } else if (tok.startsWith('+')) {
+      offSet.delete(tok.slice(1));
+    } else if (CURRENCY_TOGGLE_BY_ID.has(tok)) {
+      offSet.add(tok);
+    }
+  }
+  const { mechs, disabled } = normalizeOffSet(offSet);
   const orb = q.get('orb');
   const lost = ids.length - picks.length + magicLost;
   return {
-    plan: { base, ilvl, picks, mechs, orbTier: isOrbTier(orb) ? orb : DEFAULT_PLAN.orbTier, magic },
+    plan: {
+      base,
+      ilvl,
+      picks,
+      mechs,
+      ...(disabled ? { disabled } : {}),
+      orbTier: isOrbTier(orb) ? orb : DEFAULT_PLAN.orbTier,
+      magic,
+    },
     note: lost ? { code: 'affixesLost', count: lost } : null,
   };
 }

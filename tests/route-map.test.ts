@@ -8,7 +8,7 @@ import {
 import { WORDS } from '../src/i18n';
 import { runConcreteMonteCarlo } from '../src/solver/monteCarlo';
 import { actionMaterials, extractRouteMap, type RouteMap } from '../src/solver/routeMap';
-import { SHIFTED_LIMIT_GOALS, solveGoal, TEST_GOALS, TIMELOST_RUBY, TIMELOST_RUBY_TARGETS, type GoalFixture } from './fixtures';
+import { JUNK_HEAVY_GOALS, SHIFTED_LIMIT_GOALS, solveGoal, TEST_GOALS, TIMELOST_RUBY, TIMELOST_RUBY_TARGETS, type GoalFixture } from './fixtures';
 
 const t = (group: string, side: 'P' | 'S', minReq: number): CraftingTargetSpec => ({
   id: group, label: group, side, group, minReq, isDesecrated: false, isEssenceOnly: group.startsWith('essence:'),
@@ -18,6 +18,7 @@ const SWORD = 'Metadata/Items/Weapons/TwoHandWeapons/TwoHandSwords/FourTwoHandSw
 const cases: readonly GoalFixture[] = [
   ...TEST_GOALS,
   ...SHIFTED_LIMIT_GOALS,
+  JUNK_HEAVY_GOALS[0],
   {
     id: 'sword_3', title: '', description: '', baseId: SWORD, ilvl: 82,
     targets: [t('LocalPhysicalDamagePercent', 'P', 60), t('PhysicalDamage', 'P', 60), t('IncreasedAttackSpeed', 'S', 45)],
@@ -104,6 +105,13 @@ describe('Route map built from the solved policy', () => {
         const mats = actionMaterials('DESECRATE_DEXTRAL:2', twoPrefixOneSuffixJewel, ctx);
         expect(mats.some((m) => m.name.includes('Necromancy'))).toBe(false);
         expect(mats.some((m) => m.name === 'Preserved Cranium')).toBe(true);
+      }
+      if (c.id === 'amulet_junk_3') {
+        const ge = map.steps.find((s) => s.id === 'OMEN_GREATER_EXALT');
+        const gSin = map.steps.find((s) => s.id === 'OMEN_GREATER_SINISTRAL_EXALT');
+        expect(ge?.icons).toHaveLength(2);
+        expect(gSin?.icons).toHaveLength(3);
+        expect(map.shopping.some((m) => m.name === 'Omen of Greater Exaltation')).toBe(true);
       }
       if (process.env.ROUTE_DUMP) {
         const { m, nameOf } = WORDS[process.env.ROUTE_DUMP === 'en' ? 'en' : 'zh'];

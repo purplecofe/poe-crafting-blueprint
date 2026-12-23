@@ -54,6 +54,9 @@ const ACTION_CODES: Readonly<Record<StepId | 'RESTART' | 'GOAL', number>> = {
   EXALT: 5,
   OMEN_SINISTRAL_EXALT: 6,
   OMEN_DEXTRAL_EXALT: 7,
+  OMEN_GREATER_EXALT: 24,
+  OMEN_GREATER_SINISTRAL_EXALT: 25,
+  OMEN_GREATER_DEXTRAL_EXALT: 26,
   CHAOS: 8,
   OMEN_SINISTRAL_ERASURE_CHAOS: 9,
   OMEN_DEXTRAL_ERASURE_CHAOS: 10,
@@ -439,18 +442,22 @@ export function runConcreteMonteCarlo(
   const addRandom = (forceSide: -1 | 0 | 1, minLvl = 1) => {
     const spP = subPoolP[minLvl];
     const spS = subPoolS[minLvl];
+    const canP = pCnt < (rarity === 1 ? magicMaxP : maxP) && spP.n > 0;
+    const canS = sCnt < (rarity === 1 ? magicMaxS : maxS) && spS.n > 0;
     let side = forceSide;
     if (side === -1) {
-      const canP = pCnt < (rarity === 1 ? magicMaxP : maxP) && spP.n > 0;
-      const canS = sCnt < (rarity === 1 ? magicMaxS : maxS) && spS.n > 0;
       if (canP && canS) side = rng() < 0.5 ? 0 : 1;
       else if (canP) side = 0;
       else if (canS) side = 1;
       else return;
     }
-    const pool = side === 0 ? P : S;
-    const sub = side === 0 ? spP : spS;
-    const idx = rollUnblockedSub(pool, sub);
+    let pool = side === 0 ? P : S;
+    let idx = rollUnblockedSub(pool, side === 0 ? spP : spS);
+    if (idx < 0 && forceSide === -1 && canP && canS) {
+      side = side === 0 ? 1 : 0;
+      pool = side === 0 ? P : S;
+      idx = rollUnblockedSub(pool, side === 0 ? spP : spS);
+    }
     if (idx >= 0) addMod(pool, idx, 0);
   };
 
@@ -618,6 +625,20 @@ export function runConcreteMonteCarlo(
         case 20: runDesecrate(0, 6, arg); break;
         case 21: runDesecrate(1, 3, arg); break;
         case 22: runDesecrate(1, 6, arg); break;
+        case 24:
+          addRandom(-1, minLvl);
+          addRandom(-1, minLvl);
+          break;
+        case 25:
+          addRandom(0, minLvl);
+          if (pCnt < maxP) addRandom(0, minLvl);
+          else addRandom(-1, minLvl);
+          break;
+        case 26:
+          addRandom(1, minLvl);
+          if (sCnt < maxS) addRandom(1, minLvl);
+          else addRandom(-1, minLvl);
+          break;
         default:
           throw new Error(`Unhandled MC code ${code}`);
       }

@@ -11,7 +11,7 @@ import {
   type WeaponDataset,
 } from '../data/types';
 import { DEFAULT_COMMUNITY_OVERLAY } from '../data/weightOverlay';
-import { findEssenceForMods } from '../rules/mechanicsRegistry';
+import { findEssenceForMods, type EssenceTier } from '../rules/mechanicsRegistry';
 
 export type AffixSource = 'roll' | 'abyss' | 'essence';
 
@@ -102,9 +102,14 @@ export function rollChance(kind: AffixKind, minReq: number): number {
   return kind.sideWeight > 0 ? w / kind.sideWeight : 0;
 }
 
-export function essenceFor(kind: AffixKind, minReq: number, itemClass: string) {
+export function essenceFor(
+  kind: AffixKind,
+  minReq: number,
+  itemClass: string,
+  disabledEssenceTiers?: ReadonlySet<EssenceTier>
+) {
   if (kind.source === 'abyss') return null;
-  return findEssenceForMods(itemClass, new Set(accepted(kind, minReq).map((m) => m.id)));
+  return findEssenceForMods(itemClass, new Set(accepted(kind, minReq).map((m) => m.id)), disabledEssenceTiers);
 }
 
 export const defaultMinReq = (kind: AffixKind) => kind.tiers[Math.min(1, kind.tiers.length - 1)].requiredLevel;
