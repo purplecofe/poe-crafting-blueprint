@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 /** Height of `#top`, which covers the top of the view on wide screens. */
 export const TOP_BAR = 48;
+/** Space `#bar` takes at the bottom of the view; it wraps to more lines on long routes. */
+const bottomBar = () => (document.getElementById('bar')?.offsetHeight ?? 56) + 34;
 const NARROW = '(max-width: 760px)';
 
 export function useNarrow() {
@@ -125,7 +127,7 @@ export function useCanvas(narrow: boolean) {
         return;
       }
       const b = box(el);
-      const room = innerHeight - 90 - TOP_BAR;
+      const room = innerHeight - bottomBar() - TOP_BAR;
       const z = opts.z ?? Math.min(0.95, (innerWidth * 0.94) / b.w, (room * 0.94) / b.h);
       cam.current = {
         z,
@@ -146,7 +148,7 @@ export function useCanvas(narrow: boolean) {
       const c = cam.current;
       const z = Math.min(c.z, (innerWidth - 40) / (b.w + 250));
       const left = Math.max(20, c.x + b.l * c.z);
-      const top = Math.min(Math.max(TOP_BAR + 20, c.y + b.t * c.z), Math.max(TOP_BAR + 20, innerHeight - 100 - b.h * z));
+      const top = Math.min(Math.max(TOP_BAR + 20, c.y + b.t * c.z), Math.max(TOP_BAR + 20, innerHeight - bottomBar() - 10 - b.h * z));
       const x = Math.min(left, innerWidth - 20 - (b.w + 250) * z) - b.l * z;
       const y = top - b.t * z;
       if (Math.abs(x - c.x) + Math.abs(y - c.y) < 1 && z === c.z) return;
