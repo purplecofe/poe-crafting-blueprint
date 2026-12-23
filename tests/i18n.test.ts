@@ -7,7 +7,7 @@ import { ABYSS_BONES, BLOODVIALS, FORGEMARK_FAMILIES, getItemProfile, type Macro
 import { errorDetail, type ErrorDetail } from '../src/errors';
 import { WORDS } from '../src/i18n';
 import { faqPathFor, pathFor, pickLocale, type Locale } from '../src/i18n/locale';
-import { STEP_IDS, extractRouteMap, type OutcomeText, type RouteMaterial, type RouteSlot } from '../src/solver/routeMap';
+import { STEP_IDS, actionMaterials, extractRouteMap, type OutcomeText, type RouteMaterial, type RouteSlot } from '../src/solver/routeMap';
 import { clashWith, defaultMinReq, kindsFor, matchesSearch, toTarget, type AffixKind } from '../src/ui/affixes';
 import { dataset, solveGoal } from './fixtures';
 
@@ -72,8 +72,19 @@ describe('both languages describe the same route', () => {
   it('names materials as the game data does', () => {
     const official = new Map(Object.values(dataset.currencies).flat().map((c) => [c.name, c.nameZh]));
     expect(materials.size).toBeGreaterThan(5);
+    const { ctx } = solveGoal({
+      id: '', title: '', description: '', baseId: goals[0].base.id, ilvl: 82,
+      targets: goals[0].chosen.map((k) => toTarget(k, defaultMinReq(k))),
+    });
+    const st = { rarity: 2 as const, mask: 0, lowP: 0, highP: 0, lowS: 0, highS: 0, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 };
+    const greaterMats = [
+      ...actionMaterials('OMEN_GREATER_EXALT', st, ctx),
+      ...actionMaterials('OMEN_SINISTRAL_GREATER_EXALT', st, ctx),
+      ...actionMaterials('OMEN_DEXTRAL_GREATER_EXALT', st, ctx),
+    ];
     for (const x of [
       ...materials.values(),
+      ...greaterMats,
       ...Object.values(ABYSS_BONES),
       ...WEAPON_ESSENCES,
       ...Object.values(FORGEMARK_FAMILIES).flatMap((f) => Object.values(f).filter((s) => s !== undefined)),
@@ -89,17 +100,25 @@ describe('both languages describe the same route', () => {
       { type: 'lockedBlocker' },
       { type: 'lockedTarget', target: 0 },
       { type: 'gainedAndLost', gained: [0, 1], lost: [2] },
+      { type: 'gainedAndBlocked', gained: [0], blocked: [1] },
+      { type: 'gained', via: 'roll', gained: [0, 1], replaced: null },
+      ...sides.map((junk) => ({ type: 'gained' as const, via: 'roll' as const, gained: [0], replaced: null, junk })),
       ...(['roll', 'essence', 'abyss', 'forgemark', 'bloodmark'] as const).flatMap((via) =>
         [null, ...sides].map((replaced) => ({ type: 'gained' as const, via, gained: [0], replaced }))
       ),
       { type: 'lostToBlocker', lost: [0] },
       { type: 'blocked', targets: [0] },
+      { type: 'blocked', targets: [0, 1] },
+      ...sides.map((junk) => ({ type: 'blocked' as const, targets: [0], junk })),
       { type: 'unblocked', targets: [0] },
       ...[null, ...sides].map((added) => ({ type: 'lost' as const, lost: [0], added })),
       { type: 'abyssMissed', blocks: null },
       { type: 'abyssMissed', blocks: 0 },
       ...[null, ...sides].map((side) => ({ type: 'removedJunk' as const, side })),
       { type: 'swappedJunk', removed: 'P', added: 'S' },
+      { type: 'addedTwoJunk', p: 2, s: 0 },
+      { type: 'addedTwoJunk', p: 0, s: 2 },
+      { type: 'addedTwoJunk', p: 1, s: 1 },
       ...sides.flatMap((side) => [{ type: 'addedJunk' as const, side }, { type: 'lockedJunk' as const, side }]),
       { type: 'stillJunk' },
     ];
@@ -134,6 +153,8 @@ describe('both languages describe the same route', () => {
     expect(WORDS.zh.m.error(errors[5], String)).toContain('前綴 3/2');
     expect(WORDS.en.m.outcome(outcomes[2], (i) => `T${i}`)).toBe('Hit {T0} and {T1}, but lost {T2}');
     expect(Object.keys(WORDS.en.m.steps).sort()).toEqual([...STEP_IDS].sort());
+    expect(WORDS.zh.m.faq.missing.rows.otherCurrency.why).not.toContain('大幅提升之兆');
+    expect(WORDS.en.m.faq.missing.rows.otherCurrency.why).not.toContain('Omen of Greater Exaltation');
     expect(errorDetail(new Error('x'))).toEqual({ code: 'unexpected', message: 'x' });
   });
 

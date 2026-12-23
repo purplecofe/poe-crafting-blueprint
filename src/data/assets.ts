@@ -23,6 +23,7 @@ export const CURRENCY_ICON_PATHS = {
   chaos: 'Art/2DItems/Currency/CurrencyRerollRare.webp',
   annul: 'Art/2DItems/Currency/AnnullOrb.webp',
   fracture: 'Art/2DItems/Currency/FracturingOrb.webp',
+  omen_greater_exalt: 'Art/2DItems/Currency/Omens/VoodooOmens1Yellow.webp',
   omen_sinistral_exalt: 'Art/2DItems/Currency/Omens/VoodooOmens2Yellow.webp',
   omen_dextral_exalt: 'Art/2DItems/Currency/Omens/VoodooOmens3Yellow.webp',
   omen_sinistral_erasure: 'Art/2DItems/Currency/Omens/VoodooOmens2Dark.webp',

@@ -78,10 +78,41 @@ describe('Affix limits in the rules', () => {
     const ctx = ctxFor('Dusk Ring', [target('IncreasedLife', 'P')]);
     const adds = (highP: number, highS: number) =>
       enumerateActionsC(junk(2, highP, highS), ctx).map((a) => a.action).filter((a) => a.endsWith('EXALT')).sort();
-    expect(adds(3, 1)).toEqual(['EXALT', 'OMEN_DEXTRAL_EXALT', 'OMEN_SINISTRAL_EXALT']);
+    expect(adds(3, 1)).toEqual(['EXALT', 'OMEN_DEXTRAL_EXALT', 'OMEN_GREATER_EXALT', 'OMEN_SINISTRAL_EXALT']);
+    expect(adds(2, 1)).toEqual([
+      'EXALT',
+      'OMEN_DEXTRAL_EXALT',
+      'OMEN_GREATER_EXALT',
+      'OMEN_SINISTRAL_EXALT',
+      'OMEN_SINISTRAL_GREATER_EXALT',
+    ]);
+    expect(adds(3, 0)).toEqual([
+      'EXALT',
+      'OMEN_DEXTRAL_EXALT',
+      'OMEN_DEXTRAL_GREATER_EXALT',
+      'OMEN_GREATER_EXALT',
+      'OMEN_SINISTRAL_EXALT',
+    ]);
+    expect(adds(2, 0)).toEqual([
+      'EXALT',
+      'OMEN_DEXTRAL_EXALT',
+      'OMEN_DEXTRAL_GREATER_EXALT',
+      'OMEN_GREATER_EXALT',
+      'OMEN_SINISTRAL_EXALT',
+      'OMEN_SINISTRAL_GREATER_EXALT',
+    ]);
     expect(adds(3, 2)).toEqual(['EXALT', 'OMEN_SINISTRAL_EXALT']);
     expect(adds(4, 1)).toEqual(['EXALT', 'OMEN_DEXTRAL_EXALT']);
     expect(adds(4, 2)).toEqual([]);
+
+    const penumbraCtx = ctxFor('Penumbra Ring', [target('IncreasedLife', 'P')]);
+    const penumbraAdds = enumerateActionsC(junk(2, 0, 0), penumbraCtx)
+      .map((a) => a.action)
+      .filter((a) => a.endsWith('EXALT'))
+      .sort();
+    expect(penumbraAdds).toContain('OMEN_SINISTRAL_GREATER_EXALT');
+    expect(penumbraAdds).toContain('OMEN_GREATER_EXALT');
+    expect(penumbraAdds).not.toContain('OMEN_DEXTRAL_GREATER_EXALT');
   });
 
   it('rejects a Magic start where a Magic item cannot hold both a prefix and a suffix', () => {

@@ -124,6 +124,28 @@ describe('Route map built from the solved policy', () => {
       }
     });
   }
+  it('lists single and stacked Greater Exaltation omens with tiered Exalted Orb materials', () => {
+    const { ctx } = solveGoal(TEST_GOALS[0]);
+    const st = { rarity: 2 as const, mask: 0, lowP: 0, highP: 1, lowS: 0, highS: 1, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 };
+    expect(actionMaterials('OMEN_GREATER_EXALT', st, ctx).map((m) => m.name)).toEqual([
+      'Omen of Greater Exaltation',
+      'Exalted Orb',
+    ]);
+    expect(actionMaterials('OMEN_GREATER_EXALT_PERFECT', st, ctx).map((m) => m.name)).toEqual([
+      'Omen of Greater Exaltation',
+      'Perfect Exalted Orb',
+    ]);
+    expect(actionMaterials('OMEN_SINISTRAL_GREATER_EXALT_GREATER', st, ctx).map((m) => m.name)).toEqual([
+      'Omen of Sinistral Exaltation',
+      'Omen of Greater Exaltation',
+      'Greater Exalted Orb',
+    ]);
+    expect(actionMaterials('OMEN_DEXTRAL_GREATER_EXALT', st, ctx).map((m) => m.name)).toEqual([
+      'Omen of Dextral Exaltation',
+      'Omen of Greater Exaltation',
+      'Exalted Orb',
+    ]);
+  });
 });
 
 // Each of these once sent a concrete item round in circles: the model merged items that behave differently.

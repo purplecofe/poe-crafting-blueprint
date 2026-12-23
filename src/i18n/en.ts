@@ -22,6 +22,9 @@ const steps: Readonly<Record<StepId, readonly [name: string, why: string]>> = {
   EXALT: ['Exalt', 'Adds one random modifier, prefix or suffix.'],
   OMEN_SINISTRAL_EXALT: ['Exalt a prefix', 'The omen makes sure this adds a prefix.'],
   OMEN_DEXTRAL_EXALT: ['Exalt a suffix', 'The omen makes sure this adds a suffix.'],
+  OMEN_GREATER_EXALT: ['Exalt two modifiers', 'The omen makes this Exalted Orb add two random modifiers, prefix or suffix.'],
+  OMEN_SINISTRAL_GREATER_EXALT: ['Exalt two prefixes', 'Both omens together make this Exalted Orb add two prefixes at once.'],
+  OMEN_DEXTRAL_GREATER_EXALT: ['Exalt two suffixes', 'Both omens together make this Exalted Orb add two suffixes at once.'],
   CHAOS: ['Chaos', 'Removes a random modifier, then adds a random one.'],
   OMEN_SINISTRAL_ERASURE_CHAOS: ['Chaos a prefix', 'Only removes a prefix. If suffixes are full, the new modifier is a prefix too.'],
   OMEN_DEXTRAL_ERASURE_CHAOS: ['Chaos a suffix', 'Only removes a suffix. If prefixes are full, the new modifier is a suffix too.'],
@@ -55,12 +58,13 @@ function outcome(o: OutcomeText, name: TargetName): string {
     case 'lockedTarget': return `Locked ${names([o.target])}`;
     case 'lockedJunk': return `Locked a junk ${SIDE[o.side]}`;
     case 'gainedAndLost': return `Hit ${names(o.gained)}, but lost ${names(o.lost)}`;
+    case 'gainedAndBlocked': return `Hit ${names(o.gained)}, but also rolled a related modifier blocking ${names(o.blocked)}`;
     case 'gained': {
       const verb = { roll: 'Hit', essence: 'Guaranteed', abyss: 'Revealed', forgemark: 'Forgemarked', bloodmark: 'Bloodmarked' }[o.via];
-      return `${verb} ${names(o.gained)}${o.replaced ? `, replacing a junk ${SIDE[o.replaced]}` : ''}`;
+      return `${verb} ${names(o.gained)}${o.replaced ? `, replacing a junk ${SIDE[o.replaced]}` : ''}${o.junk ? ` and a junk ${SIDE[o.junk]}` : ''}`;
     }
     case 'lostToBlocker': return `Lost ${names(o.lost)} and rolled a related modifier that does not count`;
-    case 'blocked': return `Rolled a related modifier that does not count and blocks ${names(o.targets)}`;
+    case 'blocked': return `Rolled a related modifier that does not count and blocks ${names(o.targets)}${o.junk ? `, plus a junk ${SIDE[o.junk]}` : ''}`;
     case 'unblocked': return `Removed the modifier blocking ${names(o.targets)}`;
     case 'lost': return `Lost ${names(o.lost)}${o.added ? ` and rolled a junk ${SIDE[o.added]}` : ''}`;
     case 'abyssMissed':
@@ -69,6 +73,8 @@ function outcome(o: OutcomeText, name: TargetName): string {
         : `Missed, and the junk you have to take blocks ${names([o.blocks])}`;
     case 'removedJunk': return `Removed a junk ${o.side ? SIDE[o.side] : 'modifier'}`;
     case 'swappedJunk': return `Swapped a junk ${SIDE[o.removed]} for a junk ${SIDE[o.added]}`;
+    case 'addedTwoJunk':
+      return o.p === 2 ? 'Rolled two junk prefixes' : o.s === 2 ? 'Rolled two junk suffixes' : 'Rolled a junk prefix and a junk suffix';
     case 'addedJunk': return `Rolled a junk ${SIDE[o.side]}`;
     case 'stillJunk': return 'Still junk';
   }
@@ -338,7 +344,7 @@ export const en: Messages = {
         colours: faq('What do the colours mean?', { show: 'colours' }),
         average: faq(
           'What does "18 uses on average" mean?',
-          'Using one currency item counts as one use, and so does activating an Omen together with the currency it affects. 18 is the average over many attempts at the same target. Yours may take fewer or more.'
+          'Using one currency item counts as one use, and so does activating one or more Omens together with the currency they affect, ignoring currency and Omen prices. 18 is the average over many attempts at the same target. Yours may take fewer or more.'
         ),
         shopping: faq('Should I buy exactly the average materials?', 'No. It is what you use on average, not an amount that is sure to be enough. Bad luck takes more, so bring some extra.'),
         brick: faq('Why does it keep telling me to start a new base?', 'Because saving this item takes more uses on average than starting over. The route only counts uses, so it gives up early.'),
@@ -396,8 +402,8 @@ export const en: Messages = {
         },
         otherCurrency: {
           what: 'Orb of Alchemy and some Omens',
-          why: 'Omen of Greater Exaltation adds two modifiers at once and an Orb of Alchemy gives four. These rules are not built in yet.',
-          instead: 'Routes use other currency instead.',
+          why: 'An Orb of Alchemy gives four modifiers at once, and Omens like Catalysing Exaltation and Greater Annulment are not built in yet.',
+          instead: 'Routes use other currency and supported Omens instead.',
         },
         liquids: {
           what: 'Potent Liquid Contempt and similar, for jewels',

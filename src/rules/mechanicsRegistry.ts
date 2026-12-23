@@ -19,6 +19,9 @@ export const STEP_IDS = [
   'EXALT',
   'OMEN_SINISTRAL_EXALT',
   'OMEN_DEXTRAL_EXALT',
+  'OMEN_GREATER_EXALT',
+  'OMEN_SINISTRAL_GREATER_EXALT',
+  'OMEN_DEXTRAL_GREATER_EXALT',
   'CHAOS',
   'OMEN_SINISTRAL_ERASURE_CHAOS',
   'OMEN_DEXTRAL_ERASURE_CHAOS',
@@ -64,6 +67,9 @@ export const TIERED_ACTION_BASES = {
   EXALT: 'exalt',
   OMEN_SINISTRAL_EXALT: 'exalt',
   OMEN_DEXTRAL_EXALT: 'exalt',
+  OMEN_GREATER_EXALT: 'exalt',
+  OMEN_SINISTRAL_GREATER_EXALT: 'exalt',
+  OMEN_DEXTRAL_GREATER_EXALT: 'exalt',
   CHAOS: 'chaos',
   OMEN_SINISTRAL_ERASURE_CHAOS: 'chaos',
   OMEN_DEXTRAL_ERASURE_CHAOS: 'chaos',
@@ -162,6 +168,18 @@ const STATIC_ACTIONS: Readonly<Record<string, Omit<ActionMeta, 'key'>>> = {
   OMEN_DEXTRAL_EXALT: {
     labelZh: '右旋提升之兆 + 崇高石',
     ruleSummary: '啟動 [右旋提升之兆] 後點 [崇高石]，保證這次只附加後綴。',
+  },
+  OMEN_GREATER_EXALT: {
+    labelZh: '大幅提升之兆 + 崇高石',
+    ruleSummary: '啟動 [大幅提升之兆] 後點 [崇高石]，一次隨機附加 2 條前綴或後綴。',
+  },
+  OMEN_SINISTRAL_GREATER_EXALT: {
+    labelZh: '左旋＋大幅提升之兆 + 崇高石',
+    ruleSummary: '同時啟動 [左旋提升之兆] 與 [大幅提升之兆] 後點 [崇高石]，保證一次附加 2 條前綴。',
+  },
+  OMEN_DEXTRAL_GREATER_EXALT: {
+    labelZh: '右旋＋大幅提升之兆 + 崇高石',
+    ruleSummary: '同時啟動 [右旋提升之兆] 與 [大幅提升之兆] 後點 [崇高石]，保證一次附加 2 條後綴。',
   },
   CHAOS: {
     labelZh: '混沌石（隨機 1 換 1）',

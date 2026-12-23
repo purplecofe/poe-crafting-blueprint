@@ -1549,6 +1549,42 @@ export function enumerateActionsC(
           ctx.canRollWithMinLevel(side, minLvl) ? rollOutcomes(st, side, 2, minLvl) : []
         );
       }
+      const addTwoToRare = (base: LevelCState, minModLevel: number): RawOutcome[] => {
+        const step1 = addToRare(base, minModLevel);
+        if (step1.length === 0) return [];
+        const out: RawOutcome[] = [];
+        for (const s1 of step1) {
+          const step2 = addToRare(s1.state, minModLevel);
+          if (step2.length === 0) return [];
+          for (const s2 of step2) {
+            out.push({ state: s2.state, key: s2.key, prob: s1.prob * s2.prob });
+          }
+        }
+        return out;
+      };
+      const addTwoOnSide = (base: LevelCState, side: AffixSide, minModLevel: number): RawOutcome[] => {
+        if (!ctx.canRollWithMinLevel(side, minModLevel)) return [];
+        const step1 = rollOutcomes(base, side, 2, minModLevel);
+        if (step1.length === 0) return [];
+        const out: RawOutcome[] = [];
+        for (const s1 of step1) {
+          const step2 = rollOutcomes(s1.state, side, 2, minModLevel);
+          if (step2.length === 0) return [];
+          for (const s2 of step2) {
+            out.push({ state: s2.state, prob: s1.prob * s2.prob });
+          }
+        }
+        return out;
+      };
+      if (c.total <= maxTotal - 2) {
+        pushTieredAction('OMEN_GREATER_EXALT', (minLvl) => addTwoToRare(st, minLvl));
+      }
+      if (c.p <= maxP - 2) {
+        pushTieredAction('OMEN_SINISTRAL_GREATER_EXALT', (minLvl) => addTwoOnSide(st, 'P', minLvl));
+      }
+      if (c.s <= maxS - 2) {
+        pushTieredAction('OMEN_DEXTRAL_GREATER_EXALT', (minLvl) => addTwoOnSide(st, 'S', minLvl));
+      }
     }
   }
 

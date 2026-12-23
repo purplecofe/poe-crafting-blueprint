@@ -26,6 +26,9 @@ const steps: Readonly<Record<StepId, readonly [name: string, why: string]>> = {
   EXALT: ['丟崇高', '隨機補一條詞，前後綴都可能。'],
   OMEN_SINISTRAL_EXALT: ['補前綴', '預兆保證這手只補前綴。'],
   OMEN_DEXTRAL_EXALT: ['補後綴', '預兆保證這手只補後綴。'],
+  OMEN_GREATER_EXALT: ['崇高補兩詞', '預兆讓這手崇高一次隨機補兩條詞，前後綴都可能。'],
+  OMEN_SINISTRAL_GREATER_EXALT: ['一次補兩前綴', '同時開左旋和大幅提升之兆，這手崇高一次補兩條前綴。'],
+  OMEN_DEXTRAL_GREATER_EXALT: ['一次補兩後綴', '同時開右旋和大幅提升之兆，這手崇高一次補兩條後綴。'],
   CHAOS: ['洗詞', '隨機拿掉一條，再隨機補一條。'],
   OMEN_SINISTRAL_ERASURE_CHAOS: ['洗前綴', '只會拿掉前綴。後綴滿了的話，補回來的也一定是前綴。'],
   OMEN_DEXTRAL_ERASURE_CHAOS: ['洗後綴', '只會拿掉後綴。前綴滿了的話，補回來的也一定是後綴。'],
@@ -59,18 +62,21 @@ function outcome(o: OutcomeText, name: TargetName): string {
     case 'lockedTarget': return `鎖到 ${names([o.target])}`;
     case 'lockedJunk': return `鎖到沒用的${SIDE[o.side]}`;
     case 'gainedAndLost': return `出 ${names(o.gained)}，但洗掉 ${names(o.lost)}`;
+    case 'gainedAndBlocked': return `出 ${names(o.gained)}，但也出了卡住 ${names(o.blocked)} 的同類詞`;
     case 'gained': {
       const verb = { roll: '出', essence: '必定拿到', abyss: '揭到', forgemark: '標記鎖出', bloodmark: '血瓶鎖出' }[o.via];
-      return `${verb} ${names(o.gained)}${o.replaced ? `，換掉一條${SIDE[o.replaced]}雜詞` : ''}`;
+      return `${verb} ${names(o.gained)}${o.replaced ? `，換掉一條${SIDE[o.replaced]}雜詞` : ''}${o.junk ? `，另出一條沒用的${SIDE[o.junk]}` : ''}`;
     }
     case 'lostToBlocker': return `洗掉 ${names(o.lost)}，補回一條同類但不合格的詞`;
-    case 'blocked': return `出 ${names(o.targets)} 的同類詞，但不合格，位子被卡住`;
+    case 'blocked': return `出 ${names(o.targets)} 的同類詞，但不合格，位子被卡住${o.junk ? `，另出一條沒用的${SIDE[o.junk]}` : ''}`;
     case 'unblocked': return `拿掉卡住 ${names(o.targets)} 的同類詞`;
     case 'lost': return `洗掉 ${names(o.lost)}${o.added ? `，補回沒用的${SIDE[o.added]}` : ''}`;
     case 'abyssMissed':
       return o.blocks === null ? '沒揭到，只能先拿一條深淵雜詞' : `沒揭到，拿到會卡住 ${names([o.blocks])} 的深淵雜詞`;
     case 'removedJunk': return `拿掉一條${o.side ? SIDE[o.side] : ''}雜詞`;
     case 'swappedJunk': return `${SIDE[o.removed]}雜詞換成${SIDE[o.added]}雜詞`;
+    case 'addedTwoJunk':
+      return o.p === 2 ? '出兩條沒用的前綴' : o.s === 2 ? '出兩條沒用的後綴' : '各出一條沒用的前綴和後綴';
     case 'addedJunk': return `出沒用的${SIDE[o.side]}`;
     case 'stillJunk': return '還是雜詞';
   }
@@ -353,7 +359,7 @@ export const zh = {
         colours: faq('顏色代表什麼？', { show: 'colours' }),
         average: faq(
           '「平均 18 手」是什麼意思？',
-          '用一次通貨算一手，開預兆再用通貨也算一手。平均 18 手，是同樣的目標做很多次的平均，你這次可能更快，也可能更久。'
+          '用一次通貨算一手，開一個或多個預兆再點通貨也都算一手，且未計算預兆與通貨市價。平均 18 手，是同樣的目標做很多次的平均，你這次可能更快，也可能更久。'
         ),
         shopping: faq('平均備料要照著買嗎？', '那是平均會用掉的數量，不是保證夠用的數量。運氣差的時候會超過，建議多備一些。'),
         brick: faq('為什麼一直叫我換底？', '因為繼續補救這件，平均要花的手數比拿新底子重做還多。做法只看手數，所以會很果斷。'),
@@ -411,8 +417,8 @@ export const zh = {
         },
         otherCurrency: {
           what: '點金石、部分預兆',
-          why: '像大幅提升之兆會一次補兩條詞，點金石一次出四條，這些規則還沒寫進來。',
-          instead: '目前的做法會用其他通貨代替。',
+          why: '像點金石一次出四條詞，催化喜悅之兆和大幅廢止之兆等規則還沒寫進來。',
+          instead: '目前的做法會用其他通貨和已支援的預兆代替。',
         },
         liquids: {
           what: '珠寶用的液態蔑視等材料',

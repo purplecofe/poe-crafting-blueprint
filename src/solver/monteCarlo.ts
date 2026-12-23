@@ -80,6 +80,9 @@ const ACTION_CODES: Readonly<Record<StepId | 'RESTART' | 'GOAL', number>> = {
   FORGEMARK_P: 30,
   FORGEMARK_S: 31,
   BLOODMARK: 32,
+  OMEN_GREATER_EXALT: 33,
+  OMEN_SINISTRAL_GREATER_EXALT: 34,
+  OMEN_DEXTRAL_GREATER_EXALT: 35,
   GOAL: 99,
 };
 
@@ -732,6 +735,9 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
         case 5: addRandom(-1, minLvl); break;
         case 6: addRandom(0, minLvl); break;
         case 7: addRandom(1, minLvl); break;
+        case 33: addRandom(-1, minLvl); addRandom(-1, minLvl); break;
+        case 34: addRandom(0, minLvl); addRandom(0, minLvl); break;
+        case 35: addRandom(1, minLvl); addRandom(1, minLvl); break;
         case 8: removeRandom(-1); addRandom(-1, minLvl); break;
         case 9: removeRandom(0); addRandom(-1, minLvl); break;
         case 10: removeRandom(1); addRandom(-1, minLvl); break;

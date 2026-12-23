@@ -11,7 +11,7 @@ import {
   withGroupWeightOverride,
 } from '../src/data/weightOverlay';
 import { describeAction, findEssenceForMods } from '../src/rules/mechanicsRegistry';
-import { classifyMagicMod, enumerateActionsC, resolveGoalContext, startStateC } from '../src/rules/transitionEngine';
+import { classifyMagicMod, enumerateActionsC, getStateCountsC, resolveGoalContext, startStateC } from '../src/rules/transitionEngine';
 
 describe('Layer A: RePoE weapon dataset & pluggable weight overlay', () => {
   it('loads released non-unique PoE2 weapon bases and includes desecrated mods', () => {
@@ -815,5 +815,103 @@ describe('Essence rules (poe2db)', () => {
     });
     expect(ctxAmulet.targets[0].bloodvial?.name).toBe('Bloodvial of Rithva');
     expect(ctxAmulet.targets[1].bloodvial?.name).toBe('Bloodvial of Sevira');
+  });
+
+  it('models Omen of Greater Exaltation and stacked directional variants with slot, omen, tier, and Jewel limits', () => {
+    const preset = TEST_GOALS[0]; // phys_bow_4 (target 2 = IncreasedAttackSpeed, max req 37)
+    const pool = resolveWeaponPool(dataset, preset.baseId, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const ctxOn = resolveGoalContext(pool, {
+      ...preset,
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+      maxOrbTier: 'perfect',
+    });
+    const ctxOff = resolveGoalContext(pool, {
+      ...preset,
+      enabledMechanisms: { ...ALL_MECHANISMS_ENABLED, omens: false },
+      restartPenalty: 0,
+      maxOrbTier: 'perfect',
+    });
+
+    const rare2: LevelCState = { rarity: 2, mask: 0, lowP: 0, highP: 1, lowS: 0, highS: 1, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 };
+    const acts2 = enumerateActionsC(rare2, ctxOn);
+    for (const base of ['OMEN_GREATER_EXALT', 'OMEN_SINISTRAL_GREATER_EXALT', 'OMEN_DEXTRAL_GREATER_EXALT'] as const) {
+      const variants = acts2.filter((a) => a.action === base || a.action.startsWith(`${base}_`));
+      expect(variants.map((a) => a.action), base).toEqual([base, `${base}_GREATER`, `${base}_PERFECT`]);
+      for (const act of variants) {
+        expect(act.transitions.reduce((s, t) => s + t.prob, 0), act.action).toBeCloseTo(1, 6);
+        for (const tr of act.transitions) {
+          const next = getStateCountsC(tr.state, ctxOn.targets);
+          expect(next.total, act.action).toBe(4);
+          if (base === 'OMEN_SINISTRAL_GREATER_EXALT') expect(next.p, act.action).toBe(3);
+          if (base === 'OMEN_DEXTRAL_GREATER_EXALT') expect(next.s, act.action).toBe(3);
+        }
+      }
+    }
+
+    // Perfect tier (minModLevel=50) must apply to both rolls: IncreasedAttackSpeed (idx 2, max req 37) cannot hit.
+    for (const perfectName of ['OMEN_GREATER_EXALT_PERFECT', 'OMEN_DEXTRAL_GREATER_EXALT_PERFECT'] as const) {
+      const perfectAct = acts2.find((a) => a.action === perfectName)!;
+      expect(perfectAct.transitions.some((tr) => (tr.state.mask & (1 << 2)) !== 0), perfectName).toBe(false);
+    }
+
+    // omens: false disables all three Greater Exalt actions.
+    expect(enumerateActionsC(rare2, ctxOff).some((a) => a.action.includes('GREATER_EXALT'))).toBe(false);
+
+    // 5/6 Rare (1 open slot) cannot use any Greater Exalt action.
+    const rare5: LevelCState = { ...rare2, highP: 3, highS: 2 };
+    expect(enumerateActionsC(rare5, ctxOn).some((a) => a.action.includes('GREATER_EXALT'))).toBe(false);
+    // 6/6 Rare (full) cannot use any Greater Exalt action.
+    const rare6: LevelCState = { ...rare2, highP: 3, highS: 3 };
+    expect(enumerateActionsC(rare6, ctxOn).some((a) => a.action.includes('GREATER_EXALT'))).toBe(false);
+    // 4/6 Rare (2P + 2S): only OMEN_GREATER_EXALT fits; neither side has 2 open slots.
+    const rare4: LevelCState = { ...rare2, highP: 2, highS: 2 };
+    const names4 = enumerateActionsC(rare4, ctxOn).map((a) => a.action);
+    expect(names4).toContain('OMEN_GREATER_EXALT');
+    expect(names4).not.toContain('OMEN_SINISTRAL_GREATER_EXALT');
+    expect(names4).not.toContain('OMEN_DEXTRAL_GREATER_EXALT');
+    // 4/6 Rare (1P + 3S): OMEN_GREATER_EXALT precedes OMEN_SINISTRAL_GREATER_EXALT so ties favor the single omen.
+    const rare4OpenP: LevelCState = { ...rare2, highP: 1, highS: 3 };
+    const names4OpenP = enumerateActionsC(rare4OpenP, ctxOn).map((a) => a.action);
+    expect(names4OpenP.indexOf('OMEN_GREATER_EXALT')).toBeGreaterThanOrEqual(0);
+    expect(names4OpenP.indexOf('OMEN_GREATER_EXALT')).toBeLessThan(names4OpenP.indexOf('OMEN_SINISTRAL_GREATER_EXALT'));
+    expect(names4OpenP).not.toContain('OMEN_DEXTRAL_GREATER_EXALT');
+
+    // ilvl 45 omits _PERFECT tiers on Greater Exalt actions.
+    const pool45 = resolveWeaponPool(dataset, preset.baseId, 45, DEFAULT_COMMUNITY_OVERLAY);
+    const ctx45 = resolveGoalContext(pool45, {
+      ...preset,
+      ilvl: 45,
+      targets: [
+        { id: 't_atk_spd', label: 'AtkSpeed', side: 'S', isDesecrated: false, group: 'IncreasedAttackSpeed', minReq: 30 },
+      ],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+      maxOrbTier: 'perfect',
+    });
+    const names45 = enumerateActionsC(rare2, ctx45).map((a) => a.action);
+    expect(names45).toContain('OMEN_GREATER_EXALT_GREATER');
+    expect(names45).not.toContain('OMEN_GREATER_EXALT_PERFECT');
+    expect(names45).not.toContain('OMEN_DEXTRAL_GREATER_EXALT_PERFECT');
+
+    // Jewel 2P+2S gating.
+    const jewelId = 'Metadata/Items/Jewels/JewelDex';
+    const jewelPool = resolveWeaponPool(dataset, jewelId, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const jewelCtx = resolveGoalContext(jewelPool, {
+      id: 'jewel-ge', title: '', description: '', baseId: jewelId, ilvl: 82,
+      targets: [{ id: 'j0', label: 'j0', side: 'P', isDesecrated: false, group: jewelPool.prefixes[0].primaryGroup, minReq: 1 }],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+      maxOrbTier: 'perfect',
+    });
+    const jewel2P: LevelCState = { ...rare2, highP: 2, highS: 0 };
+    const jewel2PNames = enumerateActionsC(jewel2P, jewelCtx).map((a) => a.action);
+    expect(jewel2PNames).toContain('OMEN_GREATER_EXALT');
+    expect(jewel2PNames).toContain('OMEN_DEXTRAL_GREATER_EXALT');
+    expect(jewel2PNames).not.toContain('OMEN_SINISTRAL_GREATER_EXALT');
+    expect(jewel2PNames.some((n) => n.endsWith('_GREATER') || n.endsWith('_PERFECT'))).toBe(false);
+
+    const jewel3: LevelCState = { ...rare2, highP: 2, highS: 1 };
+    expect(enumerateActionsC(jewel3, jewelCtx).some((a) => a.action.includes('GREATER_EXALT'))).toBe(false);
   });
 });
