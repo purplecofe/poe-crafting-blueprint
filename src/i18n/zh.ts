@@ -128,10 +128,16 @@ const methods: Readonly<Record<Method, string>> = {
 const orbTiers: Readonly<Record<CurrencyTier, string>> = { normal: '一般', greater: '高階', perfect: '完美' };
 const sources: Readonly<Record<AffixSource, string>> = { roll: '一般', essence: '完美精髓', abyss: '深淵' };
 
-/** One paragraph of an answer: plain text, text around a link, or the colour legend. */
+/** `columns` sets the order of the cells; the first one names the row. */
+export interface FaqTable {
+  readonly columns: Readonly<Record<string, string>>;
+  readonly rows: Readonly<Record<string, Readonly<Record<string, string>>>>;
+}
+/** One part of an answer: plain text, text around a link, a table, or the colour legend. */
 export type FaqPart =
   | string
   | { readonly before: string; readonly link: 'issues' | 'source'; readonly after: string }
+  | FaqTable
   | { readonly show: 'colours' };
 export interface FaqItem {
   readonly q: string;
@@ -329,6 +335,31 @@ export const zh = {
         limits: faq(
           '不想用某些通貨怎麼辦？',
           '點「做法」，可以關掉精髓、預兆、破裂石和深淵揭示，也可以限制通貨最高用到一般、高階或完美。改完會重新算。'
+        ),
+        currencies: faq(
+          '支援哪些通貨？',
+          {
+            columns: { kind: '種類', items: '支援的項目' },
+            rows: {
+              orbs: {
+                kind: '基礎通貨',
+                items: '蛻變石、增幅石、富豪石、崇高石、混沌石、無效石、破裂石',
+              },
+              essences: {
+                kind: '精髓',
+                items: '磨礪、輕快、戰鬥、命令、電能、強化、烈焰、接地、迅捷、寒冰、隔絕、豐裕、毀滅、探尋、巫術、解凍、肉體、心智',
+              },
+              omens: {
+                kind: '預兆',
+                items: '左旋提升之兆、右旋提升之兆、左旋抹除之兆、右旋抹除之兆、削切之兆、左旋廢止之兆、右旋廢止之兆、光明之兆、左旋結晶之兆、右旋結晶之兆、左旋死靈術之兆、右旋死靈術之兆、深淵迴響之兆',
+              },
+              bones: {
+                kind: '深淵骨頭',
+                items: '古老的顎骨、古老的肋骨、古老的鎖骨、保存良好的顱骨',
+              },
+            },
+          },
+          '高階和完美通貨、各級精髓也都支援。其他沒列出的還不支援，常見的幾種寫在「還沒做和限制」。'
         ),
         follow: faq(
           '「跟著做」是什麼？',
