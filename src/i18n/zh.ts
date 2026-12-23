@@ -145,10 +145,16 @@ const methods: Readonly<Record<Method, string>> = {
 const orbTiers: Readonly<Record<CurrencyTier, string>> = { normal: '一般', greater: '高階', perfect: '完美' };
 const sources: Readonly<Record<AffixSource, string>> = { roll: '一般', essence: '完美精髓', abyss: '深淵', bloodmark: '鮮血標記' };
 
-/** One paragraph of an answer: plain text, text around a link, or the colour legend. */
+/** `columns` sets the order of the cells; the first one names the row. */
+export interface FaqTable {
+  readonly columns: Readonly<Record<string, string>>;
+  readonly rows: Readonly<Record<string, Readonly<Record<string, string>>>>;
+}
+/** One part of an answer: plain text, text around a link, a table, or the colour legend. */
 export type FaqPart =
   | string
   | { readonly before: string; readonly link: 'issues' | 'source'; readonly after: string }
+  | FaqTable
   | { readonly show: 'colours' };
 export interface FaqItem {
   readonly q: string;
@@ -168,6 +174,9 @@ export const zh = {
   sources,
   numberFormat: new Intl.NumberFormat('zh-Hant'),
   underTenth: '不到 0.1',
+  dataVersion: (v: string) => `PoE2 ${v}`,
+  dataSyncedOn: (date: string) => `資料同步 ${date}`,
+  dataVersionTitle: '查看資料同步版本與來源',
 
   steps,
   outcome,
@@ -306,6 +315,7 @@ export const zh = {
   copied: '已複製',
   copyLink: '複製連結',
   linkCopied: '已複製連結',
+  fullLinkCopied: '暫時無法產生短網址，已複製完整連結。',
   copyBlocked: '瀏覽器不允許複製，請直接複製網址列的網址。',
   menu: '選單',
   undo: '復原',
@@ -345,6 +355,39 @@ export const zh = {
         limits: faq(
           '不想用某些通貨怎麼辦？',
           '點「做法」，可以關掉精髓、預兆、破裂石、深淵揭示、熔爐標記和鮮血標記，也可以限制通貨最高用到一般、高階或完美。改完會重新算。'
+        ),
+        currencies: faq(
+          '支援哪些通貨？',
+          {
+            columns: { kind: '種類', items: '支援的項目' },
+            rows: {
+              orbs: {
+                kind: '基礎通貨',
+                items: '蛻變石、增幅石、富豪石、崇高石、混沌石、無效石、破裂石',
+              },
+              essences: {
+                kind: '精髓',
+                items: '磨礪、輕快、戰鬥、命令、電能、強化、烈焰、接地、迅捷、寒冰、隔絕、豐裕、毀滅、探尋、巫術、解凍、肉體、心智',
+              },
+              omens: {
+                kind: '預兆',
+                items: '左旋加冕之兆、右旋加冕之兆、左旋提升之兆、右旋提升之兆、大幅提升之兆、左旋抹除之兆、右旋抹除之兆、削切之兆、左旋廢止之兆、右旋廢止之兆、光明之兆、左旋結晶之兆、右旋結晶之兆、左旋死靈術之兆、右旋死靈術之兆、深淵迴響之兆、領主之兆、諸侯之兆、黑血者之兆',
+              },
+              bones: {
+                kind: '深淵骨頭',
+                items: '古老的顎骨、古老的肋骨、古老的鎖骨、保存良好的顱骨',
+              },
+              forgemarks: {
+                kind: '熔爐標記',
+                items: '腥紅鐵錠、緋紅鐵錠、君王鐵錠、鮮紅皮革、無救皮革、不死皮革、朱紅金錠、燦燿金錠、永恆金錠、粗劣血石',
+              },
+              bloodmarks: {
+                kind: '鮮血標記',
+                items: '科馬凱的血瓶、艾爾德拉的血瓶、瑞瑟瓦的血瓶、瑟薇拉的血瓶',
+              },
+            },
+          },
+          '高階和完美通貨、各級精髓也都支援。其他沒列出的還不支援，常見的幾種寫在「還沒做和限制」。'
         ),
         follow: faq(
           '「跟著做」是什麼？',
@@ -437,10 +480,17 @@ export const zh = {
         },
       },
     },
+    data: {
+      gameVersion: 'PoE2 遊戲版本',
+      upstreamUpdated: 'RePoE 上游更新',
+      source: '資料來源',
+      fromCache: '此次同步使用本地快取，版本資訊可能與線上不同。',
+      unknown: '未記錄',
+    },
     share: {
       title: '保存和回報',
       items: {
-        save: faq('怎麼保存或分享做法？', '你的選擇都存在網址裡。按「複製連結」，加到書籤或傳給別人，打開就是同一份做法。'),
+        save: faq('怎麼保存或分享做法？', '你的選擇都存在網址列的網址裡，加到書籤就能保存。按「複製連結」會把這些選擇存到本站，換成一個短網址；傳給別人，打開就是同一份做法。'),
         report: faq('發現錯誤要去哪裡說？', {
           before: '詞綴翻譯、權重或做裝規則有錯，請到 ',
           link: 'issues',

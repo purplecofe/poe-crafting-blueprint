@@ -260,6 +260,9 @@ export const en: Messages = {
   shopping: 'Average materials',
   whiteBase: 'White base',
   disclaimer: 'Odds use community weight estimates, not official numbers. The route aims for the fewest currency uses and ignores prices.',
+  dataVersion: (v) => `PoE2 ${v}`,
+  dataSyncedOn: (date) => `Data synced ${date}`,
+  dataVersionTitle: 'View synced data version and source',
 
   startHere: 'Start here',
   rarelyUsed: 'Rarely needed',
@@ -293,6 +296,7 @@ export const en: Messages = {
   copied: 'Copied',
   copyLink: 'Copy link',
   linkCopied: 'Link copied',
+  fullLinkCopied: 'Short links are unavailable right now, so the full link was copied.',
   copyBlocked: 'Your browser blocked copying. Copy the URL from the address bar instead.',
   menu: 'Menu',
   undo: 'Undo',
@@ -330,6 +334,39 @@ export const en: Messages = {
         limits: faq(
           'What if I do not want to use some currency?',
           'Open "Methods" to turn off Essences, Omens, the Fracturing Orb, Desecration, Forgemarks or Bloodmarks, or to limit orbs to Normal, Greater or Perfect. The route updates after each change.'
+        ),
+        currencies: faq(
+          'Which currency is supported?',
+          {
+            columns: { kind: 'Type', items: 'Supported' },
+            rows: {
+              orbs: {
+                kind: 'Orbs',
+                items: 'Orb of Transmutation, Orb of Augmentation, Regal Orb, Exalted Orb, Chaos Orb, Orb of Annulment, Fracturing Orb',
+              },
+              essences: {
+                kind: 'Essences',
+                items: 'Abrasion, Alacrity, Battle, Command, Electricity, Enhancement, Flames, Grounding, Haste, Ice, Insulation, Opulence, Ruin, Seeking, Sorcery, Thawing, the Body, the Mind',
+              },
+              omens: {
+                kind: 'Omens',
+                items: 'Omen of Sinistral Coronation, Omen of Dextral Coronation, Omen of Sinistral Exaltation, Omen of Dextral Exaltation, Omen of Greater Exaltation, Omen of Sinistral Erasure, Omen of Dextral Erasure, Omen of Whittling, Omen of Sinistral Annulment, Omen of Dextral Annulment, Omen of Light, Omen of Sinistral Crystallisation, Omen of Dextral Crystallisation, Omen of Sinistral Necromancy, Omen of Dextral Necromancy, Omen of Abyssal Echoes, Omen of the Sovereign, Omen of the Liege, Omen of the Blackblooded',
+              },
+              bones: {
+                kind: 'Abyssal bones',
+                items: 'Ancient Jawbone, Ancient Rib, Ancient Collarbone, Preserved Cranium',
+              },
+              forgemarks: {
+                kind: 'Forgemarks',
+                items: 'Crimson Iron, Sanguine Iron, Sovereign Iron, Scarlet Hide, Incurable Hide, Undying Hide, Vermilion Gold, Auric Gold, Eternal Gold, Raw Bloodstone',
+              },
+              bloodmarks: {
+                kind: 'Bloodmarks',
+                items: 'Bloodvial of Komaki, Bloodvial of Eldra, Bloodvial of Rithva, Bloodvial of Sevira',
+              },
+            },
+          },
+          'Greater and Perfect orbs and every tier of these essences work too. Anything else not listed is not supported yet. "Missing features and limits" covers the common ones.'
         ),
         follow: faq(
           'What does "Follow along" do?',
@@ -422,10 +459,17 @@ export const en: Messages = {
         },
       },
     },
+    data: {
+      gameVersion: 'PoE2 game version',
+      upstreamUpdated: 'RePoE upstream update',
+      source: 'Data source',
+      fromCache: 'Synced from a local cache. Upstream version may differ.',
+      unknown: 'Unknown',
+    },
     share: {
       title: 'Saving and reporting',
       items: {
-        save: faq('How do I save or share a route?', 'Your choices are stored in the URL. Press "Copy link", then bookmark it or send it to someone to open the same route.'),
+        save: faq('How do I save or share a route?', 'Your choices are stored in the address bar URL, so you can bookmark it. "Copy link" saves those choices on this site and gives you a short link; send it to someone to open the same route.'),
         report: faq('Where do I report a mistake?', {
           before: 'If a translation, weight or crafting rule is wrong, report it on ',
           link: 'issues',

@@ -2,6 +2,7 @@ import { AppError } from '../errors';
 import { essenceGrantFor, PERFECT_ESSENCE_MOD_LEVEL, perfectEssenceModId, WEAPON_ESSENCES } from './essences';
 import { getItemProfile } from './types';
 import type {
+  DatasetVersionMeta,
   RawWeaponMod,
   ResolvedMod,
   ResolvedWeaponPool,
@@ -9,6 +10,31 @@ import type {
   WeaponDataset,
   WeightProvenance,
 } from './types';
+
+export function isoDateOf(iso?: string): string | null {
+  if (!iso || Number.isNaN(Date.parse(iso))) return null;
+  return iso.slice(0, 10);
+}
+
+export function parseDatasetVersionMeta(root: Record<string, unknown>): DatasetVersionMeta {
+  const gameVersion =
+    typeof root.gameVersion === 'string' && root.gameVersion.trim() ? root.gameVersion.trim() : undefined;
+  const upstreamUpdatedAt =
+    typeof root.upstreamUpdatedAt === 'string' && !Number.isNaN(Date.parse(root.upstreamUpdatedAt))
+      ? root.upstreamUpdatedAt
+      : undefined;
+  const generatedAt = typeof root.generatedAt === 'string' ? root.generatedAt : '';
+  const source =
+    typeof root.source === 'string' && root.source.trim() ? root.source.trim() : 'repoe-fork.github.io/poe2';
+  const fromCache = root.fromCache === true ? true : undefined;
+  return {
+    ...(gameVersion ? { gameVersion } : {}),
+    ...(upstreamUpdatedAt ? { upstreamUpdatedAt } : {}),
+    generatedAt,
+    source,
+    ...(fromCache ? { fromCache } : {}),
+  };
+}
 
 function assertObject(val: unknown, label: string): Record<string, unknown> {
   if (!val || typeof val !== 'object' || Array.isArray(val)) {
@@ -29,8 +55,7 @@ export function parseWeaponDataset(raw: unknown): WeaponDataset {
   const cur = assertObject(root.currencies, 'currencies');
   return {
     schemaVersion: String(root.schemaVersion ?? '1.0'),
-    generatedAt: String(root.generatedAt ?? ''),
-    source: String(root.source ?? 'repoe-fork.github.io/poe2'),
+    ...parseDatasetVersionMeta(root),
     weightNote: String(root.weightNote ?? ''),
     weaponClasses: root.weaponClasses as string[],
     weaponClassMeta: (root.weaponClassMeta && typeof root.weaponClassMeta === 'object'

@@ -445,10 +445,16 @@ export interface CurrencyMeta {
   readonly iconPath: string;
 }
 
-export interface WeaponDataset {
-  readonly schemaVersion: string;
+export interface DatasetVersionMeta {
+  readonly gameVersion?: string;
+  readonly upstreamUpdatedAt?: string;
   readonly generatedAt: string;
   readonly source: string;
+  readonly fromCache?: boolean;
+}
+
+export interface WeaponDataset extends DatasetVersionMeta {
+  readonly schemaVersion: string;
   readonly weightNote: string;
   readonly weaponClasses: readonly string[];
   readonly weaponClassMeta: Readonly<Record<string, WeaponClassMeta>>;

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CURRENCY_ICON_PATHS } from './data/assets';
-import { parseWeaponDataset } from './data/loader';
+import { isoDateOf, parseWeaponDataset } from './data/loader';
 import {
   BLOODVIALS,
   canStartFromMagic,
@@ -23,7 +23,7 @@ import {
 import { DEFAULT_COMMUNITY_OVERLAY } from './data/weightOverlay';
 import { errorDetail, type ErrorDetail } from './errors';
 import { LocaleProvider, useWords, WORDS } from './i18n';
-import { HTML_LANG, initialLocale, pathFor, saveLocale, type Locale } from './i18n/locale';
+import { faqPathFor, HTML_LANG, initialLocale, pathFor, saveLocale, type Locale } from './i18n/locale';
 import type { RouteMap } from './solver/routeMap';
 import type { WorkerRequest, WorkerResponse } from './solver/solver.worker';
 import { accepted, canKeep, carryMagic, carryPicks, clashWith, defaultMinReq, findHeld, heldMagic, kindsFor, toTarget, type AffixKind, type MagicPlan, type Pick } from './ui/affixes';
@@ -31,7 +31,7 @@ import { useCanvas, useNarrow } from './ui/canvas';
 import { AffixPicker, BaseCard, Branch, HeldMod, Img, MagicAffixPicker, Picked, Rich, SideTag, Step, times, type MagicAffixRole } from './ui/nodes';
 import { StatusScreen } from './ui/status';
 import { importItem } from './ui/itemText';
-import { planFromHash, planToHash, type PlanNote } from './ui/planLink';
+import { planFromHash, planToHash, rememberPlan, type PlanNote } from './ui/planLink';
 import { TopBar } from './ui/topbar';
 
 const MACRO_TABS: readonly MacroCategory[] = ['weapon', 'armour', 'offhand', 'accessory', 'jewel'];
@@ -426,6 +426,23 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
       : m.solvedMagicNoWhite(uses, saved);
   };
 
+  const syncDate = isoDateOf(data.generatedAt);
+  const versionText = data.gameVersion
+    ? m.dataVersion(data.gameVersion)
+    : syncDate
+      ? m.dataSyncedOn(syncDate)
+      : null;
+  const versionLink = versionText ? (
+    <a
+      className="data-ver"
+      href={`${faqPathFor(locale)}#data`}
+      title={m.dataVersionTitle}
+      onClick={() => rememberPlan(hash)}
+    >
+      {versionText}
+    </a>
+  ) : null;
+
   return (
     <>
       <TopBar
@@ -756,6 +773,8 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
           </div>
         </div>
       </div>
+
+      {versionLink}
 
       <nav id="bar" aria-label={m.moveView}>
         {active ? (

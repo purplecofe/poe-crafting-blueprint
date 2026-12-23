@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
+import { isoDateOf } from '../data/loader';
 import { LocaleProvider, WORDS, useWords } from '../i18n';
 import { faqPathFor, HTML_LANG, initialLocale, pathFor, saveLocale } from '../i18n/locale';
-import type { FaqItem, FaqPart } from '../i18n/zh';
+import type { FaqItem, FaqPart, FaqTable } from '../i18n/zh';
 import { rememberedPlan } from './planLink';
 import { LanguageButton } from './topbar';
 
@@ -47,7 +48,9 @@ export function FaqPage() {
 
 function Faq() {
   const { faq } = useWords().m;
-  const { start, read, accuracy, missing, share } = faq;
+  const { start, read, accuracy, missing, data, share } = faq;
+  const meta = __DATA_META__;
+  const upstreamDate = isoDateOf(meta.upstreamUpdatedAt);
   const entries = (items: Readonly<Record<string, FaqItem>>) => Object.entries(items);
   const contents = (id: string, title: string, items: Readonly<Record<string, FaqItem>> = {}) => (
     <li>
@@ -84,24 +87,36 @@ function Faq() {
         {section('accuracy', accuracy.title, accuracy.items)}
         <section id="missing">
           <h2>{missing.title}</h2>
-          <table>
-            <thead>
-              <tr>{Object.entries(missing.columns).map(([key, name]) => <th key={key} scope="col">{name}</th>)}</tr>
-            </thead>
-            <tbody>
-              {Object.entries(missing.rows).map(([key, { what, why, instead }]) => (
-                <tr key={key}>
-                  <th scope="row">{what}</th>
-                  <td data-label={missing.columns.why}>{why}</td>
-                  <td data-label={missing.columns.instead}>{instead}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <Table table={missing} />
         </section>
         {section('share', share.title, share.items)}
+        <footer id="data" className="data-foot">
+          <span>{data.gameVersion} <b>{meta.gameVersion ?? data.unknown}</b></span>
+          {upstreamDate && <span>{data.upstreamUpdated} <b>{upstreamDate}</b></span>}
+          <span>{data.source} <b>{meta.source}</b></span>
+          {meta.fromCache && <span>{data.fromCache}</span>}
+        </footer>
       </main>
     </div>
+  );
+}
+
+function Table({ table }: { table: FaqTable }) {
+  const [[head], ...cells] = Object.entries(table.columns);
+  return (
+    <table>
+      <thead>
+        <tr>{Object.entries(table.columns).map(([key, name]) => <th key={key} scope="col">{name}</th>)}</tr>
+      </thead>
+      <tbody>
+        {Object.entries(table.rows).map(([id, row]) => (
+          <tr key={id}>
+            <th scope="row">{row[head]}</th>
+            {cells.map(([key, name]) => <td key={key} data-label={name}>{row[key]}</td>)}
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
@@ -112,6 +127,7 @@ function Part({ part }: { part: FaqPart }) {
     const { href, name } = LINKS[part.link];
     return <p>{part.before}<a href={href} target="_blank" rel="noreferrer">{name}</a>{part.after}</p>;
   }
+  if ('rows' in part) return <Table table={part} />;
   return (
     <ul className="colours">
       {Object.entries(m.helpColourList).map(([tone, [colour, meaning]]) => (
