@@ -19,7 +19,7 @@ function open() {
       }),
     }),
   };
-  const create = (body: string) => onRequestPost({ request: new Request('https://x.test/s', { method: 'POST', body }), env: { LINKS } });
+  const create = (body: string, origin = 'https://x.test') => onRequestPost({ request: new Request(`${origin}/s`, { method: 'POST', body }), env: { LINKS } });
   const visit = (code: string, search = '') =>
     onRequestGet({ request: new Request(`https://x.test/s/${code}${search}`), env: { LINKS }, params: { code }, next: async () => new Response(null, { status: 404 }) });
   return { db, create, visit };
@@ -55,6 +55,12 @@ describe('short links', () => {
       expect((await create(bad)).status, bad).toBe(400);
     }
     expect((await create(`${PLAN}&mods=${'A'.repeat(2000)}`)).status).toBe(413);
+    expect(db.prepare('SELECT count(*) AS n FROM links').get()!.n).toBe(0);
+  });
+
+  it('creates nothing from pages.dev, which the rate limit does not cover', async () => {
+    const { db, create } = open();
+    for (const origin of ['https://site.pages.dev', 'https://branch.site.pages.dev']) expect((await create(PLAN, origin)).status).toBe(403);
     expect(db.prepare('SELECT count(*) AS n FROM links').get()!.n).toBe(0);
   });
 
