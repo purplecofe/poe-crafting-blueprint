@@ -1,6 +1,6 @@
 # PoE Crafting Blueprint (流亡藍圖)
 
-![PoE Blueprint](./public/og-image-en.png)
+![PoE Blueprint](./public/og-image-en.jpg)
 
 > **Language:** English | [繁體中文](./README.zh-TW.md)
 > **Live Demo:** https://poeblueprint.com/en/
@@ -18,9 +18,9 @@ An interactive **Path of Exile 2** crafting route planner powered by an in-brows
   - **Abyssal Desecration** (Jawbone, Rib, Collarbone, Cranium)
 - **Interactive Route Mind Map**: Visualizes every crafting state, branching outcome, hit probability, expected steps, and an aggregated currency shopping list. Automatically adapts to a scrolling outline on mobile viewports (`<= 760px`).
 - **Follow-Along Mode**: Click through outcomes as you craft in-game to track your current state along the optimal policy.
-- **Shareable Plan Links**: Encodes your base, item level, target affixes, and method limits in the URL hash for instant sharing or bookmarking.
+- **Shareable Plan Links**: Encodes your base, item level, target affixes, and method limits in the URL hash for bookmarking. **Copy link** turns it into a short link, or copies the full link if the service is unavailable.
 - **Help and FAQ Page**: `/faq/` and `/en/faq/` explain the planner, its accuracy, and what is not supported yet.
-- **100% Client-Side**: Runs entirely in the browser via a Web Worker — no backend, accounts, or API keys required.
+- **Client-Side Solver**: Runs entirely in the browser via a Web Worker — no accounts or API keys required. The only server code creates and opens short links.
 
 ## How It Works
 
@@ -71,12 +71,17 @@ npm run sync-data
 
 ## Deployment
 
-The app is a static SPA ready for **Cloudflare Pages** (or any static host):
+The app is a static SPA for **Cloudflare Pages** (or any static host, without short links):
 
 - **Build command**: `npm run build`
 - **Build output directory**: `dist`
 - **Node version**: `22` (configured in `.node-version`)
 - **Headers & caching**: configured in `public/_headers`
+- **Short links** (optional; without them, **Copy link** copies the full link): `functions/s/` runs as Pages Functions with a D1 database.
+  1. `npx wrangler d1 create poe-short-links`
+  2. `npx wrangler d1 execute poe-short-links --remote --file functions/schema.sql`
+  3. In the Pages project, add a D1 binding named `LINKS` under **Settings > Bindings**, then redeploy.
+  4. On your own domain, add a WAF rate limiting rule for `http.request.uri.path in {"/s" "/s/"}`, so that nobody can use up the daily write quota. `*.pages.dev` addresses have no such rule, so they create no short links and copy the full link.
 
 GitHub Actions (`.github/workflows/ci.yml`) runs `typecheck`, `test`, and `build` automatically on pushes and pull requests.
 

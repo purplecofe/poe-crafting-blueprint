@@ -44,9 +44,31 @@ const preloadData: Plugin = {
       : [],
 };
 
+const beaconToken = process.env.CF_BEACON_TOKEN?.trim();
+
+/** Manual Web Analytics beacon with spa=false so history.replaceState plan edits do not dilute field LCP/TTFB. */
+const webAnalytics: Plugin = {
+  name: 'web-analytics',
+  apply: 'build',
+  transformIndexHtml: (_, { path }) =>
+    !beaconToken || path === '/404.html'
+      ? []
+      : [
+          {
+            tag: 'script',
+            attrs: {
+              defer: true,
+              src: 'https://static.cloudflareinsights.com/beacon.min.js',
+              'data-cf-beacon': JSON.stringify({ token: beaconToken, spa: false }),
+            },
+            injectTo: 'body',
+          },
+        ],
+};
+
 export default defineConfig({
   define: { __DATA_URL__: JSON.stringify(dataUrl), __DATA_META__: JSON.stringify(dataMeta) },
-  plugins: [react(), statusScreens, preloadData],
+  plugins: [react(), statusScreens, preloadData, webAnalytics],
   worker: {
     format: 'es',
   },

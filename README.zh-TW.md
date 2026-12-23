@@ -1,6 +1,6 @@
 # 流亡藍圖（PoE Crafting Blueprint）
 
-![流亡藍圖](./public/og-image.png)
+![流亡藍圖](./public/og-image.jpg)
 
 > **語言切換：** [English](./README.md) | 繁體中文
 > **線上使用：** https://poeblueprint.com
@@ -19,8 +19,8 @@
 - **互動式路線心智圖**：清楚呈現每個做裝狀態、分支結果、命中機率、期望次數與材料總覽；在手機或窄螢幕（`<= 760px`）上會自動切換成易讀的條列檢視。
 - **使用說明與常見問題**：`/faq/` 與 `/en/faq/` 說明操作方式、數字的準確度，以及還沒支援的功能。
 - **跟著做模式（Follow-Along）**：實際在遊戲中點裝時，可直接點擊對應結果追蹤目前所處的步驟與最佳下一步。
-- **可分享的計畫連結**：底材、物等、目標詞綴與機制限制都會即時同步到網址 `#` 片段中，複製連結即可分享或收藏。
-- **純前端運算**：所有計算都在瀏覽器的 Web Worker 內完成，不需要後端伺服器、帳號或 API 金鑰。
+- **可分享的計畫連結**：底材、物等、目標詞綴與機制限制都會即時同步到網址 `#` 片段中，可直接收藏；「複製連結」會換成短網址，服務無法使用時則複製完整連結。
+- **純前端運算**：所有計算都在瀏覽器的 Web Worker 內完成，不需要帳號或 API 金鑰。伺服器端程式只負責建立與開啟短網址。
 
 ## 運作原理
 
@@ -71,12 +71,17 @@ npm run sync-data
 
 ## 部署方式
 
-本專案為純靜態單頁應用（SPA），可直接部署至 **Cloudflare Pages** 或任意靜態網站託管平台：
+本專案為純靜態單頁應用（SPA），可直接部署至 **Cloudflare Pages**，或任意靜態網站託管平台（沒有短網址）：
 
 - **Build command**：`npm run build`
 - **Build output directory**：`dist`
 - **Node 版本**：`22`（已設定於 `.node-version`）
 - **快取與安全標頭**：已設定於 `public/_headers`
+- **短網址**（選用；沒有設定時，「複製連結」會複製完整連結）：`functions/s/` 以 Pages Functions 執行，資料存在 D1。
+  1. `npx wrangler d1 create poe-short-links`
+  2. `npx wrangler d1 execute poe-short-links --remote --file functions/schema.sql`
+  3. 在 Pages 專案的 **Settings > Bindings** 新增 D1 binding，名稱為 `LINKS`，然後重新部署。
+  4. 在自己的網域新增 WAF rate limiting rule，條件為 `http.request.uri.path in {"/s" "/s/"}`，避免有人用光每日寫入額度。`*.pages.dev` 無法套用這條規則，所以不會建立短網址，只會複製完整連結。
 
 GitHub Actions（`.github/workflows/ci.yml`）會在每次 push 與 Pull Request 時自動執行 `typecheck`、`test` 與 `build`。
 
