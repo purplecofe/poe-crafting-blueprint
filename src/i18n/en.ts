@@ -273,6 +273,7 @@ export const en: Messages = {
   copied: 'Copied',
   copyLink: 'Copy link',
   linkCopied: 'Link copied',
+  fullLinkCopied: 'Short links are unavailable right now, so the full link was copied.',
   copyBlocked: 'Your browser blocked copying. Copy the URL from the address bar instead.',
   menu: 'Menu',
   undo: 'Undo',
@@ -410,7 +411,7 @@ export const en: Messages = {
     share: {
       title: 'Saving and reporting',
       items: {
-        save: faq('How do I save or share a route?', 'Your choices are stored in the URL. Press "Copy link", then bookmark it or send it to someone to open the same route.'),
+        save: faq('How do I save or share a route?', 'Your choices are stored in the address bar URL, so you can bookmark it. "Copy link" saves those choices on this site and gives you a short link; send it to someone to open the same route.'),
         report: faq('Where do I report a mistake?', {
           before: 'If a translation, weight or crafting rule is wrong, report it on ',
           link: 'issues',

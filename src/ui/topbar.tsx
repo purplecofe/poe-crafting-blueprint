@@ -3,6 +3,7 @@ import { useWords } from '../i18n';
 import { faqPathFor, HTML_LANG, type Locale } from '../i18n/locale';
 import { Img } from './nodes';
 import { rememberPlan } from './planLink';
+import { shortLink } from './shortLink';
 
 const HAS_POPOVER = 'popover' in HTMLElement.prototype;
 
@@ -12,7 +13,7 @@ const OTHER: Readonly<Record<Locale, readonly [Locale, string]>> = { zh: ['en', 
 /** Site-level bar: what is being made, the language, and sharing or resetting. Canvas controls stay in `#bar`. */
 export function TopBar({ item, link, narrow, canUndo, onItem, onReset, onUndo, onLocale }: {
   item: { readonly name: string; readonly iconPath: string; readonly status: string } | null;
-  /** URL of the current plan to send to others. */
+  /** Full URL of the current plan. Copying shortens it. */
   link: string;
   narrow: boolean;
   canUndo: boolean;
@@ -23,23 +24,26 @@ export function TopBar({ item, link, narrow, canUndo, onItem, onReset, onUndo, o
 }) {
   const { locale, m } = useWords();
   const menu = useRef<HTMLDivElement>(null);
-  const [copied, setCopied] = useState<{ link: string; ok: boolean } | null>(null);
+  const [copied, setCopied] = useState<{ link: string; result: 'short' | 'full' | 'blocked' } | null>(null);
   useEffect(() => {
     if (!copied) return;
-    const timer = setTimeout(() => setCopied(null), copied.ok ? 2000 : 6000);
+    const timer = setTimeout(() => setCopied(null), copied.result === 'short' ? 2000 : 6000);
     return () => clearTimeout(timer);
   }, [copied]);
 
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(link);
-      setCopied({ link, ok: true });
+      const short = shortLink(link);
+      const text = short.then((s) => new Blob([s ?? link], { type: 'text/plain' }));
+      // Started inside the click with a promise: Safari refuses a write that begins after a slow reply.
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': text })]);
+      setCopied({ link, result: (await short) ? 'short' : 'full' });
     } catch {
-      // Clipboard access needs HTTPS and permission; the address bar always holds the same link.
-      setCopied({ link, ok: false });
+      // Clipboard access needs HTTPS and permission; the address bar always holds the full link.
+      setCopied({ link, result: 'blocked' });
     }
   };
-  const shown = copied?.link === link ? copied : null;
+  const shown = copied?.link === link ? copied.result : null;
 
   const more = (
     <>
@@ -60,7 +64,7 @@ export function TopBar({ item, link, narrow, canUndo, onItem, onReset, onUndo, o
         </button>
       )}
       <div className="acts">
-        <button className="copy" disabled={!item} onClick={copy}>{shown?.ok ? m.copied : m.copyLink}</button>
+        <button className="copy" disabled={!item} onClick={copy}>{shown && shown !== 'blocked' ? m.copied : m.copyLink}</button>
         <LanguageButton onLocale={onLocale} />
         {narrow && HAS_POPOVER ? (
           <>
@@ -71,8 +75,8 @@ export function TopBar({ item, link, narrow, canUndo, onItem, onReset, onUndo, o
           more
         )}
       </div>
-      <p role="status" className={shown && !shown.ok ? 'toast' : 'sr'}>
-        {shown && (shown.ok ? m.linkCopied : m.copyBlocked)}
+      <p role="status" className={shown && shown !== 'short' ? 'toast' : 'sr'}>
+        {shown && { short: m.linkCopied, full: m.fullLinkCopied, blocked: m.copyBlocked }[shown]}
       </p>
     </header>
   );
