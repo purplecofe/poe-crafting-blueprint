@@ -225,6 +225,15 @@ describe('choosing a language', () => {
     expect(Object.keys(missing.rows)).toEqual(Object.keys(WORDS.en.m.faq.missing.rows));
     expect(JSON.stringify(WORDS.en.m.faq)).not.toMatch(CJK);
   });
+
+  it('formats data version labels cleanly in both locales', () => {
+    expect(WORDS.zh.m.dataVersion('1.0.0.5.3')).toBe('PoE2 1.0.0.5.3');
+    expect(WORDS.en.m.dataVersion('1.0.0.5.3')).toBe('PoE2 1.0.0.5.3');
+    expect(WORDS.zh.m.dataSyncedOn('2026-12-22')).toMatch(CJK);
+    expect(WORDS.zh.m.dataSyncedOn('2026-12-22')).toContain('2026-12-22');
+    expect(WORDS.en.m.dataSyncedOn('2026-12-22')).not.toMatch(CJK);
+    expect(WORDS.en.m.dataSyncedOn('2026-12-22')).toContain('2026-12-22');
+  });
 });
 
 it('leaves no Chinese wording outside the catalog and the game data', () => {

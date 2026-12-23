@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
+import { isoDateOf } from '../data/loader';
 import { LocaleProvider, WORDS, useWords } from '../i18n';
 import { faqPathFor, HTML_LANG, initialLocale, pathFor, saveLocale } from '../i18n/locale';
 import type { FaqItem, FaqPart } from '../i18n/zh';
@@ -47,7 +48,9 @@ export function FaqPage() {
 
 function Faq() {
   const { faq } = useWords().m;
-  const { start, read, accuracy, missing, share } = faq;
+  const { start, read, accuracy, missing, data, share } = faq;
+  const meta = __DATA_META__;
+  const upstreamDate = isoDateOf(meta.upstreamUpdatedAt);
   const entries = (items: Readonly<Record<string, FaqItem>>) => Object.entries(items);
   const contents = (id: string, title: string, items: Readonly<Record<string, FaqItem>> = {}) => (
     <li>
@@ -100,6 +103,12 @@ function Faq() {
           </table>
         </section>
         {section('share', share.title, share.items)}
+        <footer id="data" className="data-foot">
+          <span>{data.gameVersion} <b>{meta.gameVersion ?? data.unknown}</b></span>
+          {upstreamDate && <span>{data.upstreamUpdated} <b>{upstreamDate}</b></span>}
+          <span>{data.source} <b>{meta.source}</b></span>
+          {meta.fromCache && <span>{data.fromCache}</span>}
+        </footer>
       </main>
     </div>
   );
