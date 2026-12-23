@@ -28,6 +28,8 @@ async function digest(plan: string): Promise<string> {
 /** POST /s with a plan fragment: answers with its code. */
 export async function onRequestPost({ request, env }: { request: Request; env: Env }): Promise<Response> {
   if (!env.LINKS) return new Response('Short links are not set up', { status: 503 });
+  // The rate limiting rule belongs to the site's own domain, and pages.dev addresses would get around it.
+  if (new URL(request.url).hostname.endsWith('.pages.dev')) return new Response('Use the main site', { status: 403 });
   if (Number(request.headers.get('content-length')) > MAX_PLAN) return new Response('Plan too long', { status: 413 });
   const plan = await request.text();
   if (plan.length > MAX_PLAN) return new Response('Plan too long', { status: 413 });

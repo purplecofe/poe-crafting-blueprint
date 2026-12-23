@@ -81,7 +81,7 @@ The app is a static SPA for **Cloudflare Pages** (or any static host, without sh
   1. `npx wrangler d1 create poe-short-links`
   2. `npx wrangler d1 execute poe-short-links --remote --file functions/schema.sql`
   3. In the Pages project, add a D1 binding named `LINKS` under **Settings > Bindings**, then redeploy.
-  4. Add a WAF rate limiting rule for the path `/s`, so that nobody can use up the daily write quota.
+  4. On your own domain, add a WAF rate limiting rule for `http.request.uri.path in {"/s" "/s/"}`, so that nobody can use up the daily write quota. `*.pages.dev` addresses have no such rule, so they create no short links and copy the full link.
 
 GitHub Actions (`.github/workflows/ci.yml`) runs `typecheck`, `test`, and `build` automatically on pushes and pull requests.
 
