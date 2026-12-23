@@ -3,7 +3,22 @@ import { readFileSync } from 'node:fs';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 
-const dataHash = createHash('sha256').update(readFileSync('public/data/poe2-weapons.json')).digest('hex').slice(0, 8);
+const rawData = readFileSync('public/data/poe2-weapons.json');
+const dataHash = createHash('sha256').update(rawData).digest('hex').slice(0, 8);
+const parsedData = JSON.parse(rawData.toString('utf8')) as Record<string, unknown>;
+const dataMeta = {
+  ...(typeof parsedData.gameVersion === 'string' && parsedData.gameVersion.trim()
+    ? { gameVersion: parsedData.gameVersion.trim() }
+    : {}),
+  ...(typeof parsedData.upstreamUpdatedAt === 'string' && !Number.isNaN(Date.parse(parsedData.upstreamUpdatedAt))
+    ? { upstreamUpdatedAt: parsedData.upstreamUpdatedAt }
+    : {}),
+  generatedAt: typeof parsedData.generatedAt === 'string' ? parsedData.generatedAt : '',
+  source: typeof parsedData.source === 'string' && parsedData.source.trim()
+    ? parsedData.source.trim()
+    : 'repoe-fork.github.io/poe2',
+  ...(parsedData.fromCache === true ? { fromCache: true } : {}),
+};
 // `public/_headers` lets browsers reuse the data for a day, so new code has to ask for new data by a new URL.
 const dataUrl = `/data/poe2-weapons.json?v=${dataHash}`;
 
@@ -30,7 +45,7 @@ const preloadData: Plugin = {
 };
 
 export default defineConfig({
-  define: { __DATA_URL__: JSON.stringify(dataUrl) },
+  define: { __DATA_URL__: JSON.stringify(dataUrl), __DATA_META__: JSON.stringify(dataMeta) },
   plugins: [react(), statusScreens, preloadData],
   worker: {
     format: 'es',

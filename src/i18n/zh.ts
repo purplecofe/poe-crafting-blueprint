@@ -151,6 +151,9 @@ export const zh = {
   sources,
   numberFormat: new Intl.NumberFormat('zh-Hant'),
   underTenth: '不到 0.1',
+  dataVersion: (v: string) => `PoE2 ${v}`,
+  dataSyncedOn: (date: string) => `資料同步 ${date}`,
+  dataVersionTitle: '查看資料同步版本與來源',
 
   steps,
   outcome,
@@ -421,6 +424,13 @@ export const zh = {
           instead: '拿掉一兩條目標再試。',
         },
       },
+    },
+    data: {
+      gameVersion: 'PoE2 遊戲版本',
+      upstreamUpdated: 'RePoE 上游更新',
+      source: '資料來源',
+      fromCache: '此次同步使用本地快取，版本資訊可能與線上不同。',
+      unknown: '未記錄',
     },
     share: {
       title: '保存和回報',

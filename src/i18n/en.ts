@@ -240,6 +240,9 @@ export const en: Messages = {
   shopping: 'Average materials',
   whiteBase: 'White base',
   disclaimer: 'Odds use community weight estimates, not official numbers. The route aims for the fewest currency uses and ignores prices.',
+  dataVersion: (v) => `PoE2 ${v}`,
+  dataSyncedOn: (date) => `Data synced ${date}`,
+  dataVersionTitle: 'View synced data version and source',
 
   startHere: 'Start here',
   rarelyUsed: 'Rarely needed',
@@ -406,6 +409,13 @@ export const en: Messages = {
           instead: 'Remove one or two targets and try again.',
         },
       },
+    },
+    data: {
+      gameVersion: 'PoE2 game version',
+      upstreamUpdated: 'RePoE upstream update',
+      source: 'Data source',
+      fromCache: 'Synced from a local cache. Upstream version may differ.',
+      unknown: 'Unknown',
     },
     share: {
       title: 'Saving and reporting',

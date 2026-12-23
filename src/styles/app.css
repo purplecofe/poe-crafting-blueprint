@@ -119,6 +119,8 @@ small { display: block; font-weight: 400; font-size: 14px; color: #b8b5ae; }
 .shop img { width: 34px; height: 34px; object-fit: contain; }
 .shop p b { margin-left: auto; color: #f5b91e; white-space: nowrap; }
 .shop small { margin-top: 12px; }
+.data-ver { position: fixed; right: 16px; bottom: 22px; z-index: 1; padding: 6px 10px; border-radius: 10px; background: #050505cc; border: 1px solid #38393c; font-size: 13px; font-weight: 400; font-variant-numeric: tabular-nums; color: #b8b5ae; text-decoration: none; white-space: nowrap; }
+.data-ver:hover { background: #2a2a2c; color: #f3f1ec; }
 
 /* choosing */
 .chip { background: #2a2a2d; border-radius: 9px; padding: 5px 13px; min-height: 36px; }
@@ -239,6 +241,8 @@ html:has(#faq) { scroll-padding-top: 72px; }
 #faq thead th { padding-block: 10px; font-size: 15px; color: #b8b5ae; background: #2a2a2d; }
 #faq thead th:first-child { width: 26%; }
 #faq tbody :is(th, td) { border-top: 1px solid #38393c; }
+#faq .data-foot { border-top: 1px solid #38393c; padding-top: 16px; display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: #b8b5ae; font-variant-numeric: tabular-nums; }
+#faq .data-foot b { font-weight: 400; color: #dcd9d1; overflow-wrap: anywhere; }
 
 /* Phones read the same map as an indented outline that scrolls normally. */
 @media (max-width: 760px) {
@@ -302,5 +306,6 @@ html:has(#faq) { scroll-padding-top: 72px; }
   #faq tr { padding: 14px 16px; border-top: 1px solid #38393c; }
   #faq td { margin-top: 6px; }
   #faq td::before { content: attr(data-label); display: block; font-size: 14px; color: #b8b5ae; }
+  .data-ver { position: static; display: block; width: fit-content; margin: -76px 12px 84px auto; padding: 4px 6px; background: none; border: 0; }
 }
 @media (prefers-reduced-motion: reduce) { #world.glide, .hero header { transition: none; } }
