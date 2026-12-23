@@ -1,0 +1,45 @@
+.b-canvas { position: fixed; inset: 0; }
+.react-flow { --xy-background-color: #1d1e20; }
+.react-flow__node { font-size: inherit; text-align: left; }
+.react-flow__node.selected :is(.n, .b-note, .b-frame) { box-shadow: 0 0 0 3px #f5b91e; }
+.react-flow__edge-path { stroke: #77797d; stroke-width: 3; }
+.react-flow__edge.jump .react-flow__edge-path { stroke-dasharray: 8 7; }
+.react-flow__edge:is(.near, .selected) .react-flow__edge-path { stroke: #f5b91e; }
+.react-flow__handle { width: 16px; height: 16px; background: #77797d; border: 3px solid #1d1e20; }
+.react-flow__handle:hover { background: #f5b91e; }
+
+/* The widths `fromRoute.ts` lays cards out with. */
+.b-part .n { max-width: none; overflow-wrap: anywhere; }
+.b-step { width: 224px; }
+.b-item { width: 250px; }
+.b-currency { width: 270px; }
+.b-outcome { width: 420px; }
+.b-note { width: 260px; min-height: 90px; padding: 14px 16px; border-radius: 14px; background: #f7e7a6; color: #111; white-space: pre-wrap; overflow-wrap: anywhere; }
+.b-frame { width: 100%; height: 100%; padding: 8px 16px; border: 2px solid #55565a; border-radius: 18px; background: #ffffff08; }
+
+#b-top { position: fixed; inset: 0 0 auto; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 8px 12px; background: #050505; font-size: 15px; }
+#b-top > input { width: 240px; }
+#b-top > span:not(.bad) { color: #b8b5ae; }
+#b-top p { flex-basis: 100%; font-weight: 400; }
+.acts { display: flex; flex-wrap: wrap; gap: 8px; }
+#b-top .acts { margin-left: auto; }
+#b-top .file { cursor: pointer; }
+#b-top .file input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+#b-top .file:focus-within { outline: 3px solid #fff; }
+.chip:disabled { opacity: .45; }
+
+#b-tools, #b-panel { position: fixed; z-index: 4; top: 100px; padding: 12px; border-radius: 14px; background: #131315; box-shadow: 0 10px 30px #000a; }
+#b-tools { left: 12px; width: 150px; display: grid; gap: 8px; }
+#b-tools [data-add] { padding: 9px 12px; border-radius: 9px; background: #2a2a2d; cursor: grab; }
+#b-tools [data-add]:hover { background: #3a3a3e; }
+#b-panel { right: 12px; width: 340px; max-height: calc(100vh - 220px); overflow: auto; display: grid; gap: 12px; }
+#b-panel h2 { font-size: 18px; }
+#b-panel label { display: grid; gap: 4px; font-size: 15px; }
+#b-panel .check { display: flex; align-items: center; }
+#b-panel fieldset { min-width: 0; padding: 10px; border: 1px solid #55565a; border-radius: 9px; display: grid; gap: 8px; }
+#b-panel .line { display: flex; gap: 6px; align-items: center; justify-content: space-between; }
+#b-panel .line :is(input, select) { width: 0; flex: 1; }
+#b-panel .line button { flex: none; padding: 4px 8px; }
+:is(#b-top, #b-panel) :is(input:not([type=checkbox], [type=file]), textarea, select) { padding: 6px 10px; border: 1px solid #77797d; border-radius: 9px; background: #1d1e20; color: inherit; font: inherit; font-size: 15px; }
+#b-panel textarea { resize: vertical; }
+.b-broken { max-width: 560px; margin: 20vh auto; padding: 0 20px; display: grid; gap: 16px; justify-items: start; }

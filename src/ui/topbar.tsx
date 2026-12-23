@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useWords } from '../i18n';
 import { faqPathFor, HTML_LANG, type Locale } from '../i18n/locale';
-import { Img } from './nodes';
+import { Img } from './cards';
 import { rememberPlan } from './planLink';
 import { shortLink } from './shortLink';
 

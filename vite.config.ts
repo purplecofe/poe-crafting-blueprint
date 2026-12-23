@@ -68,6 +68,8 @@ const webAnalytics: Plugin = {
 
 export default defineConfig({
   define: { __DATA_URL__: JSON.stringify(dataUrl), __DATA_META__: JSON.stringify(dataMeta) },
+  // Only the creator prototype uses it. Found late, it would make the dev server load React twice.
+  optimizeDeps: { include: ['@xyflow/react'] },
   plugins: [react(), statusScreens, preloadData, webAnalytics],
   worker: {
     format: 'es',

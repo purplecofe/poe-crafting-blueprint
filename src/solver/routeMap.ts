@@ -1,5 +1,6 @@
 import { CURRENCY_ICON_PATHS as ICON, getEssenceIconPath } from '../data/assets';
-import type { AffixSide, LevelCState } from '../data/types';
+import { WEAPON_ESSENCES } from '../data/essences';
+import { ABYSS_BONES, CURRENCY_TIER_ORDER, type AffixSide, type CurrencyTier, type LevelCState, type OrbFamily } from '../data/types';
 import {
   getEssenceNameZh,
   ORB_BASE_EN,
@@ -117,6 +118,12 @@ export interface RouteMap {
   readonly magic: MagicRouteInfo | null;
 }
 
+const orb = (family: OrbFamily, tier: CurrencyTier): RouteMaterial => ({
+  name: TIER_PREFIX_EN[tier] + ORB_BASE_EN[family],
+  nameZh: TIER_PREFIX_ZH[tier] + ORB_BASE_ZH[family],
+  iconPath: ICON[family],
+});
+const FRACTURING: RouteMaterial = { name: 'Fracturing Orb', nameZh: '破裂石', iconPath: ICON.fracture };
 const ANNUL: RouteMaterial = { name: 'Orb of Annulment', nameZh: '無效石', iconPath: ICON.annul };
 const omen = (name: string, nameZh: string, iconPath: string): RouteMaterial => ({
   name: `Omen of ${name}`,
@@ -139,6 +146,19 @@ const NECROMANCY = {
   P: omen('Sinistral Necromancy', '左旋死靈術', ICON.omen_sinistral_necromancy),
   S: omen('Dextral Necromancy', '右旋死靈術', ICON.omen_dextral_necromancy),
 } as const;
+const ECHOES = omen('Abyssal Echoes', '深淵迴響', ICON.omen_abyssal_echoes);
+
+/** Every material a route can use, whatever the item. */
+export const MATERIALS: readonly RouteMaterial[] = [
+  ...(['transmute', 'augment', 'regal', 'exalt', 'chaos'] as const).flatMap((f) => CURRENCY_TIER_ORDER.map((t) => orb(f, t))),
+  ANNUL,
+  FRACTURING,
+  ...Object.values(OMEN),
+  ...Object.values(NECROMANCY),
+  ECHOES,
+  ...Object.values(ABYSS_BONES).map(({ name, nameZh, iconPath }) => ({ name, nameZh, iconPath })),
+  ...WEAPON_ESSENCES.map(({ name, nameZh, iconPath }) => ({ name, nameZh, iconPath })),
+];
 
 export { STEP_IDS, type StepId };
 
@@ -160,10 +180,9 @@ export function actionMaterials(
   const omenUsed = OMEN[base];
   const lead = omenUsed ? [omenUsed] : [];
   if (family) {
-    const name = TIER_PREFIX_EN[tier] + ORB_BASE_EN[family];
-    return [...lead, { name, nameZh: TIER_PREFIX_ZH[tier] + ORB_BASE_ZH[family], iconPath: ICON[family] }];
+    return [...lead, orb(family, tier)];
   }
-  if (base === 'FRACTURE') return [{ name: 'Fracturing Orb', nameZh: '破裂石', iconPath: ICON.fracture }];
+  if (base === 'FRACTURE') return [FRACTURING];
   if (base.endsWith('ANNUL')) return [...lead, ANNUL];
   if (base.startsWith('ESSENCE')) {
     const name = ctx.targets[targetIdx].essence?.name;
@@ -174,7 +193,7 @@ export function actionMaterials(
     const out: RouteMaterial[] = [];
     // With both sides open the bone picks a side at random unless an omen fixes it.
     if (c.p < ctx.maxP && c.s < ctx.maxS) out.push(NECROMANCY[ctx.targets[targetIdx].side]);
-    if (base.endsWith('ECHOES')) out.push(omen('Abyssal Echoes', '深淵迴響', ICON.omen_abyssal_echoes));
+    if (base.endsWith('ECHOES')) out.push(ECHOES);
     const { name, nameZh, iconPath } = ctx.profile.abyssBone;
     out.push({ name, nameZh, iconPath });
     return out;
