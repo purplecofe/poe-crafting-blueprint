@@ -81,7 +81,7 @@ npm run sync-data
   1. `npx wrangler d1 create poe-short-links`
   2. `npx wrangler d1 execute poe-short-links --remote --file functions/schema.sql`
   3. 在 Pages 專案的 **Settings > Bindings** 新增 D1 binding，名稱為 `LINKS`，然後重新部署。
-  4. 為路徑 `/s` 新增 WAF rate limiting rule，避免有人用光每日寫入額度。
+  4. 在自己的網域新增 WAF rate limiting rule，條件為 `http.request.uri.path in {"/s" "/s/"}`，避免有人用光每日寫入額度。`*.pages.dev` 無法套用這條規則，所以不會建立短網址，只會複製完整連結。
 
 GitHub Actions（`.github/workflows/ci.yml`）會在每次 push 與 Pull Request 時自動執行 `typecheck`、`test` 與 `build`。
 
