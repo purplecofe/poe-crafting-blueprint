@@ -5,16 +5,25 @@ import {
   ALL_MECHANISMS_ENABLED,
   type CraftingGoal,
   type CurrencyTier,
+  lichOfModId,
   type ResolvedMod,
 } from '../../../../src/data/types';
 import { DEFAULT_COMMUNITY_OVERLAY } from '../../../../src/data/weightOverlay';
-import { getStateCountsC, resolveGoalContext, stateKeyC } from '../../../../src/rules/transitionEngine';
+import { CURRENCY_TOGGLES, parseAction, STEP_IDS } from '../../../../src/rules/mechanicsRegistry';
+import { desJunkOf, FRAC_DEAD, fracJunkOf, getStateCountsC, resolveGoalContext, stateKeyC } from '../../../../src/rules/transitionEngine';
 import { actionQValue, solveMdp, type SolverSolution } from '../../../../src/solver/howardSolver';
 import { buildMdpGraph, type MdpGraph } from '../../../../src/solver/mdpGraph';
 
 const dataset = parseWeaponDataset(
   JSON.parse(fs.readFileSync('public/data/poe2-weapons.json', 'utf8'))
 );
+
+/** `expect` builds its message even when it holds, which is most of the run time over this many states. */
+function ok(cond: boolean, message: () => string): void {
+  if (!cond) throw new Error(message());
+}
+
+const stepsOf = (graph: MdpGraph) => new Set(graph.actionsByState.flatMap((acts) => acts.map((a) => parseAction(a.name).baseKey)));
 
 function checkGraphInvariants(graph: MdpGraph, label: string): void {
   const n = graph.numStates;
@@ -24,16 +33,24 @@ function checkGraphInvariants(graph: MdpGraph, label: string): void {
   expect(graph.actionsByState.length, `${label}: actionsByState length mismatch`).toBe(n);
   expect(graph.probErrorCount, `${label}: probErrorCount must be 0`).toBe(0);
 
-  // The solver restarts at state 0, which stays a white base even when crafting starts from a Magic item.
+  // The solver restarts at state 0, a white base even when crafting starts from a Magic item. A Magic item that no
+  // white base can replace takes that place itself, and then nothing may restart.
   const magic = graph.ctx.magicStart;
-  expect(graph.states[0].rarity, `${label}: state 0 must be the white base`).toBe(0);
+  const irreplaceable = magic !== null && !graph.ctx.canRestart;
+  if (irreplaceable) {
+    expect(graph.stateKeys[0], `${label}: state 0 must be the Magic item`).toBe(stateKeyC(magic.state));
+    expect(graph.actionsByState.flat().some((a) => a.isRestart), `${label}: nothing to restart from`).toBe(false);
+  } else {
+    expect(graph.states[0].rarity, `${label}: state 0 must be the white base`).toBe(0);
+  }
   expect(graph.startId, `${label}: startId must be the starting item`).toBe(
     magic ? graph.keyToId.get(stateKeyC(magic.state)) : 0
   );
-  if (magic) expect(graph.startId, `${label}: a Magic start must not be the white base`).not.toBe(0);
+  if (magic && !irreplaceable) expect(graph.startId, `${label}: a Magic start must not be the white base`).not.toBe(0);
 
   for (let s = 0; s < n; s++) {
-    expect(graph.keyToId.get(graph.stateKeys[s]), `${label}: keyToId mismatch at state ${s}`).toBe(s);
+    const key = graph.stateKeys[s];
+    ok(graph.keyToId.get(key) === s, () => `${label}: keyToId mismatch at state ${s}`);
     const st = graph.states[s];
     const { p, s: suffixes } = getStateCountsC(st, graph.ctx.targets);
     const [roomP, roomS] =
@@ -42,35 +59,49 @@ function checkGraphInvariants(graph: MdpGraph, label: string): void {
         : st.rarity === 1
         ? [graph.ctx.profile.magicLimits.P, graph.ctx.profile.magicLimits.S]
         : [0, 0];
-    expect(
+    ok(
       p <= roomP && suffixes <= roomS && Math.min(st.lowP, st.highP, st.lowS, st.highS) >= 0,
-      `${label}: impossible modifier counts in ${graph.stateKeys[s]}`
-    ).toBe(true);
+      () => `${label}: impossible modifier counts in ${key}`
+    );
+
+    // The codes in a state must describe modifiers that are on the item.
+    const holds = (i: number) => (st.mask & (1 << i)) !== 0;
+    const junkOn = (side: 'P' | 'S', isLow: boolean) => (side === 'P' ? (isLow ? st.lowP : st.highP) : isLow ? st.lowS : st.highS);
+    const lockedJunk = fracJunkOf(st.fracId);
+    const abyssJunk = desJunkOf(st.desSlot);
+    ok((st.mask & st.blk) === 0, () => `${label}: a held target is also blocked in ${key}`);
+    ok(st.craftedId === -1 || holds(st.craftedId), () => `${label}: crafted target is not held in ${key}`);
+    ok(
+      st.fracId === -1 || st.fracId === FRAC_DEAD || (lockedJunk ? junkOn(lockedJunk.side, lockedJunk.isLow) > 0 : holds(st.fracId)),
+      () => `${label}: locked modifier is not on the item in ${key}`
+    );
+    ok(!abyssJunk || junkOn(abyssJunk.side, abyssJunk.isLow) > 0, () => `${label}: abyss junk is not on the item in ${key}`);
+
     const acts = graph.actionsByState[s];
     if (graph.isGoal[s]) {
-      expect(acts.length, `${label}: goal state ${s} must have no actions`).toBe(0);
+      ok(acts.length === 0, () => `${label}: goal state ${s} must have no actions`);
       continue;
     }
-    expect(acts.length, `${label}: non-goal state ${s} must have at least one action`).toBeGreaterThan(0);
+    ok(acts.length > 0, () => `${label}: non-goal state ${s} (${key}) must have at least one action`);
     for (const act of acts) {
-      expect(act.targets.length, `${label}: action ${act.name} at state ${s} has empty targets`).toBe(
-        act.probs.length
-      );
+      ok(act.targets.length > 0 && act.targets.length === act.probs.length, () => `${label}: action ${act.name} at state ${s} has bad targets`);
       if (act.isRestart) {
-        expect([...act.targets], `${label}: restart at state ${s} must lead to a white base`).toEqual([0]);
+        ok(act.targets.length === 1 && act.targets[0] === 0, () => `${label}: restart at state ${s} must lead to a white base`);
         continue;
       }
       let sum = 0;
       for (let i = 0; i < act.targets.length; i++) {
         const t = act.targets[i];
         const p = act.probs[i];
-        expect(Number.isInteger(t) && t >= 0 && t < n, `${label}: dangling target ${t} at state ${s}`).toBe(true);
-        expect(Number.isFinite(p) && p >= 0, `${label}: invalid prob ${p} in ${act.name} at state ${s}`).toBe(true);
+        ok(Number.isInteger(t) && t >= 0 && t < n, () => `${label}: dangling target ${t} at state ${s}`);
+        ok(Number.isFinite(p) && p >= 0, () => `${label}: invalid prob ${p} in ${act.name} at state ${s}`);
+        ok(
+          st.fracId === -1 || graph.states[t].fracId === st.fracId,
+          () => `${label}: ${act.name} changes the locked modifier of ${key}, giving ${graph.stateKeys[t]}`
+        );
         sum += p;
       }
-      expect(Math.abs(sum - 1), `${label}: probs sum to ${sum} in ${act.name} at state ${s}`).toBeLessThanOrEqual(
-        1e-6
-      );
+      ok(Math.abs(sum - 1) <= 1e-6, () => `${label}: probs sum to ${sum} in ${act.name} at state ${s}`);
     }
   }
 }
@@ -82,6 +113,8 @@ function checkSolutionInvariants(graph: MdpGraph, sol: SolverSolution, label: st
   expect(Number.isFinite(sol.expectedRestarts) && sol.expectedRestarts >= 0, `${label}: bad expectedRestarts`).toBe(
     true
   );
+
+  expect(sol.converged, `${label}: policy not proven near the best (gap ${sol.gap})`).toBe(true);
 
   const rv = sol.objective + sol.restartPenalty;
   const bellmanTol = Math.max(1e-2, 1e-3 * Math.abs(rv));
@@ -96,17 +129,16 @@ function checkSolutionInvariants(graph: MdpGraph, sol: SolverSolution, label: st
   let tail = 0;
 
   for (let s = 0; s < n; s++) {
-    expect(Number.isFinite(sol.stepV[s]) && sol.stepV[s] >= -1e-4, `${label}: invalid stepV at state ${s}`).toBe(true);
+    ok(Number.isFinite(sol.stepV[s]) && sol.stepV[s] >= -1e-4, () => `${label}: invalid stepV at state ${s}`);
     if (graph.isGoal[s]) {
-      expect(sol.V[s], `${label}: goal state ${s} must have V=0`).toBe(0);
-      expect(sol.stepV[s], `${label}: goal state ${s} must have stepV=0`).toBe(0);
+      ok(sol.V[s] === 0 && sol.stepV[s] === 0, () => `${label}: goal state ${s} must have V=0 and stepV=0`);
       reached[s] = 1;
       queue[tail++] = s;
       continue;
     }
     const pIdx = sol.policy[s];
     const acts = graph.actionsByState[s];
-    expect(pIdx >= 0 && pIdx < acts.length, `${label}: invalid policy index ${pIdx} at state ${s}`).toBe(true);
+    ok(pIdx >= 0 && pIdx < acts.length, () => `${label}: invalid policy index ${pIdx} at state ${s}`);
     const chosen = acts[pIdx];
     if (chosen.isRestart) {
       reached[s] = 1;
@@ -121,18 +153,16 @@ function checkSolutionInvariants(graph: MdpGraph, sol: SolverSolution, label: st
     // stepV counts uses only: a restart costs what a white base costs, without the penalty that V includes.
     let steps = chosen.isRestart ? sol.stepV[0] : 1;
     if (!chosen.isRestart) chosen.targets.forEach((t, i) => (steps += chosen.probs[i] * sol.stepV[t]));
-    expect(Math.abs(steps - sol.stepV[s]), `${label}: stepV does not follow the policy at state ${s}`).toBeLessThanOrEqual(
-      stepTol
-    );
+    ok(Math.abs(steps - sol.stepV[s]) <= stepTol, () => `${label}: stepV does not follow the policy at state ${s}`);
 
     const chosenQ = actionQValue(graph, s, pIdx, sol.V, rv);
     for (let a = 0; a < acts.length; a++) {
       if (a === pIdx) continue;
       const altQ = actionQValue(graph, s, a, sol.V, rv);
-      expect(
+      ok(
         altQ + bellmanTol >= chosenQ,
-        `${label}: Bellman violation at state ${s}: chosen=${chosen.name} (${chosenQ.toFixed(4)}) > alt=${acts[a].name} (${altQ.toFixed(4)})`
-      ).toBe(true);
+        () => `${label}: Bellman violation at state ${s}: chosen=${chosen.name} (${chosenQ.toFixed(4)}) > alt=${acts[a].name} (${altQ.toFixed(4)})`
+      );
     }
   }
 
@@ -147,7 +177,7 @@ function checkSolutionInvariants(graph: MdpGraph, sol: SolverSolution, label: st
   }
 
   for (let s = 0; s < n; s++) {
-    expect(reached[s], `${label}: closed non-goal/non-restart policy cycle containing state ${s}`).toBe(1);
+    ok(reached[s] === 1, () => `${label}: closed non-goal/non-restart policy cycle containing state ${s}`);
   }
 }
 
@@ -166,6 +196,8 @@ function buildGeneratedGoals(): CraftingGoal[] {
     targetCount: number;
     mechs: CraftingGoal['enabledMechanisms'];
     tier: CurrencyTier;
+    /** Accept tiers from this level up instead of only the best one, so an essence can grant the target. */
+    minReq?: number;
   }> = [
     {
       id: 'bow_ilvl82_all_perfect_2t',
@@ -196,6 +228,7 @@ function buildGeneratedGoals(): CraftingGoal[] {
       baseId: bowBaseId,
       ilvl: 75,
       targetCount: 1,
+      minReq: 46,
       mechs: { essences: true, omens: false, fracture: false, desecration: false, forgemark: false, bloodmark: false },
       tier: 'normal',
     },
@@ -242,7 +275,7 @@ function buildGeneratedGoals(): CraftingGoal[] {
         label: mod.primaryGroup,
         side: mod.side,
         group: mod.primaryGroup,
-        minReq: Math.min(mod.requiredLevel, cfg.ilvl),
+        minReq: cfg.minReq ?? Math.min(mod.requiredLevel, cfg.ilvl),
         isDesecrated: false,
         isEssenceOnly: false,
       });
@@ -282,6 +315,8 @@ function buildGeneratedGoals(): CraftingGoal[] {
   const suffix = bowPool.suffixes.find((m) => !clash(m, lowP))!;
   const junkS = bowPool.suffixes.find((m) => !clash(m, lowP) && !clash(m, suffix))!;
   const abyssS = bowPool.desecratedSuffixes.find((m) => !clash(m, lowP) && !clash(m, suffix))!;
+  const abyssP = bowPool.desecratedPrefixes.find((m) => lichOfModId(m.id) && !clash(m, lowP))!;
+  const perfectS = bowPool.essenceMods.find((m) => m.side === 'S' && !clash(m, lowP))!;
   // Jewels hold two modifiers a side instead of three, and their abyss modifiers count as low-level.
   const jewelBaseId = dataset.bases.find((b) => b.itemClass === 'Jewel')!.id;
   const jewelPool = resolveWeaponPool(dataset, jewelBaseId, 82, DEFAULT_COMMUNITY_OVERLAY);
@@ -309,6 +344,11 @@ function buildGeneratedGoals(): CraftingGoal[] {
       id: 'bow_ilvl82_magic_abyss_target',
       targets: [targetOf(lowP), targetOf(abyssS, true)],
       magicStart: { prefixModId: lowP.id, suffixModId: junkS.id },
+    },
+    { id: 'bow_ilvl82_abyss_prefix_target', targets: [targetOf(lowP), targetOf(abyssP, true)] },
+    {
+      id: 'bow_ilvl82_perfect_essence',
+      targets: [targetOf(lowP), { ...targetOf(perfectS), modId: perfectS.id, isEssenceOnly: true }],
     },
     { id: 'jewel_ilvl82_abyss_target', baseId: jewelBaseId, targets: [targetOf(jewelP), targetOf(jewelAbyss, true)] },
     {
@@ -371,15 +411,19 @@ function buildGeneratedGoals(): CraftingGoal[] {
   return goals;
 }
 
+const graphOf = (goal: CraftingGoal) =>
+  buildMdpGraph(resolveGoalContext(resolveWeaponPool(dataset, goal.baseId, goal.ilvl, DEFAULT_COMMUNITY_OVERLAY), goal));
+
 describe('MDP graph and solver invariants', () => {
   const goals = buildGeneratedGoals();
+  const goalOf = (id: string) => goals.find((g) => g.id === id)!;
   it('generates every goal configuration', () => {
-    expect(goals.length).toBe(16);
+    expect(goals.length).toBe(18);
   });
 
   it('starts from every kind of Magic item', () => {
     const start = (id: string) => {
-      const goal = goals.find((g) => g.id === id)!;
+      const goal = goalOf(id);
       const { mask, blk, lowP, highP, lowS, highS } = resolveGoalContext(
         resolveWeaponPool(dataset, goal.baseId, goal.ilvl, DEFAULT_COMMUNITY_OVERLAY),
         goal
@@ -391,23 +435,50 @@ describe('MDP graph and solver invariants', () => {
     expect(start('bow_ilvl82_magic_blocker_and_target')).toEqual({ mask: 0b10, blk: 0b01, junkP: 1, junkS: 0 });
   });
 
+  const steps = new Map<string, ReadonlySet<string>>();
   for (const goal of goals) {
     it(`invariants hold for ${goal.id}`, () => {
-      const pool = resolveWeaponPool(dataset, goal.baseId, goal.ilvl, DEFAULT_COMMUNITY_OVERLAY);
-      const ctx = resolveGoalContext(pool, goal);
-      const graph = buildMdpGraph(ctx);
+      const graph = graphOf(goal);
+      steps.set(goal.id, stepsOf(graph));
       checkGraphInvariants(graph, goal.id);
-      if (goal.id.includes('abyss_target')) {
-        const names = new Set(graph.actionsByState.flat().map((a) => a.name.split(':')[0]));
-        expect(names, `${goal.id}: must reveal abyss modifiers`).toContain(
-          goal.targets[1].side === 'P' ? 'DESECRATE_SINISTRAL' : 'DESECRATE_DEXTRAL'
-        );
-      }
       // Without a penalty V and stepV are the same numbers, so also solve with one.
       for (const restartPenalty of [goal.restartPenalty, 25]) {
-        const sol = solveMdp(graph, { restartPenalty });
-        checkSolutionInvariants(graph, sol, `${goal.id} (penalty ${restartPenalty})`);
+        checkSolutionInvariants(graph, solveMdp(graph, { restartPenalty }), `${goal.id} (penalty ${restartPenalty})`);
       }
+    });
+  }
+
+  // A goal that never offers a step says nothing about it, and a data sync can silently make that happen.
+  it('covers every step the engine can offer', () => {
+    const covered = new Set([...steps.values()].flatMap((names) => [...names]));
+    expect(STEP_IDS.filter((id) => !covered.has(id))).toEqual([]);
+    expect(steps.get('bow_ilvl75_essences_only_1t')).toContain('ESSENCE_REGAL');
+    expect(steps.get('jewel_ilvl82_abyss_target')).toContain('DESECRATE_DEXTRAL');
+    expect(steps.get('bow_ilvl82_magic_abyss_target')).toContain('DESECRATE_DEXTRAL');
+  });
+
+  const actionsOf = (graph: MdpGraph) => new Set(graph.actionsByState.flatMap((acts) => acts.map((a) => a.name)));
+  for (const id of ['bow_ilvl82_perfect_essence', 'bow_ilvl82_bloodmark_komaki', 'jewel_ilvl82_abyss_target', 'bow_ilvl82_magic_target_and_junk']) {
+    it(`invariants hold for ${id} with any one currency turned off`, () => {
+      const goal = goalOf(id);
+      const all = actionsOf(graphOf(goal)).size;
+      const broken: string[] = [];
+      let checked = 0;
+      for (const { id: off } of CURRENCY_TOGGLES) {
+        const label = `${id} without ${off}`;
+        try {
+          const graph = graphOf({ ...goal, disabledCurrencies: [off] });
+          // Skip a currency this item never uses, and plans solver.worker.ts reports as `unreachable` without solving.
+          if (actionsOf(graph).size === all || !graph.isGoal.includes(1)) continue;
+          checked++;
+          checkGraphInvariants(graph, label);
+          checkSolutionInvariants(graph, solveMdp(graph), label);
+        } catch (e) {
+          broken.push(e instanceof Error ? e.message : String(e));
+        }
+      }
+      expect(checked).toBeGreaterThan(10);
+      expect(broken).toEqual([]);
     });
   }
 });
