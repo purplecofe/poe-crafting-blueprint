@@ -135,6 +135,74 @@ describe('Layer A: RePoE weapon dataset & pluggable weight overlay', () => {
     expect(physMod?.provenance).toBe('manual_override');
   });
 
+  it('applies PoE2 1.0.1 classGroupMultipliers per itemClass and resolves new Sceptre Puppet Master mods', () => {
+    const noClassMult = { ...DEFAULT_COMMUNITY_OVERLAY, classGroupMultipliers: [] };
+    const ring = dataset.bases
+      .filter((b) => b.itemClass === 'Ring')
+      .reduce((a, b) => (b.dropLevel > a.dropLevel ? b : a));
+    const body = dataset.bases
+      .filter((b) => b.itemClass === 'Body Armour')
+      .reduce((a, b) => (b.dropLevel > a.dropLevel ? b : a));
+    const wand = dataset.bases
+      .filter((b) => b.itemClass === 'Wand')
+      .reduce((a, b) => (b.dropLevel > a.dropLevel ? b : a));
+    const sceptre = dataset.bases
+      .filter((b) => b.itemClass === 'Sceptre')
+      .reduce((a, b) => (b.dropLevel > a.dropLevel ? b : a));
+
+    const ringNew = resolveWeaponPool(dataset, ring.id, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const ringBase = resolveWeaponPool(dataset, ring.id, 82, noClassMult);
+    const ringUniform = resolveWeaponPool(dataset, ring.id, 82, REPOE_UNIFORM_OVERLAY);
+
+    const findMod = (list: readonly { id: string; weight: number }[], id: string) => {
+      const m = list.find((x) => x.id === id);
+      expect(m, id).toBeDefined();
+      return m!;
+    };
+
+    const fdNew = findMod(ringNew.prefixes, 'FireDamagePercent6').weight;
+    const fdBase = findMod(ringBase.prefixes, 'FireDamagePercent6').weight;
+    expect(fdNew).toBeGreaterThan(fdBase);
+    expect(fdNew / fdBase).toBeCloseTo(1.5, 1);
+
+    const csNew = findMod(ringNew.suffixes, 'CastSpeedJewellery5').weight;
+    const csBase = findMod(ringBase.suffixes, 'CastSpeedJewellery5').weight;
+    expect(csNew).toBeGreaterThan(csBase);
+    expect(csNew / csBase).toBeCloseTo(1.25, 1);
+
+    const lrNew = findMod(ringNew.suffixes, 'LifeRegeneration7').weight;
+    const lrBase = findMod(ringBase.suffixes, 'LifeRegeneration7').weight;
+    expect(lrNew).toBeLessThan(lrBase);
+    expect(lrNew / lrBase).toBeCloseTo(0.8, 1);
+
+    expect(findMod(ringUniform.prefixes, 'FireDamagePercent6').weight).toBe(1);
+    expect(findMod(ringUniform.suffixes, 'CastSpeedJewellery5').weight).toBe(1);
+    expect(findMod(ringUniform.suffixes, 'LifeRegeneration7').weight).toBe(1);
+
+    const bodyNew = resolveWeaponPool(dataset, body.id, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const bodyBase = resolveWeaponPool(dataset, body.id, 82, noClassMult);
+    expect(findMod(bodyNew.suffixes, 'LifeRegeneration7').weight).toBe(
+      findMod(bodyBase.suffixes, 'LifeRegeneration7').weight
+    );
+
+    const wandNew = resolveWeaponPool(dataset, wand.id, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const wandBase = resolveWeaponPool(dataset, wand.id, 82, noClassMult);
+    const wandCsNew = wandNew.suffixes.find((m) => m.primaryGroup === 'IncreasedCastSpeed');
+    const wandCsBase = wandBase.suffixes.find((m) => m.primaryGroup === 'IncreasedCastSpeed');
+    expect(wandCsNew).toBeDefined();
+    expect(wandCsNew!.weight).toBe(wandCsBase!.weight);
+
+    const roundTripped = parseWeightOverlayJson(JSON.stringify(DEFAULT_COMMUNITY_OVERLAY));
+    expect(roundTripped.classGroupMultipliers).toEqual(DEFAULT_COMMUNITY_OVERLAY.classGroupMultipliers);
+
+    const sceptrePool = resolveWeaponPool(dataset, sceptre.id, 82, DEFAULT_COMMUNITY_OVERLAY);
+    for (const id of ['PuppetMasterChance1', 'PuppetMasterChance2']) {
+      const m = sceptrePool.suffixes.find((x) => x.id === id);
+      expect(m, id).toBeDefined();
+      expect(m!.primaryGroup).toBe('MinionGainPuppetMasterOnCommand');
+    }
+  });
+
   it('includes Talisman and TrapTool weapon classes with item, desecrated, and essence mods', () => {
     expect(dataset.weaponClasses).toContain('Talisman');
     expect(dataset.weaponClasses).toContain('TrapTool');
@@ -769,9 +837,9 @@ describe('Essence rules (poe2db)', () => {
   });
 
   it('supports Forgemarks and Bloodmarks with exact ilvl, profile, sacrifice, and vial selection rules', () => {
-    // Dataset: 65 bloodmarked mods, all with bloodvials, requiredLevel 65, suffix only.
+    // Dataset: 71 bloodmarked mods, all with bloodvials, requiredLevel 65, suffix only.
     const bmMods = dataset.mods.filter((m) => m.domain === 'bloodmarked');
-    expect(bmMods.length).toBe(65);
+    expect(bmMods.length).toBe(71);
     expect(bmMods.every((m) => m.side === 'S' && m.requiredLevel === 65 && (m.bloodvials?.length ?? 0) > 0)).toBe(true);
 
     // Belt uses Hide Forgemark & Sevira default; Amulet uses Gold Forgemark & Rithva default; Jewel uses Raw Bloodstone & no Bloodmark.

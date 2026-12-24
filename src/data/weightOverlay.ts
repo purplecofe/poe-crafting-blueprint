@@ -144,6 +144,8 @@ export const DEFAULT_COMMUNITY_OVERLAY: SpawnWeightOverlay = {
     CharmDuration: 650,
     CharmChargesGained: 700,
     EnergyShieldDelay: 550,
+    // PoE2 1.0.1 equipment groups
+    MinionGainPuppetMasterOnCommand: 320,
   },
   tierDecay: {
     topMultiplier: 1.45,
@@ -156,6 +158,15 @@ export const DEFAULT_COMMUNITY_OVERLAY: SpawnWeightOverlay = {
     { group: 'MovementVelocity', minReq: 80, multiplier: 0.5 },
     { group: 'BaseSpirit', minReq: 75, multiplier: 0.5 },
     { group: 'AllResistances', minReq: 78, multiplier: 0.6 },
+  ],
+  // Official PoE2 1.0.1 patch-note relative weight changes on jewellery.
+  classGroupMultipliers: [
+    { classes: ['Ring', 'Amulet'], group: 'IncreasedCastSpeed', multiplier: 1.25 },
+    { classes: ['Ring'], group: 'FireDamagePercentage', multiplier: 1.5 },
+    { classes: ['Ring'], group: 'ColdDamagePercentage', multiplier: 1.5 },
+    { classes: ['Ring'], group: 'LightningDamagePercentage', multiplier: 1.5 },
+    { classes: ['Ring'], group: 'IncreasedChaosDamage', multiplier: 1.5 },
+    { classes: ['Ring', 'Amulet'], group: 'LifeRegeneration', multiplier: 0.8 },
   ],
   // PoE2 1.0.0.5.2 tier weights observed on beta.craftofexile.com (community estimates, overridable by manual group overrides).
   overrides: {
@@ -204,6 +215,7 @@ export const REPOE_UNIFORM_OVERLAY: SpawnWeightOverlay = {
     curveBase: 1,
   },
   chaseMultipliers: [],
+  classGroupMultipliers: [],
   overrides: {},
 };
 
@@ -292,6 +304,28 @@ export function parseWeightOverlayJson(raw: string): SpawnWeightOverlay {
           )
           .map((c) => ({ group: c.group, minReq: c.minReq, multiplier: c.multiplier }))
       : DEFAULT_COMMUNITY_OVERLAY.chaseMultipliers.map((c) => ({ ...c })),
+    classGroupMultipliers: Array.isArray(obj.classGroupMultipliers)
+      ? obj.classGroupMultipliers
+          .filter((c): c is { classes: string[]; group: string; multiplier: number } =>
+            Boolean(
+              c &&
+                typeof c === 'object' &&
+                Array.isArray((c as Record<string, unknown>).classes) &&
+                ((c as Record<string, unknown>).classes as unknown[]).every((x) => typeof x === 'string') &&
+                typeof (c as Record<string, unknown>).group === 'string' &&
+                typeof (c as Record<string, unknown>).multiplier === 'number' &&
+                Number.isFinite((c as Record<string, unknown>).multiplier) &&
+                ((c as Record<string, unknown>).multiplier as number) > 0
+            )
+          )
+          .map((c) => ({ classes: [...c.classes], group: c.group, multiplier: c.multiplier }))
+      : mode === 'repoe_uniform'
+      ? []
+      : (DEFAULT_COMMUNITY_OVERLAY.classGroupMultipliers ?? []).map((c) => ({
+          classes: [...c.classes],
+          group: c.group,
+          multiplier: c.multiplier,
+        })),
     overrides,
   };
 }

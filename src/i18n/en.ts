@@ -428,7 +428,7 @@ export const en: Messages = {
           instead: 'Finish the modifiers, then reroll the values with Divine Orbs.',
         },
         alloys: {
-          what: 'Alloys and corrupted essences',
+          what: 'Alloys, corrupted and Sanguar essences',
           why: 'Not supported yet. The modifiers they give are not in the data.',
           instead: 'Plan with the modifiers Perfect Essences can give.',
         },
