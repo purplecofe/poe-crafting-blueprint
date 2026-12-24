@@ -1,5 +1,6 @@
 import type { AffixSide, CurrencyTier, DefenceArchetype, MacroCategory } from '../data/types';
 import type { ErrorDetail } from '../errors';
+import type { CurrencyGroupId, EssenceTier } from '../rules/mechanicsRegistry';
 import type { LowJunk, OutcomeText, RouteSlot, StepId } from '../solver/routeMap';
 import type { AffixSource } from '../ui/affixes';
 import type { Messages } from './index';
@@ -17,9 +18,14 @@ const steps: Readonly<Record<StepId, readonly [name: string, why: string]>> = {
   NEW_BASE_TRANSMUTE: ['Transmute a base', 'Gives a white base one random modifier. What you get decides the next move.'],
   AUGMENT: ['Augment', 'Adds one more modifier to a Magic item, on a side that still has room.'],
   REGAL: ['Regal', 'Turns the Magic item Rare. It keeps its modifiers and gains a random one.'],
+  OMEN_SINISTRAL_CORONATION_REGAL: ['Regal a prefix', 'The omen makes sure this Regal Orb adds a prefix.'],
+  OMEN_DEXTRAL_CORONATION_REGAL: ['Regal a suffix', 'The omen makes sure this Regal Orb adds a suffix.'],
   EXALT: ['Exalt', 'Adds one random modifier, prefix or suffix.'],
   OMEN_SINISTRAL_EXALT: ['Exalt a prefix', 'The omen makes sure this adds a prefix.'],
   OMEN_DEXTRAL_EXALT: ['Exalt a suffix', 'The omen makes sure this adds a suffix.'],
+  OMEN_GREATER_EXALT: ['Exalt two modifiers', 'The omen makes this Exalted Orb add two random modifiers, prefix or suffix.'],
+  OMEN_SINISTRAL_GREATER_EXALT: ['Exalt two prefixes', 'Both omens together make this Exalted Orb add two prefixes at once.'],
+  OMEN_DEXTRAL_GREATER_EXALT: ['Exalt two suffixes', 'Both omens together make this Exalted Orb add two suffixes at once.'],
   CHAOS: ['Chaos', 'Removes a random modifier, then adds a random one.'],
   OMEN_SINISTRAL_ERASURE_CHAOS: ['Chaos a prefix', 'Only removes a prefix. If suffixes are full, the new modifier is a prefix too.'],
   OMEN_DEXTRAL_ERASURE_CHAOS: ['Chaos a suffix', 'Only removes a suffix. If prefixes are full, the new modifier is a suffix too.'],
@@ -29,6 +35,9 @@ const steps: Readonly<Record<StepId, readonly [name: string, why: string]>> = {
   OMEN_DEXTRAL_ANNUL: ['Annul a suffix', 'Only removes a suffix. Prefixes are safe.'],
   OMEN_LIGHT_ANNUL: ['Annul the desecrated modifier', 'Only removes the desecrated modifier. The rest are safe.'],
   FRACTURE: ['Fracture', 'Locks one random modifier for good. If it picks the right one, you can never lose it.'],
+  FORGEMARK_P: ['Forgemark a prefix', 'Sacrifices a junk prefix to roll and lock a new prefix, keeping the rarity.'],
+  FORGEMARK_S: ['Forgemark a suffix', 'Sacrifices a junk suffix to roll and lock a new suffix, keeping the rarity.'],
+  BLOODMARK: ['Bloodmark a suffix', 'Sacrifices a junk suffix to roll and lock a Bloodvial suffix, keeping the rarity.'],
   ESSENCE_REGAL: ['Use an essence', 'Turns the Magic item Rare with a guaranteed modifier. !It does not work on Rare items.!'],
   ESSENCE_PERFECT: ['Use a Perfect Essence', 'Swaps a random modifier for a guaranteed one. Rare items only.'],
   ESSENCE_SINISTRAL_CRYST: ['Essence over a prefix', 'The omen makes the Perfect Essence remove only a prefix.'],
@@ -37,6 +46,10 @@ const steps: Readonly<Record<StepId, readonly [name: string, why: string]>> = {
   DESECRATE_DEXTRAL: ['Desecrate a suffix', 'Reveals three modifiers to choose from. Yours may be one of them.'],
   DESECRATE_SINISTRAL_ECHOES: ['Desecrate a prefix', 'Reveals three modifiers. If yours is missing, reroll them once.'],
   DESECRATE_DEXTRAL_ECHOES: ['Desecrate a suffix', 'Reveals three modifiers. If yours is missing, reroll them once.'],
+  DESECRATE_SINISTRAL_LICH: ['Desecrate a Lich prefix', 'The omen guarantees the first choice is from the target Lich.'],
+  DESECRATE_DEXTRAL_LICH: ['Desecrate a Lich suffix', 'The omen guarantees the first choice is from the target Lich.'],
+  DESECRATE_SINISTRAL_LICH_ECHOES: ['Desecrate a Lich prefix', 'Guarantees the target Lich on the first choice, with one reroll.'],
+  DESECRATE_DEXTRAL_LICH_ECHOES: ['Desecrate a Lich suffix', 'Guarantees the target Lich on the first choice, with one reroll.'],
 };
 
 function outcome(o: OutcomeText, name: TargetName): string {
@@ -46,12 +59,13 @@ function outcome(o: OutcomeText, name: TargetName): string {
     case 'lockedTarget': return `Locked ${names([o.target])}`;
     case 'lockedJunk': return `Locked a junk ${SIDE[o.side]}`;
     case 'gainedAndLost': return `Hit ${names(o.gained)}, but lost ${names(o.lost)}`;
+    case 'gainedAndBlocked': return `Hit ${names(o.gained)}, but also rolled a related modifier blocking ${names(o.blocked)}`;
     case 'gained': {
-      const verb = { roll: 'Hit', essence: 'Guaranteed', abyss: 'Revealed' }[o.via];
-      return `${verb} ${names(o.gained)}${o.replaced ? `, replacing a junk ${SIDE[o.replaced]}` : ''}`;
+      const verb = { roll: 'Hit', essence: 'Guaranteed', abyss: 'Revealed', forgemark: 'Forgemarked', bloodmark: 'Bloodmarked' }[o.via];
+      return `${verb} ${names(o.gained)}${o.replaced ? `, replacing a junk ${SIDE[o.replaced]}` : ''}${o.junk ? ` and a junk ${SIDE[o.junk]}` : ''}`;
     }
     case 'lostToBlocker': return `Lost ${names(o.lost)} and rolled a related modifier that does not count`;
-    case 'blocked': return `Rolled a related modifier that does not count and blocks ${names(o.targets)}`;
+    case 'blocked': return `Rolled a related modifier that does not count and blocks ${names(o.targets)}${o.junk ? `, plus a junk ${SIDE[o.junk]}` : ''}`;
     case 'unblocked': return `Removed the modifier blocking ${names(o.targets)}`;
     case 'lost': return `Lost ${names(o.lost)}${o.added ? ` and rolled a junk ${SIDE[o.added]}` : ''}`;
     case 'abyssMissed':
@@ -60,6 +74,8 @@ function outcome(o: OutcomeText, name: TargetName): string {
         : `Missed, and the junk you have to take blocks ${names([o.blocks])}`;
     case 'removedJunk': return `Removed a junk ${o.side ? SIDE[o.side] : 'modifier'}`;
     case 'swappedJunk': return `Swapped a junk ${SIDE[o.removed]} for a junk ${SIDE[o.added]}`;
+    case 'addedTwoJunk':
+      return o.p === 2 ? 'Rolled two junk prefixes' : o.s === 2 ? 'Rolled two junk suffixes' : 'Rolled a junk prefix and a junk suffix';
     case 'addedJunk': return `Rolled a junk ${SIDE[o.side]}`;
     case 'stillJunk': return 'Still junk';
   }
@@ -122,9 +138,25 @@ const methods: Readonly<Record<Method, string>> = {
   omens: 'Omens',
   fracture: 'Fracturing Orb',
   desecration: 'Desecration',
+  forgemark: 'Forgemarks',
+  bloodmark: 'Bloodmarks',
+};
+const currencyGroups: Readonly<Record<CurrencyGroupId, string>> = {
+  orbs: 'Basic orbs',
+  omens: 'Omens',
+  essences: 'Essences',
+  desecration: 'Desecration',
+  forgemark: 'Forgemarks',
+  bloodmark: 'Bloodvials',
+};
+const essenceTiers: Readonly<Record<EssenceTier, string>> = {
+  lesser: 'Lesser Essences',
+  normal: 'Regular Essences',
+  greater: 'Greater Essences',
+  perfect: 'Perfect Essences',
 };
 const orbTiers: Readonly<Record<CurrencyTier, string>> = { normal: 'Normal', greater: 'Greater', perfect: 'Perfect' };
-const sources: Readonly<Record<AffixSource, string>> = { roll: 'Rolled', essence: 'Perfect Essence', abyss: 'Desecrated' };
+const sources: Readonly<Record<AffixSource, string>> = { roll: 'Rolled', essence: 'Perfect Essence', abyss: 'Desecrated', bloodmark: 'Bloodmark' };
 
 export const en: Messages = {
   title: 'PoE Blueprint | PoE2 Crafting Route Planner',
@@ -133,6 +165,8 @@ export const en: Messages = {
   macros,
   defences,
   methods,
+  currencyGroups,
+  essenceTiers,
   orbTiers,
   sources,
   numberFormat: new Intl.NumberFormat('en'),
@@ -192,6 +226,8 @@ export const en: Messages = {
   sideFull: (side) => `No open ${SIDE[side]}`,
   sameGroup: (other) => `Cannot be combined with ${other}`,
   oneAbyss: 'Only one desecrated modifier per item',
+  oneEssence: 'Only one Perfect Essence modifier per item',
+  oneBloodmark: 'Only one Bloodmark modifier per item',
   methodOff: (method) => `${methods[method]} turned off`,
   baseGone: 'The base in this link was not found. Pick another one.',
   affixesLost: (n) => `Removed ${count(n, 'modifier')} from the link that this base cannot have`,
@@ -210,7 +246,13 @@ export const en: Messages = {
   limits: 'Methods',
   everythingAllowed: 'All allowed',
   without: (off) => `No ${or.format(off.map((m) => methods[m]))}`,
+  withoutItems: (names) => `No ${or.format(names)}`,
+  disabledCount: (n) => `${count(n, 'currency')} turned off`,
+  currencyOff: (name) => `${name} turned off`,
+  turnAllOn: 'All on',
+  turnAllOff: 'All off',
   noEssenceOnJewels: 'Essences do not work on jewels',
+  noBloodmarkOnJewels: 'Bloodmarks do not work on jewels',
   highestOrb: 'Best orbs to use',
   itemLevel: 'Item Level',
 
@@ -249,6 +291,12 @@ export const en: Messages = {
   usedTimes: (n) => `${count(n, 'use')} on average`,
   moreSituations: (n) => `Show ${n} more ${noun(n, 'situation')}`,
   hiddenSituations: (n, visits) => `${n} hidden, reached ${count(visits, 'time')} on average in total`,
+  moreOutcomes: (n) => `${n} more rare ${noun(n, 'outcome')}`,
+  hiddenOutcomes: (restPct, head, headPct) => `${restPct} total (top ${head} cover ${headPct})`,
+  showAllOutcomes: (n) => `Show all ${n}`,
+  onlyGoodOutcomes: (n) => `Hits only (${n})`,
+  onlyBlockedOutcomes: (n) => `Blockers only (${n})`,
+  foldOutcomes: 'Hide rare outcomes',
   rarity: { 1: 'Magic', 2: 'Rare' },
   locked: 'Locked',
   use: (materials) => {
@@ -313,7 +361,7 @@ export const en: Messages = {
         ),
         limits: faq(
           'What if I do not want to use some currency?',
-          'Open "Methods" to turn off Essences, Omens, the Fracturing Orb or Desecration, or to limit orbs to Normal, Greater or Perfect. The route updates after each change.'
+          'Open "Methods" to toggle every basic orb, Omen, Essence tier, abyssal bone, Forgemark and Bloodvial individually, or limit orbs to Normal, Greater or Perfect. The route updates after each change.'
         ),
         currencies: faq(
           'Which currency is supported?',
@@ -330,11 +378,19 @@ export const en: Messages = {
               },
               omens: {
                 kind: 'Omens',
-                items: 'Omen of Sinistral Exaltation, Omen of Dextral Exaltation, Omen of Sinistral Erasure, Omen of Dextral Erasure, Omen of Whittling, Omen of Sinistral Annulment, Omen of Dextral Annulment, Omen of Light, Omen of Sinistral Crystallisation, Omen of Dextral Crystallisation, Omen of Sinistral Necromancy, Omen of Dextral Necromancy, Omen of Abyssal Echoes',
+                items: 'Omen of Sinistral Coronation, Omen of Dextral Coronation, Omen of Sinistral Exaltation, Omen of Dextral Exaltation, Omen of Greater Exaltation, Omen of Sinistral Erasure, Omen of Dextral Erasure, Omen of Whittling, Omen of Sinistral Annulment, Omen of Dextral Annulment, Omen of Light, Omen of Sinistral Crystallisation, Omen of Dextral Crystallisation, Omen of Sinistral Necromancy, Omen of Dextral Necromancy, Omen of Abyssal Echoes, Omen of the Sovereign, Omen of the Liege, Omen of the Blackblooded',
               },
               bones: {
                 kind: 'Abyssal bones',
                 items: 'Ancient Jawbone, Ancient Rib, Ancient Collarbone, Preserved Cranium',
+              },
+              forgemarks: {
+                kind: 'Forgemarks',
+                items: 'Crimson Iron, Sanguine Iron, Sovereign Iron, Scarlet Hide, Incurable Hide, Undying Hide, Vermilion Gold, Auric Gold, Eternal Gold, Raw Bloodstone',
+              },
+              bloodmarks: {
+                kind: 'Bloodmarks',
+                items: 'Bloodvial of Komaki, Bloodvial of Eldra, Bloodvial of Rithva, Bloodvial of Sevira',
               },
             },
           },
@@ -353,7 +409,7 @@ export const en: Messages = {
         colours: faq('What do the colours mean?', { show: 'colours' }),
         average: faq(
           'What does "18 uses on average" mean?',
-          'Using one currency item counts as one use, and so does activating an Omen together with the currency it affects. 18 is the average over many attempts at the same target. Yours may take fewer or more.'
+          'Using one currency item counts as one use, and so does activating one or more Omens together with the currency they affect, ignoring currency and Omen prices. 18 is the average over many attempts at the same target. Yours may take fewer or more.'
         ),
         shopping: faq('Should I buy exactly the average materials?', 'No. It is what you use on average, not an amount that is sure to be enough. Bad luck takes more, so bring some extra.'),
         brick: faq('Why does it keep telling me to start a new base?', 'Because saving this item takes more uses on average than starting over. The route only counts uses, so it gives up early.'),
@@ -375,14 +431,9 @@ export const en: Messages = {
       columns: { what: 'Item', why: 'Reason', instead: 'What you can do now' },
       rows: {
         forgemarks: {
-          what: 'Forgemarks (Crimson Iron, Scarlet Hide and similar)',
-          why: 'Not supported at all. This is new this league, and neither the marks nor reforging are built in.',
-          instead: 'Routes never include them or count them, so you have to judge for yourself.',
-        },
-        bloodvials: {
-          what: 'Bloodmarks (Bloodvials)',
-          why: 'Not supported at all. This is new this league, and neither the rules nor the special modifiers are built in.',
-          instead: 'As with Forgemarks, you have to judge for yourself.',
+          what: 'Forgemarks (low-level threads and mark stacking)',
+          why: 'Single-mark reforging is supported. Sanguar Thread upgrades for item level 35 and below, and stacking multiple Forgemarks before one reforge, are not modeled yet.',
+          instead: 'Routes include single Forgemarks directly. Judge multi-mark stacking for yourself.',
         },
         modifierRunes: {
           what: "Runes that change modifiers (Kolr's Hunt and similar)",
@@ -405,7 +456,7 @@ export const en: Messages = {
           instead: 'Finish the modifiers, then reroll the values with Divine Orbs.',
         },
         alloys: {
-          what: 'Alloys and corrupted essences',
+          what: 'Alloys, corrupted and Sanguar essences',
           why: 'Not supported yet. The modifiers they give are not in the data.',
           instead: 'Plan with the modifiers Perfect Essences can give.',
         },
@@ -416,8 +467,8 @@ export const en: Messages = {
         },
         otherCurrency: {
           what: 'Orb of Alchemy and some Omens',
-          why: 'Omen of Greater Exaltation adds two modifiers at once and an Orb of Alchemy gives four. These rules are not built in yet.',
-          instead: 'Routes use other currency instead.',
+          why: 'An Orb of Alchemy gives four modifiers at once, and Omens like Catalysing Exaltation and Greater Annulment are not built in yet.',
+          instead: 'Routes use other currency and supported Omens instead.',
         },
         liquids: {
           what: 'Potent Liquid Contempt and similar, for jewels',

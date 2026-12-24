@@ -45,8 +45,7 @@ function expectSolvable(plan: Plan, kinds: readonly AffixKind[]) {
 describe('pasted item import', () => {
   it('matches every catalogued affix of real trade items and skips the rest', () => {
     const skipped: Record<number, string[]> = {
-      0: ['Grants Skill: Decompose (fractured)'],
-      3: ['Immune to Chill (fractured)', '60% increased effect of Socketed Augment Items (crafted)'],
+      3: ['60% increased effect of Socketed Augment Items (crafted)'],
     };
     FIXTURES.poe2.forEach(({ text, mods }, i) => {
       const result = imported(text);

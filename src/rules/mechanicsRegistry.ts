@@ -1,11 +1,15 @@
+import { CURRENCY_ICON_PATHS as ICON } from '../data/assets';
 import { essenceGrantFor, perfectEssenceModId, WEAPON_ESSENCES } from '../data/essences';
 import {
   ABYSS_BONES,
+  BLOODVIALS,
+  FORGEMARK_FAMILIES,
   getItemProfile,
   ORB_MIN_MOD_LEVEL,
   type AbyssBoneSpec,
   type CurrencyTier,
   type EssenceOption,
+  type MechanismId,
   type OrbFamily,
 } from '../data/types';
 
@@ -14,9 +18,14 @@ export const STEP_IDS = [
   'NEW_BASE_TRANSMUTE',
   'AUGMENT',
   'REGAL',
+  'OMEN_SINISTRAL_CORONATION_REGAL',
+  'OMEN_DEXTRAL_CORONATION_REGAL',
   'EXALT',
   'OMEN_SINISTRAL_EXALT',
   'OMEN_DEXTRAL_EXALT',
+  'OMEN_GREATER_EXALT',
+  'OMEN_SINISTRAL_GREATER_EXALT',
+  'OMEN_DEXTRAL_GREATER_EXALT',
   'CHAOS',
   'OMEN_SINISTRAL_ERASURE_CHAOS',
   'OMEN_DEXTRAL_ERASURE_CHAOS',
@@ -26,6 +35,9 @@ export const STEP_IDS = [
   'OMEN_DEXTRAL_ANNUL',
   'OMEN_LIGHT_ANNUL',
   'FRACTURE',
+  'FORGEMARK_P',
+  'FORGEMARK_S',
+  'BLOODMARK',
   'ESSENCE_REGAL',
   'ESSENCE_PERFECT',
   'ESSENCE_SINISTRAL_CRYST',
@@ -34,6 +46,10 @@ export const STEP_IDS = [
   'DESECRATE_DEXTRAL',
   'DESECRATE_SINISTRAL_ECHOES',
   'DESECRATE_DEXTRAL_ECHOES',
+  'DESECRATE_SINISTRAL_LICH',
+  'DESECRATE_DEXTRAL_LICH',
+  'DESECRATE_SINISTRAL_LICH_ECHOES',
+  'DESECRATE_DEXTRAL_LICH_ECHOES',
 ] as const;
 export type StepId = (typeof STEP_IDS)[number];
 
@@ -50,13 +66,20 @@ export const TIERED_ACTION_BASES = {
   NEW_BASE_TRANSMUTE: 'transmute',
   AUGMENT: 'augment',
   REGAL: 'regal',
+  OMEN_SINISTRAL_CORONATION_REGAL: 'regal',
+  OMEN_DEXTRAL_CORONATION_REGAL: 'regal',
   EXALT: 'exalt',
   OMEN_SINISTRAL_EXALT: 'exalt',
   OMEN_DEXTRAL_EXALT: 'exalt',
+  OMEN_GREATER_EXALT: 'exalt',
+  OMEN_SINISTRAL_GREATER_EXALT: 'exalt',
+  OMEN_DEXTRAL_GREATER_EXALT: 'exalt',
   CHAOS: 'chaos',
   OMEN_SINISTRAL_ERASURE_CHAOS: 'chaos',
   OMEN_DEXTRAL_ERASURE_CHAOS: 'chaos',
   OMEN_WHITTLING_CHAOS: 'chaos',
+  FORGEMARK_P: 'forgemark',
+  FORGEMARK_S: 'forgemark',
 } as const satisfies Partial<Record<StepId, OrbFamily>>;
 export type TieredStep = keyof typeof TIERED_ACTION_BASES;
 const isTiered = (step: string): step is TieredStep => Object.hasOwn(TIERED_ACTION_BASES, step);
@@ -90,16 +113,146 @@ export function getEssenceNameZh(name?: string | null): string {
   return WEAPON_ESSENCES.find((e) => e.name === name)?.nameZh ?? name;
 }
 
+export type CurrencyGroupId = 'orbs' | Exclude<MechanismId, 'fracture'>;
+export const CURRENCY_GROUP_ORDER: readonly CurrencyGroupId[] = ['orbs', 'omens', 'essences', 'desecration', 'forgemark', 'bloodmark'];
+export const ESSENCE_TIER_ORDER = ['lesser', 'normal', 'greater', 'perfect'] as const;
+export type EssenceTier = (typeof ESSENCE_TIER_ORDER)[number];
+
+export interface CurrencyToggleItem {
+  readonly id: string;
+  readonly group: CurrencyGroupId;
+  readonly name: string;
+  readonly nameZh: string;
+  readonly iconPath: string;
+  readonly essenceTier?: EssenceTier;
+}
+
+export const essenceTierToggleId = (tier: EssenceTier) => `essence_${tier}` as const;
+export const abyssBoneToggleId = (boneId: AbyssBoneSpec['id']) => `bone_${boneId}`;
+/** Forgemarks and Bloodvials are told apart by name: `Crimson Iron` is `crimson_iron`. */
+export const markToggleId = (mark: { readonly name: string }) => mark.name.toLowerCase().replace(/\W+/g, '_');
+
+const markToggle = (
+  group: 'forgemark' | 'bloodmark',
+  mark: { readonly name: string; readonly nameZh: string; readonly iconPath: string }
+): CurrencyToggleItem => ({ id: markToggleId(mark), group, name: mark.name, nameZh: mark.nameZh, iconPath: mark.iconPath });
+
+/** Every currency the player can turn off on its own. The ids are part of shared links, so they must not change. */
+export const CURRENCY_TOGGLES: readonly CurrencyToggleItem[] = [
+  { id: 'transmute', group: 'orbs', name: 'Orb of Transmutation', nameZh: '蛻變石', iconPath: ICON.transmute },
+  { id: 'augment', group: 'orbs', name: 'Orb of Augmentation', nameZh: '增幅石', iconPath: ICON.augment },
+  { id: 'regal', group: 'orbs', name: 'Regal Orb', nameZh: '富豪石', iconPath: ICON.regal },
+  { id: 'exalt', group: 'orbs', name: 'Exalted Orb', nameZh: '崇高石', iconPath: ICON.exalt },
+  { id: 'chaos', group: 'orbs', name: 'Chaos Orb', nameZh: '混沌石', iconPath: ICON.chaos },
+  { id: 'annul', group: 'orbs', name: 'Orb of Annulment', nameZh: '無效石', iconPath: ICON.annul },
+  { id: 'fracture', group: 'orbs', name: 'Fracturing Orb', nameZh: '破裂石', iconPath: ICON.fracture },
+  { id: 'omen_sinistral_coronation', group: 'omens', name: 'Omen of Sinistral Coronation', nameZh: '左旋加冕之兆', iconPath: ICON.omen_sinistral_coronation },
+  { id: 'omen_dextral_coronation', group: 'omens', name: 'Omen of Dextral Coronation', nameZh: '右旋加冕之兆', iconPath: ICON.omen_dextral_coronation },
+  { id: 'omen_greater_exalt', group: 'omens', name: 'Omen of Greater Exaltation', nameZh: '大幅提升之兆', iconPath: ICON.omen_greater_exalt },
+  { id: 'omen_sinistral_exalt', group: 'omens', name: 'Omen of Sinistral Exaltation', nameZh: '左旋提升之兆', iconPath: ICON.omen_sinistral_exalt },
+  { id: 'omen_dextral_exalt', group: 'omens', name: 'Omen of Dextral Exaltation', nameZh: '右旋提升之兆', iconPath: ICON.omen_dextral_exalt },
+  { id: 'omen_whittling', group: 'omens', name: 'Omen of Whittling', nameZh: '削切之兆', iconPath: ICON.omen_whittling },
+  { id: 'omen_sinistral_erasure', group: 'omens', name: 'Omen of Sinistral Erasure', nameZh: '左旋抹除之兆', iconPath: ICON.omen_sinistral_erasure },
+  { id: 'omen_dextral_erasure', group: 'omens', name: 'Omen of Dextral Erasure', nameZh: '右旋抹除之兆', iconPath: ICON.omen_dextral_erasure },
+  { id: 'omen_sinistral_annul', group: 'omens', name: 'Omen of Sinistral Annulment', nameZh: '左旋廢止之兆', iconPath: ICON.omen_sinistral_annul },
+  { id: 'omen_dextral_annul', group: 'omens', name: 'Omen of Dextral Annulment', nameZh: '右旋廢止之兆', iconPath: ICON.omen_dextral_annul },
+  { id: 'omen_light', group: 'omens', name: 'Omen of Light', nameZh: '光明之兆', iconPath: ICON.omen_light },
+  { id: 'omen_sinistral_cryst', group: 'omens', name: 'Omen of Sinistral Crystallisation', nameZh: '左旋結晶之兆', iconPath: ICON.omen_sinistral_cryst },
+  { id: 'omen_dextral_cryst', group: 'omens', name: 'Omen of Dextral Crystallisation', nameZh: '右旋結晶之兆', iconPath: ICON.omen_dextral_cryst },
+  { id: 'omen_sinistral_necromancy', group: 'omens', name: 'Omen of Sinistral Necromancy', nameZh: '左旋死靈術之兆', iconPath: ICON.omen_sinistral_necromancy },
+  { id: 'omen_dextral_necromancy', group: 'omens', name: 'Omen of Dextral Necromancy', nameZh: '右旋死靈術之兆', iconPath: ICON.omen_dextral_necromancy },
+  { id: 'omen_abyssal_echoes', group: 'omens', name: 'Omen of Abyssal Echoes', nameZh: '深淵迴響之兆', iconPath: ICON.omen_abyssal_echoes },
+  { id: 'omen_sovereign', group: 'omens', name: 'Omen of the Sovereign', nameZh: '領主之兆', iconPath: ICON.omen_sovereign },
+  { id: 'omen_liege', group: 'omens', name: 'Omen of the Liege', nameZh: '諸侯之兆', iconPath: ICON.omen_liege },
+  { id: 'omen_blackblooded', group: 'omens', name: 'Omen of the Blackblooded', nameZh: '黑血者之兆', iconPath: ICON.omen_blackblooded },
+  { id: 'essence_lesser', group: 'essences', name: 'Lesser Essences', nameZh: '低階精髓', iconPath: 'Art/2DItems/Currency/Essence/SpeedEssenceLesser.webp', essenceTier: 'lesser' },
+  { id: 'essence_normal', group: 'essences', name: 'Regular Essences', nameZh: '一般精髓', iconPath: 'Art/2DItems/Currency/Essence/SpeedEssence.webp', essenceTier: 'normal' },
+  { id: 'essence_greater', group: 'essences', name: 'Greater Essences', nameZh: '高階精髓', iconPath: 'Art/2DItems/Currency/Essence/GreaterSpeedEssence.webp', essenceTier: 'greater' },
+  { id: 'essence_perfect', group: 'essences', name: 'Perfect Essences', nameZh: '完美精髓', iconPath: 'Art/2DItems/Currency/Essence/SpeedEssencePerfect.webp', essenceTier: 'perfect' },
+  ...(['jawbone', 'rib', 'collarbone', 'cranium'] as const).map((b): CurrencyToggleItem => ({
+    id: abyssBoneToggleId(b),
+    group: 'desecration',
+    name: ABYSS_BONES[b].name,
+    nameZh: ABYSS_BONES[b].nameZh,
+    iconPath: ABYSS_BONES[b].iconPath,
+  })),
+  ...Object.values(FORGEMARK_FAMILIES)
+    .flatMap((family) => Object.values(family))
+    .filter((mark) => mark !== undefined)
+    .map((mark) => markToggle('forgemark', mark)),
+  ...Object.values(BLOODVIALS).map((vial) => markToggle('bloodmark', vial)),
+];
+
+export const CURRENCY_TOGGLE_BY_ID: ReadonlyMap<string, CurrencyToggleItem> = new Map(
+  CURRENCY_TOGGLES.map((item) => [item.id, item])
+);
+
+export const CURRENCY_ITEMS_BY_GROUP: Readonly<Record<CurrencyGroupId, readonly CurrencyToggleItem[]>> = {
+  orbs: CURRENCY_TOGGLES.filter((i) => i.group === 'orbs'),
+  omens: CURRENCY_TOGGLES.filter((i) => i.group === 'omens'),
+  essences: CURRENCY_TOGGLES.filter((i) => i.group === 'essences'),
+  desecration: CURRENCY_TOGGLES.filter((i) => i.group === 'desecration'),
+  forgemark: CURRENCY_TOGGLES.filter((i) => i.group === 'forgemark'),
+  bloodmark: CURRENCY_TOGGLES.filter((i) => i.group === 'bloodmark'),
+};
+
+export function offSetFromGoal(
+  mechs: Readonly<Record<MechanismId, boolean>>,
+  disabled?: readonly string[]
+): Set<string> {
+  const off = new Set<string>();
+  if (!mechs.fracture) off.add('fracture');
+  for (const m of ['essences', 'omens', 'desecration', 'forgemark', 'bloodmark'] as const) {
+    if (!mechs[m]) {
+      for (const item of CURRENCY_ITEMS_BY_GROUP[m]) off.add(item.id);
+    }
+  }
+  if (disabled) {
+    for (const id of disabled) {
+      if (CURRENCY_TOGGLE_BY_ID.has(id)) off.add(id);
+    }
+  }
+  return off;
+}
+
+export function disabledEssenceTiersFromOffSet(offSet: ReadonlySet<string>): Set<EssenceTier> {
+  const tiers = new Set<EssenceTier>();
+  for (const item of CURRENCY_ITEMS_BY_GROUP.essences) {
+    if (item.essenceTier && offSet.has(item.id)) tiers.add(item.essenceTier);
+  }
+  return tiers;
+}
+
+export function normalizeOffSet(offSet: ReadonlySet<string>): {
+  mechs: Record<MechanismId, boolean>;
+  disabled?: string[];
+} {
+  const mechs: Record<MechanismId, boolean> = {
+    essences: !CURRENCY_ITEMS_BY_GROUP.essences.every((i) => offSet.has(i.id)),
+    omens: !CURRENCY_ITEMS_BY_GROUP.omens.every((i) => offSet.has(i.id)),
+    fracture: !offSet.has('fracture'),
+    desecration: !CURRENCY_ITEMS_BY_GROUP.desecration.every((i) => offSet.has(i.id)),
+    forgemark: !CURRENCY_ITEMS_BY_GROUP.forgemark.every((i) => offSet.has(i.id)),
+    bloodmark: !CURRENCY_ITEMS_BY_GROUP.bloodmark.every((i) => offSet.has(i.id)),
+  };
+  const disabled = CURRENCY_TOGGLES
+    .filter((i) => offSet.has(i.id) && i.id !== 'fracture' && (i.group === 'orbs' || mechs[i.group]))
+    .map((i) => i.id);
+  return disabled.length > 0 ? { mechs, disabled } : { mechs };
+}
+
 /**
  * Strongest essence whose guaranteed modifier satisfies one of `acceptedModIds` on this weapon class.
  * Accepted ids come from the item's own pool, so modifiers above its item level never match.
  */
 export function findEssenceForMods(
   itemClass: string,
-  acceptedModIds: ReadonlySet<string>
+  acceptedModIds: ReadonlySet<string>,
+  disabledEssenceTiers?: ReadonlySet<EssenceTier>
 ): EssenceOption | null {
   if (!getItemProfile(itemClass).allowEssences) return null;
   for (const e of WEAPON_ESSENCES) {
+    if (disabledEssenceTiers?.has(e.tier)) continue;
     const grant = essenceGrantFor(e, itemClass);
     if (!grant) continue;
     const ids = grant.modIds ?? (grant.modId ? [grant.modId] : [perfectEssenceModId(e)]);
@@ -130,6 +283,14 @@ const STATIC_ACTIONS: Readonly<Record<string, Omit<ActionMeta, 'key'>>> = {
     labelZh: '富豪石（魔法 → 稀有）',
     ruleSummary: '使用 [富豪石] 將魔法裝備升級為稀有裝備，並依空位隨機附加 1 條新詞綴。',
   },
+  OMEN_SINISTRAL_CORONATION_REGAL: {
+    labelZh: '左旋加冕之兆 + 富豪石',
+    ruleSummary: '啟動 [左旋加冕之兆] 後點 [富豪石]，保證這次只附加前綴。',
+  },
+  OMEN_DEXTRAL_CORONATION_REGAL: {
+    labelZh: '右旋加冕之兆 + 富豪石',
+    ruleSummary: '啟動 [右旋加冕之兆] 後點 [富豪石]，保證這次只附加後綴。',
+  },
   EXALT: {
     labelZh: '崇高石（隨機 +1 詞）',
     ruleSummary: '對未滿 6 詞的稀有裝備使用 [崇高石]，隨機附加 1 條前綴或後綴。',
@@ -141,6 +302,18 @@ const STATIC_ACTIONS: Readonly<Record<string, Omit<ActionMeta, 'key'>>> = {
   OMEN_DEXTRAL_EXALT: {
     labelZh: '右旋提升之兆 + 崇高石',
     ruleSummary: '啟動 [右旋提升之兆] 後點 [崇高石]，保證這次只附加後綴。',
+  },
+  OMEN_GREATER_EXALT: {
+    labelZh: '大幅提升之兆 + 崇高石',
+    ruleSummary: '啟動 [大幅提升之兆] 後點 [崇高石]，一次隨機附加 2 條前綴或後綴。',
+  },
+  OMEN_SINISTRAL_GREATER_EXALT: {
+    labelZh: '左旋＋大幅提升之兆 + 崇高石',
+    ruleSummary: '同時啟動 [左旋提升之兆] 與 [大幅提升之兆] 後點 [崇高石]，保證一次附加 2 條前綴。',
+  },
+  OMEN_DEXTRAL_GREATER_EXALT: {
+    labelZh: '右旋＋大幅提升之兆 + 崇高石',
+    ruleSummary: '同時啟動 [右旋提升之兆] 與 [大幅提升之兆] 後點 [崇高石]，保證一次附加 2 條後綴。',
   },
   CHAOS: {
     labelZh: '混沌石（隨機 1 換 1）',
@@ -178,6 +351,14 @@ const STATIC_ACTIONS: Readonly<Record<string, Omit<ActionMeta, 'key'>>> = {
     labelZh: '破裂石（永久鎖定 1 詞）',
     ruleSummary: '使用 [破裂石] 隨機永久鎖定 1 條詞綴，!若鎖到無用雜詞建議直接換新底子!。',
   },
+  FORGEMARK_P: {
+    labelZh: '熔爐標記（重鑄並鎖定前綴）',
+    ruleSummary: '犧牲 1 條未保留前綴雜詞，重鑄並永久鎖定 1 條新前綴（保留稀有度）。',
+  },
+  FORGEMARK_S: {
+    labelZh: '熔爐標記（重鑄並鎖定後綴）',
+    ruleSummary: '犧牲 1 條未保留後綴雜詞，重鑄並永久鎖定 1 條新後綴（保留稀有度）。',
+  },
 };
 
 export const TIER_PREFIX_ZH: Readonly<Record<CurrencyTier, string>> = {
@@ -198,6 +379,7 @@ export const ORB_BASE_EN: Readonly<Record<OrbFamily, string>> = {
   regal: 'Regal Orb',
   exalt: 'Exalted Orb',
   chaos: 'Chaos Orb',
+  forgemark: 'Forgemark',
 };
 
 export const ORB_BASE_ZH: Readonly<Record<OrbFamily, string>> = {
@@ -206,6 +388,7 @@ export const ORB_BASE_ZH: Readonly<Record<OrbFamily, string>> = {
   regal: '富豪石',
   exalt: '崇高石',
   chaos: '混沌石',
+  forgemark: '熔爐標記',
 };
 
 function withTierMeta(
@@ -249,6 +432,13 @@ export function describeAction(
   const essName = targetEssenceNames?.[targetIdx] ?? null;
   const essNameZh = getEssenceNameZh(essName);
 
+  if (step === 'BLOODMARK') {
+    return {
+      key: actionName,
+      labelZh: `血瓶標記（鎖定後綴）`,
+      ruleSummary: `犧牲 1 條未保留後綴雜詞，使用血瓶重鑄並永久鎖定 {${tLabel}}（保留稀有度）。`,
+    };
+  }
   if (step === 'ESSENCE_REGAL') {
     return {
       key: actionName,
@@ -274,7 +464,22 @@ export function describeAction(
   }
   if (step.startsWith('DESECRATE_')) {
     const bone = abyssBone.nameZh;
-    return step.endsWith('_ECHOES')
+    const isLich = step.includes('_LICH');
+    const isEcho = step.endsWith('_ECHOES');
+    if (isLich) {
+      return isEcho
+        ? {
+            key: actionName,
+            labelZh: `氏族之兆 + 深淵迴響之兆 + ${bone}`,
+            ruleSummary: `搭配氏族之兆、[深淵迴響之兆] 與 [${bone}] 進行 2 次三選一揭示${sideZh}，鎖定 {${tLabel}}。`,
+          }
+        : {
+            key: actionName,
+            labelZh: `氏族之兆 + ${bone}（深淵${sideZh}）`,
+            ruleSummary: `搭配氏族之兆與 [${bone}] 揭示深淵${sideZh}（首項必出該氏族），鎖定 {${tLabel}}。`,
+          };
+    }
+    return isEcho
       ? {
           key: actionName,
           labelZh: `深淵迴響之兆 + ${bone}`,

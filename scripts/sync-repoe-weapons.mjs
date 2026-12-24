@@ -200,6 +200,10 @@ const CURATED_GROUP_LABELS_ZH = {
   JewelRadiusLargerRadius: '珠寶範圍升級',
   JewelRadiusSmallNodeEffect: '範圍內小天賦效果',
   JewelRadiusNotableEffect: '範圍內核心天賦效果',
+  GrantedSkill: '賦予技能',
+  MinionGainPuppetMasterOnCommand: '號令獲得傀儡大師',
+  PuppeteerEffect: '傀儡大師效果',
+  EnemyCriticalMultiplier: '減少承受暴擊傷害',
 };
 
 function ddsToWebp(ddsPath) {
@@ -240,7 +244,11 @@ function stripHtml(html) {
 
 // Hand-written TW text, in PoE2DB's wording, for mods absent from PoE2DB's ModsView tab
 const MANUAL_MOD_ZH_FALLBACKS = {
-  AbyssModDaggerAmanamuSuffixMaximumImpales: { nameZh: '阿姆那姆之', textZh: '你可在目標上施加 +(20–30) 層最大穿刺' },
+  ConquerorsAmuletBloodGroundBoost1: { nameZh: '鮮血之', textZh: '可以被元素地面強化的技能，同時可以被鮮血地面強化' },
+  // PoE2DB TW inserts a line break (<br/>) mid-sentence here, which breaks the ' / ' stat-count invariant.
+  ConquerorsDaggerAmbushingCorruptedBlood1: { nameZh: '鮮血之', textZh: '伏擊擊中會施加等同於(30–50)%擊中傷害的腐化之血' },
+  ConquerorsAmuletSigilOfPower1: { nameZh: '鮮血之', textZh: '賦予技能：力量印記' },
+  ConquerorsBeltMagebloodLegacy1: { nameZh: '鮮血之', textZh: '法血之遺' },
   GrenadeSkillAdditionalProjectile2: { nameZh: '散射之', textZh: '擲彈技能發射2個額外投射物' },
   GrenadeSkillAdditionalProjectile1: { nameZh: '分叉之', textZh: '擲彈技能發射1個額外投射物' },
   GrenadeSkillAdditionalCooldownUse3: { textZh: '擲彈技能有+3次冷卻使用次數' },
@@ -437,6 +445,7 @@ function cleanImplicit(raw, lang) {
 function cleanModTextZh(raw) {
   if (!raw) return '';
   let text = String(raw)
+    .replace(/\[([^|\]]+)\|([^\]]+)\]/g, '$2')
     .replace(/\s*\/\s*local jewel effect base radius\s*\[\d+\]/gi, '')
     .replace(/\blocal jewel effect base radius\s*\[\d+\]/gi, '')
     .replace(/minion area of effect \+%\s*\[(\d+)\s*,\s*(\d+)\]/gi, ' / 召喚物增加($1–$2)%範圍效果');
@@ -527,6 +536,7 @@ function addUnique(map, key, entry) {
 function parsePoE2DBWeaponPage(html, enHtml, slug) {
   const baseByNormSlug = new Map();
   const baseByIcon = new Map();
+  const baseBySlugAndIcon = new Map();
   const modByGroup = new Map(); // key: `${domain}|${side}|${group}` -> [{ level, nameZh, textZh, textEn, enKey, spawnTags }]
   let modCount = 0;
 
@@ -534,21 +544,34 @@ function parsePoE2DBWeaponPage(html, enHtml, slug) {
   const cardRx =
     /<img[^>]*src="https:\/\/cdn\.poe2db\.tw\/image\/([^"]+\.webp)"[^>]*>\s*<\/a><\/div><div class="flex-grow-1 ms-2"><a class="whiteitem[^"]*"[^>]*href="([^"#?]+)"[^>]*>([^<]+)<\/a>([\s\S]{0,4000}?)(?=<div class="col"|<\/section|<div class="tab-pane|<div class="d-flex mt-|$)/gi;
   const implicitEnBySlug = new Map();
+  const implicitEnBySlugAndIcon = new Map();
   for (const card of (enHtml ?? '').matchAll(cardRx)) {
     const imp = card[4].match(/<div class="implicitMod">([\s\S]*?)<\/div>/i);
-    if (imp) implicitEnBySlug.set(normKey(decodeURIComponent(card[2].trim())), cleanImplicit(stripHtml(imp[1]), 'en'));
+    if (!imp) continue;
+    const text = cleanImplicit(stripHtml(imp[1]), 'en');
+    const enSlug = normKey(decodeURIComponent(card[2].trim()));
+    implicitEnBySlug.set(enSlug, text);
+    implicitEnBySlugAndIcon.set(`${enSlug}|${card[1].trim().toLowerCase()}`, text);
   }
   let m;
   while ((m = cardRx.exec(html)) !== null) {
     const iconPath = m[1].trim();
     const baseSlug = decodeURIComponent(m[2].trim());
+    const slugAndIcon = `${normKey(baseSlug)}|${iconPath.toLowerCase()}`;
     const nameZh = stripHtml(m[3]);
     const body = m[4];
     const impMatch = body.match(/<div class="implicitMod">([\s\S]*?)<\/div>/i);
     const implicitZh = impMatch ? cleanImplicit(stripHtml(impMatch[1]), 'zh') : undefined;
-    const entry = { nameZh, implicitZh, implicitEn: implicitEnBySlug.get(normKey(baseSlug)), slug: baseSlug, iconPath };
+    const entry = {
+      nameZh,
+      implicitZh,
+      implicitEn: implicitEnBySlugAndIcon.get(slugAndIcon) ?? implicitEnBySlug.get(normKey(baseSlug)),
+      slug: baseSlug,
+      iconPath,
+    };
     baseByNormSlug.set(normKey(baseSlug), entry);
     baseByIcon.set(iconPath.toLowerCase(), entry);
+    baseBySlugAndIcon.set(slugAndIcon, entry);
   }
 
   // Fallback anchor pass for any base items whose icon markup differed
@@ -567,6 +590,7 @@ function parsePoE2DBWeaponPage(html, enHtml, slug) {
   for (const [list, enList, domain] of [
     [mv?.normal, enMv?.normal, 'item'],
     [mv?.desecrated, enMv?.desecrated, 'desecrated'],
+    [mv?.bloodmark, enMv?.bloodmark, 'bloodmarked'],
   ]) {
     if (!Array.isArray(list)) continue;
     const english = alignedEnglishList(list, enList);
@@ -586,13 +610,13 @@ function parsePoE2DBWeaponPage(html, enHtml, slug) {
         enKey: english ? modTextKey(stripHtml(english[i].str || '')) : '',
         spawnTags: Array.isArray(item.spawn_no) ? item.spawn_no : [],
       };
-      for (const fam of Array.isArray(item.ModFamilyList) ? item.ModFamilyList : []) {
+      for (const fam of Array.isArray(item.ModFamilyList) && item.ModFamilyList.length > 0 ? item.ModFamilyList : ['']) {
         addUnique(modByGroup, `${domain}|${side}|${fam}`, entry);
       }
     });
   }
 
-  return { baseByNormSlug, baseByIcon, modByGroup, modCount };
+  return { baseByNormSlug, baseByIcon, baseBySlugAndIcon, modByGroup, modCount };
 }
 
 const KEYWORD_PAIRS = [
@@ -737,6 +761,7 @@ async function main() {
   console.log(`Fetching PoE2DB TW pages (${WEAPON_CLASS_DEFS.length} classes, ${slugsToFetch.length} pages)...`);
   const twBaseByNormSlug = new Map();
   const twBaseByIcon = new Map();
+  const twBaseBySlugAndIcon = new Map();
   const twModByGroup = new Map();
 
   await mapWithConcurrency(slugsToFetch, 4, async (slug) => {
@@ -752,6 +777,9 @@ async function main() {
     }
     for (const [k, v] of parsed.baseByIcon) {
       if (!twBaseByIcon.has(k)) twBaseByIcon.set(k, v);
+    }
+    for (const [k, v] of parsed.baseBySlugAndIcon) {
+      if (!twBaseBySlugAndIcon.has(k)) twBaseBySlugAndIcon.set(k, v);
     }
     for (const [k, arr] of parsed.modByGroup) for (const e of arr) addUnique(twModByGroup, k, e);
     console.log(`  [${slug}] bases=${parsed.baseByNormSlug.size} mods=${parsed.modCount}`);
@@ -800,6 +828,7 @@ async function main() {
 
     const iconPath = ddsToWebp(b.visual_identity?.dds_file);
     const hit =
+      (iconPath ? twBaseBySlugAndIcon.get(`${normKey(b.name)}|${iconPath.toLowerCase()}`) : undefined) ??
       twBaseByNormSlug.get(normKey(b.name)) ??
       (iconPath ? twBaseByIcon.get(iconPath.toLowerCase()) : undefined);
 
@@ -931,13 +960,21 @@ async function main() {
   const mods = [];
   let itemModCount = 0;
   let desecratedModCount = 0;
+  let bloodmarkedModCount = 0;
   let exactModZh = 0;
   let fallbackModZh = 0;
   const guessedMods = [];
   const autoGroupLabelsZh = { ...CURATED_GROUP_LABELS_ZH };
 
+  const BLOODVIAL_TAG_MAP = {
+    conquerors_karui_mod: 'komaki',
+    conquerors_ezomyte_mod: 'eldra',
+    conquerors_maraketh_mod: 'rithva',
+    conquerors_vampire_mod: 'sevira',
+  };
+
   for (const [id, m] of Object.entries(rawMods)) {
-    if (m.domain !== 'item' && m.domain !== 'misc' && m.domain !== 'desecrated') continue;
+    if (m.domain !== 'item' && m.domain !== 'misc' && m.domain !== 'desecrated' && m.domain !== 'conquerors') continue;
     if (m.generation_type !== 'prefix' && m.generation_type !== 'suffix') continue;
     if (!Array.isArray(m.spawn_weights) || m.spawn_weights.length === 0) continue;
 
@@ -947,33 +984,41 @@ async function main() {
     if (!canSpawnOnWeapon) continue;
 
     const side = m.generation_type === 'prefix' ? 'P' : 'S';
-    const domain = m.domain === 'desecrated' ? 'desecrated' : 'item';
+    const domain = m.domain === 'desecrated' ? 'desecrated' : m.domain === 'conquerors' ? 'bloodmarked' : 'item';
     const groups = Array.isArray(m.groups) && m.groups.length > 0 ? m.groups : [m.type || id];
     const primaryGroup = groups[0];
     const requiredLevel = Number(m.required_level || 0);
+    const bloodvials =
+      domain === 'bloodmarked'
+        ? (m.implicit_tags ?? []).map((t) => BLOODVIAL_TAG_MAP[t]).filter(Boolean)
+        : [];
     const relevantWeights = m.spawn_weights
       .filter((sw) => allWeaponTags.has(sw.tag) || sw.tag === 'default')
       .map((sw) => [sw.tag, sw.weight > 0 ? 1 : 0]);
 
     if (domain === 'item') itemModCount++;
-    else desecratedModCount++;
+    else if (domain === 'desecrated') desecratedModCount++;
+    else bloodmarkedModCount++;
 
     // Resolve Official Traditional Chinese mod name & text with tag/keyword disambiguation
     const rawSpawnTags = m.spawn_weights.map((sw) => sw.tag);
     const cleanedText = cleanModText(m.text);
-    const candidates = groups.flatMap((g) => twModByGroup.get(`${domain}|${side}|${g}`) ?? []);
+    // PoE2DB lists mods without a family under an empty one.
+    const families = !m.groups?.length ? [...groups, ''] : groups;
+    const candidates = families.flatMap((g) => twModByGroup.get(`${domain}|${side}|${g}`) ?? []);
     const enKey = modTextKey(cleanedText);
     const sameText = candidates.filter((c) => c.enKey && c.enKey === enKey);
     // Many modifiers share a group and level, so go by the English text and guess from keywords only without it.
     const pool = sameText.length > 0 ? sameText : candidates;
     const distance = (c) => Math.abs(c.level - requiredLevel);
     const nearest = Math.min(...pool.map(distance));
-    let hit = pickBestModCandidate(pool.filter((c) => distance(c) === nearest), id, cleanedText, rawSpawnTags);
-    if (sameText.length > 0) {
-      exactModZh++;
-    } else if (MANUAL_MOD_ZH_FALLBACKS[id]) {
-      hit = MANUAL_MOD_ZH_FALLBACKS[id];
+    const hit =
+      MANUAL_MOD_ZH_FALLBACKS[id] ??
+      pickBestModCandidate(pool.filter((c) => distance(c) === nearest), id, cleanedText, rawSpawnTags);
+    if (MANUAL_MOD_ZH_FALLBACKS[id]) {
       fallbackModZh++;
+    } else if (sameText.length > 0) {
+      exactModZh++;
     } else if (hit) {
       fallbackModZh++;
       guessedMods.push(`${id}: ${cleanedText} => ${hit.textZh}`);
@@ -996,6 +1041,7 @@ async function main() {
       stats: (m.stats ?? []).map((s) => s.id).sort(),
       text: unwrap(fullerEnglish(hit?.textEn ?? '') || cleanedText),
       ...(hit?.textZh ? { textZh: hit.textZh } : {}),
+      ...(bloodvials.length > 0 ? { bloodvials } : {}),
       spawnWeights: relevantWeights,
     });
   }
@@ -1021,12 +1067,33 @@ async function main() {
     ...parseListingLinks(omenHtml),
   ]);
 
+  const FORGEMARK_NAME_ZH = {
+    'Crimson Iron': '腥紅鐵錠',
+    'Sanguine Iron': '緋紅鐵錠',
+    'Sovereign Iron': '君王鐵錠',
+    'Scarlet Hide': '鮮紅皮革',
+    'Incurable Hide': '無救皮革',
+    'Undying Hide': '不死皮革',
+    'Vermilion Gold': '朱紅金錠',
+    'Auric Gold': '燦燿金錠',
+    'Eternal Gold': '永恆金錠',
+    'Raw Bloodstone': '粗劣血石',
+  };
+  const BLOODVIAL_NAME_ZH = {
+    'Bloodvial of Komaki': '科馬凱的血瓶',
+    'Bloodvial of Eldra': '艾爾德拉的血瓶',
+    'Bloodvial of Rithva': '瑞瑟瓦的血瓶',
+    'Bloodvial of Sevira': '瑟薇拉的血瓶',
+  };
+
   const currencies = {
     orbs: [],
     essences: [],
     omens: [],
     fracture: [],
     desecrate: [],
+    forgemark: [],
+    bloodmark: [],
   };
 
   for (const [id, b] of Object.entries(baseItems)) {
@@ -1037,7 +1104,7 @@ async function main() {
     const entry = {
       id,
       name: nm,
-      nameZh: currencyNameMap.get(normKey(nm)) || nm,
+      nameZh: FORGEMARK_NAME_ZH[nm] || BLOODVIAL_NAME_ZH[nm] || currencyNameMap.get(normKey(nm)) || nm,
       iconPath,
     };
     if (/\bOmen of\b/i.test(nm)) {
@@ -1048,6 +1115,10 @@ async function main() {
       currencies.fracture.push(entry);
     } else if (/Jawbone|Collarbone|\bRib\b|Cranium/i.test(nm)) {
       currencies.desecrate.push(entry);
+    } else if (Object.hasOwn(FORGEMARK_NAME_ZH, nm)) {
+      currencies.forgemark.push(entry);
+    } else if (Object.hasOwn(BLOODVIAL_NAME_ZH, nm)) {
+      currencies.bloodmark.push(entry);
     } else if (
       /^(Greater |Perfect )?(Orb of Transmutation|Orb of Augmentation|Regal Orb|Exalted Orb|Chaos Orb|Orb of Annulment)$/i.test(
         nm
@@ -1120,7 +1191,7 @@ async function main() {
   console.log(`  GameVersion: ${versionRes.gameVersion ?? 'unknown'} | UpstreamUpdatedAt: ${upstreamUpdatedAt ?? 'unknown'} | FromCache: ${fromCache}`);
   console.log(`  Size: ${(stat.size / 1024).toFixed(1)} KB (${(stat.size / (1024 * 1024)).toFixed(2)} MB)`);
   console.log(`  Classes: ${WEAPON_CLASS_DEFS.length} | Bases: ${bases.length} (skipped runeforged: ${runeforgedSkipped}, Unique leaks: ${uniqueCheck}) | nameZh=${baseZhCount}/${bases.length} | icon=${baseIconCount}/${bases.length}`);
-  console.log(`  Mods: ${mods.length} (item=${itemModCount}, desecrated=${desecratedModCount}) | sameTextZh=${exactModZh}, guessedZh=${fallbackModZh}, totalZh=${exactModZh + fallbackModZh}/${mods.length}`);
+  console.log(`  Mods: ${mods.length} (item=${itemModCount}, desecrated=${desecratedModCount}, bloodmarked=${bloodmarkedModCount}) | sameTextZh=${exactModZh}, guessedZh=${fallbackModZh}, totalZh=${exactModZh + fallbackModZh}/${mods.length}`);
   console.log(`  GroupLabelsZh: ${Object.keys(autoGroupLabelsZh).length}`);
   console.log(`  Currencies: total=${allCurrEntries.length} | nameZh=${currZhCount}/${allCurrEntries.length} | icon=${currIconCount}/${allCurrEntries.length}`);
   const oneLanguage = bases.filter((b) => b.implicitZh && !b.implicitEn).map((b) => b.name);

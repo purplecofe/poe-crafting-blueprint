@@ -36,7 +36,12 @@ function checkGraphInvariants(graph: MdpGraph, label: string): void {
     expect(graph.keyToId.get(graph.stateKeys[s]), `${label}: keyToId mismatch at state ${s}`).toBe(s);
     const st = graph.states[s];
     const { p, s: suffixes } = getStateCountsC(st, graph.ctx.targets);
-    const [roomP, roomS] = st.rarity === 2 ? [graph.ctx.maxP, graph.ctx.maxS] : [st.rarity, st.rarity];
+    const [roomP, roomS] =
+      st.rarity === 2
+        ? [graph.ctx.maxP, graph.ctx.maxS]
+        : st.rarity === 1
+        ? [graph.ctx.profile.magicLimits.P, graph.ctx.profile.magicLimits.S]
+        : [0, 0];
     expect(
       p <= roomP && suffixes <= roomS && Math.min(st.lowP, st.highP, st.lowS, st.highS) >= 0,
       `${label}: impossible modifier counts in ${graph.stateKeys[s]}`
@@ -191,8 +196,24 @@ function buildGeneratedGoals(): CraftingGoal[] {
       baseId: bowBaseId,
       ilvl: 75,
       targetCount: 1,
-      mechs: { essences: true, omens: false, fracture: false, desecration: false },
+      mechs: { essences: true, omens: false, fracture: false, desecration: false, forgemark: false, bloodmark: false },
       tier: 'normal',
+    },
+    {
+      id: 'bow_ilvl60_forgemark_normal',
+      baseId: bowBaseId,
+      ilvl: 60,
+      targetCount: 2,
+      mechs: { essences: false, omens: false, fracture: false, desecration: false, forgemark: true, bloodmark: false },
+      tier: 'normal',
+    },
+    {
+      id: 'bow_ilvl82_forgemark_perfect',
+      baseId: bowBaseId,
+      ilvl: 82,
+      targetCount: 2,
+      mechs: { essences: false, omens: true, fracture: false, desecration: false, forgemark: true, bloodmark: false },
+      tier: 'perfect',
     },
     {
       id: 'sword_ilvl82_all_perfect_1p1s',
@@ -290,6 +311,50 @@ function buildGeneratedGoals(): CraftingGoal[] {
       magicStart: { prefixModId: lowP.id, suffixModId: junkS.id },
     },
     { id: 'jewel_ilvl82_abyss_target', baseId: jewelBaseId, targets: [targetOf(jewelP), targetOf(jewelAbyss, true)] },
+    {
+      id: 'dusk_ring_ilvl82_shifted_limits',
+      baseId: 'Metadata/Items/Rings/FourRingLake1',
+      targets: ['ColdDamage', 'FireDamage', 'LightningDamage'].map((g) => ({
+        id: g,
+        label: g,
+        side: 'P' as const,
+        group: g,
+        minReq: 45,
+        isDesecrated: false,
+        isEssenceOnly: false,
+      })).concat([{
+        id: 'ColdResistance',
+        label: 'ColdResistance',
+        side: 'S' as const,
+        group: 'ColdResistance',
+        minReq: 45,
+        isDesecrated: false,
+        isEssenceOnly: false,
+      }]),
+    },
+    {
+      id: 'bow_ilvl82_greater_exalt_3p',
+      targets: bowPool.prefixes.reduce<CraftingGoal['targets'][number][]>((acc, m) => {
+        if (acc.length < 3 && !acc.some((x) => x.group === m.primaryGroup)) acc.push(targetOf(m));
+        return acc;
+      }, []),
+    },
+    {
+      id: 'bow_ilvl82_bloodmark_komaki',
+      targets: [
+        targetOf(lowP),
+        {
+          id: 'ConquerorsBowPoisonOnHit1',
+          label: 'ConquerorsBowPoisonOnHit1',
+          side: 'S',
+          group: 'PoisonOnHit',
+          modId: 'ConquerorsBowPoisonOnHit1',
+          minReq: 65,
+          isDesecrated: false,
+          isBloodmarked: true,
+        },
+      ],
+    },
   ];
   for (const goal of extra) {
     goals.push({
@@ -309,7 +374,7 @@ function buildGeneratedGoals(): CraftingGoal[] {
 describe('MDP graph and solver invariants', () => {
   const goals = buildGeneratedGoals();
   it('generates every goal configuration', () => {
-    expect(goals.length).toBe(11);
+    expect(goals.length).toBe(16);
   });
 
   it('starts from every kind of Magic item', () => {

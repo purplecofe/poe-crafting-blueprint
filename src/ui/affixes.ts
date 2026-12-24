@@ -11,9 +11,9 @@ import {
   type WeaponDataset,
 } from '../data/types';
 import { DEFAULT_COMMUNITY_OVERLAY } from '../data/weightOverlay';
-import { findEssenceForMods } from '../rules/mechanicsRegistry';
+import { findEssenceForMods, type EssenceTier } from '../rules/mechanicsRegistry';
 
-export type AffixSource = 'roll' | 'abyss' | 'essence';
+export type AffixSource = 'roll' | 'abyss' | 'essence' | 'bloodmark';
 
 /** One thing a player would call "an affix", with its tiers from best to worst. */
 export interface AffixKind {
@@ -81,6 +81,7 @@ export function buildKinds(pool: ResolvedWeaponPool): AffixKind[] {
   add([...pool.prefixes, ...pool.suffixes], 'roll');
   add(pool.essenceMods, 'essence');
   add([...pool.desecratedPrefixes, ...pool.desecratedSuffixes], 'abyss');
+  add(pool.bloodmarkedSuffixes, 'bloodmark');
   return [...kinds.values()].map((k) => {
     const tiers = k.tiers.sort((a, b) => b.requiredLevel - a.requiredLevel);
     const { text, textZh = text } = tiers[0];
@@ -102,9 +103,14 @@ export function rollChance(kind: AffixKind, minReq: number): number {
   return kind.sideWeight > 0 ? w / kind.sideWeight : 0;
 }
 
-export function essenceFor(kind: AffixKind, minReq: number, itemClass: string) {
-  if (kind.source === 'abyss') return null;
-  return findEssenceForMods(itemClass, new Set(accepted(kind, minReq).map((m) => m.id)));
+export function essenceFor(
+  kind: AffixKind,
+  minReq: number,
+  itemClass: string,
+  disabledEssenceTiers?: ReadonlySet<EssenceTier>
+) {
+  if (kind.source === 'abyss' || kind.source === 'bloodmark') return null;
+  return findEssenceForMods(itemClass, new Set(accepted(kind, minReq).map((m) => m.id)), disabledEssenceTiers);
 }
 
 export const defaultMinReq = (kind: AffixKind) => kind.tiers[Math.min(1, kind.tiers.length - 1)].requiredLevel;
@@ -120,7 +126,9 @@ export function matchesSearch(kind: AffixKind, query: string, locale: Locale): b
 export type Clash =
   | { readonly code: 'sideFull'; readonly side: AffixSide }
   | { readonly code: 'sameGroup'; readonly other: AffixKind }
-  | { readonly code: 'oneAbyss' };
+  | { readonly code: 'oneAbyss' }
+  | { readonly code: 'oneEssence' }
+  | { readonly code: 'oneBloodmark' };
 
 /** Why `kind` cannot join the affixes already chosen on one item, or null if it can. */
 export function clashWith(kind: AffixKind, chosen: readonly AffixKind[], profile: ItemCategoryProfile): Clash | null {
@@ -128,6 +136,8 @@ export function clashWith(kind: AffixKind, chosen: readonly AffixKind[], profile
   const clash = chosen.find((c) => overlaps(c, kind));
   if (clash) return { code: 'sameGroup', other: clash };
   if (kind.source === 'abyss' && chosen.some((c) => c.source === 'abyss')) return { code: 'oneAbyss' };
+  if (kind.source === 'essence' && chosen.some((c) => c.source === 'essence')) return { code: 'oneEssence' };
+  if (kind.source === 'bloodmark' && chosen.some((c) => c.source === 'bloodmark')) return { code: 'oneBloodmark' };
   return null;
 }
 
@@ -158,6 +168,7 @@ export function toTarget(kind: AffixKind, minReq: number): CraftingTargetSpec {
     side: kind.side,
     isDesecrated: kind.source === 'abyss',
     isEssenceOnly: kind.source === 'essence',
+    isBloodmarked: kind.source === 'bloodmark',
     group: kind.tiers[0].primaryGroup,
     modIds: accepted(kind, minReq).map((m) => m.id),
     minReq,
