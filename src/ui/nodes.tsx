@@ -200,11 +200,11 @@ export function Picked({ kind, pick, itemClass, held, disabledEssenceTiers, onTi
 export type MagicAffixRole = 'blocker' | 'junk' | { readonly replaceWith: number };
 
 /** Picks a modifier the player's item already has. Targets come first: they are the usual reason to keep a Magic item. */
-export function MagicAffixPicker({ kinds, side, targets, otherMagicKind, onPick, onClose }: {
+export function MagicAffixPicker({ kinds, side, targets, otherMagicKinds, onPick, onClose }: {
   kinds: readonly AffixKind[];
   side: AffixSide;
   targets: readonly AffixKind[];
-  otherMagicKind: AffixKind | null;
+  otherMagicKinds: readonly AffixKind[];
   onPick: (k: AffixKind) => void;
   onClose: () => void;
 }) {
@@ -238,7 +238,8 @@ export function MagicAffixPicker({ kinds, side, targets, otherMagicKind, onPick,
           <small>{g.title}</small>
           <ul>
             {g.list.map((k) => {
-              const why = otherMagicKind && overlaps(k, otherMagicKind) ? m.sameGroup(otherMagicKind.label[locale]) : null;
+              const clash = otherMagicKinds.find((other) => overlaps(k, other));
+              const why = clash ? m.sameGroup(clash.label[locale]) : null;
               return (
                 <li key={k.key}>
                   <button disabled={!!why} onClick={() => onPick(k)} title={textOf(k.tiers[0])}>
@@ -287,7 +288,7 @@ export function HeldMod({ side, kind, mod, role, onTier, onRemove }: {
 
 function Board({ s, name }: { s: RouteSituation; name: TargetName }) {
   const { m } = useWords();
-  if (s.rarity === 0) return <div className="st">{m.whiteBase}</div>;
+  if (s.rarity === 0) return <div className="st">{s.stepId === 'NEW_MAGIC_BASE' ? m.freshMagicBase : m.whiteBase}</div>;
   return (
     <div className="st">
       <small>{m.rarity[s.rarity]}</small>
@@ -308,19 +309,20 @@ const TONE = { good: 'good', neutral: 'plain', loss: 'alt', brick: 'brick' } as 
 /** Below this many expected uses, most players finish without ever needing the move. */
 const RARE_USES = 0.5;
 
-function Outcome({ o, name, from, steps, restartTo, onGo }: {
+function Outcome({ o, name, from, steps, restartTo, baseRarity, onGo }: {
   o: RouteOutcome;
   name: TargetName;
   from: string;
   steps: readonly RouteStep[];
   restartTo: string | null;
+  baseRarity: 0 | 1;
   onGo: (to: string, from: string) => void;
 }) {
   const { m } = useWords();
   const next = o.kind === 'next' ? steps.find((s) => s.id === o.nextStepId) : undefined;
   const go = {
     goal: m.done,
-    restart: m.nextBase,
+    restart: baseRarity === 1 ? m.nextMagicBase : m.nextBase,
     repeat: m.again,
     next: next ? m.then(m.steps[next.id][0], times(o.remaining, m)) : '',
   }[o.kind];
@@ -344,11 +346,12 @@ function Outcome({ o, name, from, steps, restartTo, onGo }: {
 const FIRST_OUTCOMES = 6;
 const FOLD_OUTCOMES_OVER = 8;
 
-function Situation({ s, name, steps, restartTo, active, onGo }: {
+function Situation({ s, name, steps, restartTo, baseRarity, active, onGo }: {
   s: RouteSituation;
   name: TargetName;
   steps: readonly RouteStep[];
   restartTo: string | null;
+  baseRarity: 0 | 1;
   active: boolean;
   onGo: (to: string, from: string) => void;
 }) {
@@ -378,7 +381,7 @@ function Situation({ s, name, steps, restartTo, active, onGo }: {
         <Branch
           node={
             <div className="n do">
-              <Rich text={m.use(s.materials.map(nameOf))} />
+              <Rich text={s.materials.length > 0 ? m.use(s.materials.map(nameOf)) : m.useNewMagicBase} />
               {s.stepId === 'ESSENCE_REGAL' && <small>{m.essenceCaveat}</small>}
             </div>
           }
@@ -386,7 +389,7 @@ function Situation({ s, name, steps, restartTo, active, onGo }: {
           {shownOutcomes.map((o) => (
             <Branch
               key={o.id}
-              node={<Outcome o={o} name={name} from={s.id} steps={steps} restartTo={restartTo} onGo={onGo} />}
+              node={<Outcome o={o} name={name} from={s.id} steps={steps} restartTo={restartTo} baseRarity={baseRarity} onGo={onGo} />}
             />
           ))}
           {foldable && (
@@ -429,12 +432,13 @@ function Situation({ s, name, steps, restartTo, active, onGo }: {
   );
 }
 
-export function Step({ step, name, first, steps, restartTo, shown, active, onMore, onGo }: {
+export function Step({ step, name, first, steps, restartTo, baseRarity, shown, active, onMore, onGo }: {
   step: RouteStep;
   name: TargetName;
   first: boolean;
   steps: readonly RouteStep[];
   restartTo: string | null;
+  baseRarity: 0 | 1;
   shown: number;
   active: string | null;
   onMore: () => void;
@@ -466,6 +470,7 @@ export function Step({ step, name, first, steps, restartTo, shown, active, onMor
           name={name}
           steps={steps}
           restartTo={restartTo}
+          baseRarity={baseRarity}
           active={s.id === active}
           onGo={onGo}
         />

@@ -33,8 +33,8 @@ function checkGraphInvariants(graph: MdpGraph, label: string): void {
   expect(graph.actionsByState.length, `${label}: actionsByState length mismatch`).toBe(n);
   expect(graph.probErrorCount, `${label}: probErrorCount must be 0`).toBe(0);
 
-  // The solver restarts at state 0, a white base even when crafting starts from a Magic item. A Magic item that no
-  // white base can replace takes that place itself, and then nothing may restart.
+  // The solver restarts at state 0: a white base when white bases exist, or the internal fresh-Magic hub when
+  // minRarity === 1 (emitting NEW_MAGIC_BASE). An irreplaceable Magic item takes state 0 itself, and nothing restarts.
   const magic = graph.ctx.magicStart;
   const irreplaceable = magic !== null && !graph.ctx.canRestart;
   if (irreplaceable) {
@@ -322,28 +322,37 @@ function buildGeneratedGoals(): CraftingGoal[] {
   const jewelPool = resolveWeaponPool(dataset, jewelBaseId, 82, DEFAULT_COMMUNITY_OVERLAY);
   const jewelP = jewelPool.prefixes[0];
   const jewelAbyss = [...jewelPool.desecratedSuffixes, ...jewelPool.desecratedPrefixes].find((m) => !clash(m, jewelP))!;
+  const duskBaseId = 'Metadata/Items/Rings/FourRingLake1';
+  const duskPool = resolveWeaponPool(dataset, duskBaseId, 82, DEFAULT_COMMUNITY_OVERLAY);
+  const duskPrefixes: ResolvedMod[] = [];
+  for (const p of duskPool.prefixes) {
+    if (duskPrefixes.every((x) => !clash(x, p))) duskPrefixes.push(p);
+    if (duskPrefixes.length === 2) break;
+  }
+  const absentBaseId = 'Metadata/Items/Amulets/FourAmuletB1c';
+  const absentPool = resolveWeaponPool(dataset, absentBaseId, 82, DEFAULT_COMMUNITY_OVERLAY);
   const extra: { id: string; baseId?: string; targets: CraftingGoal['targets']; magicStart?: CraftingGoal['magicStart'] }[] = [
     {
       id: 'bow_ilvl82_magic_fallback',
       targets: [targetOf(lowP), targetOf(suffix)],
-      magicStart: { prefixModId: lowP.id, suffixModId: suffix.id },
+      magicStart: { modIds: [lowP.id, suffix.id] },
     },
     {
       id: 'bow_ilvl82_magic_target_and_junk',
       targets: [targetOf(lowP), targetOf(suffix)],
-      magicStart: { prefixModId: lowP.id, suffixModId: junkS.id },
+      magicStart: { modIds: [lowP.id, junkS.id] },
     },
     {
       // The prefix on the item is a lower tier of the wanted one, so it blocks its own target.
       id: 'bow_ilvl82_magic_blocker_and_target',
       targets: [targetOf(highP), targetOf(suffix)],
-      magicStart: { prefixModId: lowP.id, suffixModId: suffix.id },
+      magicStart: { modIds: [lowP.id, suffix.id] },
     },
     { id: 'bow_ilvl82_abyss_target', targets: [targetOf(lowP), targetOf(abyssS, true)] },
     {
       id: 'bow_ilvl82_magic_abyss_target',
       targets: [targetOf(lowP), targetOf(abyssS, true)],
-      magicStart: { prefixModId: lowP.id, suffixModId: junkS.id },
+      magicStart: { modIds: [lowP.id, junkS.id] },
     },
     { id: 'bow_ilvl82_abyss_prefix_target', targets: [targetOf(lowP), targetOf(abyssP, true)] },
     {
@@ -353,7 +362,7 @@ function buildGeneratedGoals(): CraftingGoal[] {
     { id: 'jewel_ilvl82_abyss_target', baseId: jewelBaseId, targets: [targetOf(jewelP), targetOf(jewelAbyss, true)] },
     {
       id: 'dusk_ring_ilvl82_shifted_limits',
-      baseId: 'Metadata/Items/Rings/FourRingLake1',
+      baseId: duskBaseId,
       targets: ['ColdDamage', 'FireDamage', 'LightningDamage'].map((g) => ({
         id: g,
         label: g,
@@ -371,6 +380,17 @@ function buildGeneratedGoals(): CraftingGoal[] {
         isDesecrated: false,
         isEssenceOnly: false,
       }]),
+    },
+    {
+      id: 'dusk_ring_ilvl82_magic_2p0s',
+      baseId: duskBaseId,
+      targets: [targetOf(duskPrefixes[0]), { id: 'ColdResistance', label: 'ColdResistance', side: 'S' as const, group: 'ColdResistance', minReq: 45, isDesecrated: false, isEssenceOnly: false }],
+      magicStart: { modIds: duskPrefixes.map((p) => p.id) },
+    },
+    {
+      id: 'absent_amulet_ilvl82_0_0_magic',
+      baseId: absentBaseId,
+      targets: [targetOf(absentPool.prefixes[0]), targetOf(absentPool.suffixes[0])],
     },
     {
       id: 'bow_ilvl82_greater_exalt_3p',
@@ -418,7 +438,7 @@ describe('MDP graph and solver invariants', () => {
   const goals = buildGeneratedGoals();
   const goalOf = (id: string) => goals.find((g) => g.id === id)!;
   it('generates every goal configuration', () => {
-    expect(goals.length).toBe(18);
+    expect(goals.length).toBe(20);
   });
 
   it('starts from every kind of Magic item', () => {
@@ -454,6 +474,7 @@ describe('MDP graph and solver invariants', () => {
     expect(STEP_IDS.filter((id) => !covered.has(id))).toEqual([]);
     expect(steps.get('bow_ilvl75_essences_only_1t')).toContain('ESSENCE_REGAL');
     expect(steps.get('jewel_ilvl82_abyss_target')).toContain('DESECRATE_DEXTRAL');
+    expect(steps.get('jewel_ilvl82_abyss_target')).toContain('NEW_MAGIC_BASE');
     expect(steps.get('bow_ilvl82_magic_abyss_target')).toContain('DESECRATE_DEXTRAL');
   });
 

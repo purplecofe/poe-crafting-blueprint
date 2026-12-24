@@ -20,7 +20,7 @@ import {
   offSetFromGoal,
   type CurrencyGroupId,
 } from '../rules/mechanicsRegistry';
-import { accepted, buildKinds, clashWith, findHeld, type AffixKind, type MagicPlan, type Pick } from './affixes';
+import { accepted, buildKinds, clashWith, findHeldById, type AffixKind, type MagicPlan, type Pick } from './affixes';
 import type { ItemRejection } from './itemText';
 
 /** Everything the player chose; enough to solve the same route again. */
@@ -79,10 +79,15 @@ export function planToHash(plan: Plan, kinds: readonly AffixKind[]): string {
   }
   if (offTokens.length) q.set('off', offTokens.join(','));
   if (plan.orbTier !== DEFAULT_PLAN.orbTier) q.set('orb', plan.orbTier);
-  if (plan.magic !== null) {
-    const pId = findHeld(kinds, 'P', plan.magic.prefixId)?.mod.id ?? '';
-    const sId = findHeld(kinds, 'S', plan.magic.suffixId)?.mod.id ?? '';
-    q.set('blue', `${pId},${sId}`);
+  if (plan.magic !== null && plan.magic.modIds.length > 0) {
+    const held = plan.magic.modIds
+      .map((id) => findHeldById(kinds, id))
+      .filter((h): h is NonNullable<typeof h> => h !== null);
+    const ordered = [
+      ...held.filter((h) => h.kind.side === 'P'),
+      ...held.filter((h) => h.kind.side === 'S'),
+    ];
+    if (ordered.length > 0) q.set('blue', ordered.map((h) => h.mod.id).join(','));
   }
   return `#${q.toString().replace(/%2F/g, '/').replace(/%2C/g, ',').replace(/%3A/g, ':').replace(/%2B/g, '+')}`;
 }
@@ -139,16 +144,20 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
   let magicLost = 0;
   const rawBlue = q.get('blue');
   if (rawBlue !== null) {
-    const [rawP = '', rawS = ''] = rawBlue.split(',');
+    const rawIds = rawBlue.split(',').filter(Boolean);
     const canHold = canStartFromMagic(profile);
-    const pMod = rawP && canHold ? pool.prefixes.find((m) => m.id === rawP) : undefined;
-    let sMod = rawS && canHold ? pool.suffixes.find((m) => m.id === rawS) : undefined;
-    magicLost = (rawP && !pMod ? 1 : 0) + (rawS && !sMod ? 1 : 0);
-    if (pMod && sMod && modsShareGroup(pMod, sMod)) {
-      sMod = undefined;
-      magicLost++;
+    const room = { ...profile.magicLimits };
+    const keptMods: typeof pool.prefixes[number][] = [];
+    for (const rawId of rawIds) {
+      const mod = canHold ? (pool.prefixes.find((m) => m.id === rawId) ?? pool.suffixes.find((m) => m.id === rawId)) : undefined;
+      if (!mod || room[mod.side] <= 0 || keptMods.some((existing) => modsShareGroup(existing, mod))) {
+        magicLost++;
+        continue;
+      }
+      room[mod.side]--;
+      keptMods.push(mod);
     }
-    magic = { prefixId: pMod?.id ?? null, suffixId: sMod?.id ?? null };
+    magic = keptMods.length > 0 ? { modIds: keptMods.map((m) => m.id) } : null;
   }
 
   const offSet = new Set<string>();

@@ -16,6 +16,7 @@ const count = (n: string | number, one: string) => `${n} ${noun(n, one)}`;
 
 const steps: Readonly<Record<StepId, readonly [name: string, why: string]>> = {
   NEW_BASE_TRANSMUTE: ['Transmute a base', 'Gives a white base one random modifier. What you get decides the next move.'],
+  NEW_MAGIC_BASE: ['New Magic base', 'Start with a fresh random Magic base (1 prefix, 1 suffix), counted as 1 use.'],
   AUGMENT: ['Augment', 'Adds one more modifier to a Magic item, on a side that still has room.'],
   REGAL: ['Regal', 'Turns the Magic item Rare. It keeps its modifiers and gains a random one.'],
   EXALT: ['Exalt', 'Adds one random modifier, prefix or suffix.'],
@@ -75,6 +76,7 @@ function outcome(o: OutcomeText, name: TargetName): string {
     case 'addedTwoJunk':
       return o.p === 2 ? 'Rolled two junk prefixes' : o.s === 2 ? 'Rolled two junk suffixes' : 'Rolled a junk prefix and a junk suffix';
     case 'addedJunk': return `Rolled a junk ${SIDE[o.side]}`;
+    case 'becameMagicEmpty': return 'Became an empty Magic item';
     case 'stillJunk': return 'Still junk';
   }
 }
@@ -186,14 +188,15 @@ export const en: Messages = {
   solving: 'Finding the best route',
   unsolvable: 'No route found',
   averageUses: (n) => `${count(n, 'use')} on average`,
-  solved: (uses, bases) => `Takes *${uses}* currency ${noun(uses, 'use')} and *${bases}* white ${noun(bases, 'base')} on average`,
+  solved: (uses, bases, _unit, baseRarity = 0) =>
+    `Takes *${uses}* currency ${noun(uses, 'use')} and *${bases}* ${baseRarity === 1 ? 'Magic' : 'white'} ${noun(bases, 'base')} on average`,
   solvedMagicOnly: (uses) => `From this Magic item, takes *${uses}* currency ${noun(uses, 'use')} on average`,
-  solvedMagicNoWhite: (uses, saved) =>
-    `From this Magic item, takes *${uses}* currency ${noun(uses, 'use')} on average, saving *${saved}* over a white base`,
-  solvedMagicWithWhite: (uses, saved, bases) =>
-    `From this Magic item, takes *${uses}* currency ${noun(uses, 'use')} on average, saving *${saved}* over a white base, plus *${bases}* backup white ${noun(bases, 'base')}`,
-  solvedMagicDiscard: (uses, bases) =>
-    `!Not worth keeping (saves 0 uses)! Start from a white base instead for *${uses}* currency ${noun(uses, 'use')} and *${bases}* white ${noun(bases, 'base')} on average`,
+  solvedMagicNoFresh: (uses, saved, baseRarity = 0) =>
+    `From this Magic item, takes *${uses}* currency ${noun(uses, 'use')} on average, saving *${saved}* over a ${baseRarity === 1 ? 'Magic' : 'white'} base`,
+  solvedMagicWithFresh: (uses, saved, bases, _unit, baseRarity = 0) =>
+    `From this Magic item, takes *${uses}* currency ${noun(uses, 'use')} on average, saving *${saved}* over a ${baseRarity === 1 ? 'Magic' : 'white'} base, plus *${bases}* backup ${baseRarity === 1 ? 'Magic' : 'white'} ${noun(bases, 'base')}`,
+  solvedMagicDiscard: (uses, bases, _unit, baseRarity = 0) =>
+    `!Not worth keeping (saves 0 uses)! Start from a ${baseRarity === 1 ? 'Magic' : 'white'} base instead for *${uses}* currency ${noun(uses, 'use')} and *${bases}* ${baseRarity === 1 ? 'Magic' : 'white'} ${noun(bases, 'base')} on average`,
 
   pickClass: 'Pick a type',
   classGroups: 'Item categories',
@@ -250,16 +253,20 @@ export const en: Messages = {
   currencyOff: (name) => `${name} turned off`,
   turnAllOn: 'All on',
   turnAllOff: 'All off',
+  noTransmuteOnJewels: 'Jewels have no white base',
   noEssenceOnJewels: 'Essences do not work on jewels',
   noBloodmarkOnJewels: 'Bloodmarks do not work on jewels',
+  noBloodmarkOnItem: 'Bloodmarks do not work on this item',
   highestOrb: 'Best orbs to use',
   itemLevel: 'Item Level',
 
   startWhite: 'White base',
+  startMagicBase: 'Magic base',
   itemState: (rarity, ilvl) => `${rarity}, item level ${ilvl}`,
   heldMods: 'Already on this item',
   heldNone: 'None',
   heldHint: 'Leave these empty for a new white base. If you have a Magic item, pick its modifiers.',
+  heldHintMagicBase: 'Leave empty to start from random Magic bases. Pick modifiers if you already have one.',
   askHeldMod: (side) => `Which ${SIDE[side]} does it have?`,
   yourTargets: 'Your targets',
   otherAffixes: 'Other modifiers',
@@ -272,7 +279,6 @@ export const en: Messages = {
   exactTier: 'Modifier tier on item',
   magicRole: { blocker: 'Blocks a target', junk: 'Junk modifier' },
   magicBase: 'Starting Magic item',
-  askMagicMod: (side) => `Add the Magic item's ${SIDE[side]} to get a route.`,
 
   legend: { act: 'Black: do', good: 'Green: good', plain: 'White: no gain', alt: 'Orange: worse', brick: 'Red: new base' },
   askItem: 'What do you want to craft?',
@@ -280,6 +286,8 @@ export const en: Messages = {
   askAffixes: 'Now pick the prefixes and suffixes you want.',
   shopping: 'Average materials',
   whiteBase: 'White base',
+  blueBase: 'Magic base',
+  freshMagicBase: 'New Magic base',
   disclaimer: 'Odds use community weight estimates, not official numbers. The route aims for the fewest currency uses and ignores prices.',
   dataVersion: (v) => `PoE2 ${v}`,
   dataSyncedOn: (date) => `Data synced ${date}`,
@@ -299,13 +307,16 @@ export const en: Messages = {
   rarity: { 1: 'Magic', 2: 'Rare' },
   locked: 'Locked',
   use: (materials) => {
+    if (materials.length === 0) return 'Start with a fresh Magic base';
     const used = materials.map((m) => `[${m}]`);
     const last = used.pop();
     return used.length ? `Activate ${and.format(used)}, then use ${last}` : `Use ${last}`;
   },
+  useNewMagicBase: 'Start with a fresh Magic base',
   essenceCaveat: 'If the junk on the Magic item is a lower tier of the same modifier, the essence cannot be used. Switch to a new base.',
   done: 'Done',
   nextBase: 'Start a new white base',
+  nextMagicBase: 'Start a new Magic base',
   again: 'Do it again',
   then: (step, uses) => `Next: ${step}. About ${uses} more ${noun(uses, 'use')}`,
 
@@ -356,7 +367,7 @@ export const en: Messages = {
         ),
         blue: faq(
           'Can I continue from a Magic item I already have?',
-          'Yes. Open "Already on this item" and pick its prefix and suffix. The route then starts from that item and shows how many uses it saves over a white base. If it is not worth keeping, the planner says so.'
+          'Yes. Open "Already on this item" and pick its modifiers (slots follow the base\'s Magic limits, e.g. 2 prefixes and 0 suffixes on a Dusk Ring). The route starts from that item and shows how many uses it saves over a fresh base. If it is not worth keeping, the planner says so.'
         ),
         limits: faq(
           'What if I do not want to use some currency?',
@@ -408,7 +419,7 @@ export const en: Messages = {
         colours: faq('What do the colours mean?', { show: 'colours' }),
         average: faq(
           'What does "18 uses on average" mean?',
-          'Using one currency item counts as one use, and so does activating one or more Omens together with the currency they affect, ignoring currency and Omen prices. 18 is the average over many attempts at the same target. Yours may take fewer or more.'
+          'Using one currency item counts as one use, and so does activating one or more Omens together with the currency they affect, or picking up a fresh Magic base for items with no white base (like jewels), ignoring currency and Omen prices. 18 is the average over many attempts at the same target. Yours may take fewer or more.'
         ),
         shopping: faq('Should I buy exactly the average materials?', 'No. It is what you use on average, not an amount that is sure to be enough. Bad luck takes more, so bring some extra.'),
         brick: faq('Why does it keep telling me to start a new base?', 'Because saving this item takes more uses on average than starting over. The route only counts uses, so it gives up early.'),
