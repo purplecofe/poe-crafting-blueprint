@@ -82,8 +82,10 @@ const ENHANCEMENT_MOD_IDS_T2 = [
 ] as const;
 
 /**
- * Equipment essences from poe2db.tw/tw, checked 2026-12-20. Strongest first within the non-Perfect ones.
- * Omitted: Essence of the Infinite (random attribute) and corrupted essences. poe2db lists none for claws.
+ * Equipment essences from poe2db.tw/tw, checked 2026-12-24 (PoE2 1.0.1). Strongest first within the non-Perfect ones.
+ * Omitted: Essence of the Infinite (random attribute), corrupted essences, and 1.0.1 Sanguar essences
+ * (Essence of the Sanguar / Bloodbound Essence: RePoE mod level 63, group CorruptedBloodFromAmbush).
+ * poe2db lists none for claws.
  * Note: Perfect Essence of Ruin grants a PREFIX (physical taken as chaos), unlike its ordinary suffix tiers.
  */
 export const WEAPON_ESSENCES: readonly WeaponEssence[] = [

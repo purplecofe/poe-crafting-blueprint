@@ -105,7 +105,8 @@ function estimateTierDecay(
 
 function resolveSideWeights(
   candidates: readonly RawWeaponMod[],
-  overlay: SpawnWeightOverlay
+  overlay: SpawnWeightOverlay,
+  itemClass: string
 ): ResolvedMod[] {
   const byGroup = new Map<string, RawWeaponMod[]>();
   for (const mod of candidates) {
@@ -151,7 +152,15 @@ function resolveSideWeights(
           chaseMult *= ch.multiplier;
         }
       }
-      weight = Math.max(5, Math.round(gBase * tMult * chaseMult));
+      let classMult = 1.0;
+      if (!groupOverride && overlay.classGroupMultipliers) {
+        for (const cm of overlay.classGroupMultipliers) {
+          if (cm.group === mod.primaryGroup && cm.classes.includes(itemClass)) {
+            classMult *= cm.multiplier;
+          }
+        }
+      }
+      weight = Math.max(5, Math.round(gBase * tMult * chaseMult * classMult));
     }
 
     const { spawnWeights: _spawnWeights, ...rest } = mod;
@@ -222,11 +231,11 @@ export function resolveWeaponPool(
     base,
     ilvl,
     overlayLabel: overlay.label,
-    prefixes: resolveSideWeights(itemP, overlay),
-    suffixes: resolveSideWeights(itemS, overlay),
-    desecratedPrefixes: resolveSideWeights(desP, overlay),
-    desecratedSuffixes: resolveSideWeights(desS, overlay),
-    bloodmarkedSuffixes: resolveSideWeights(bmS, overlay),
+    prefixes: resolveSideWeights(itemP, overlay, base.itemClass),
+    suffixes: resolveSideWeights(itemS, overlay, base.itemClass),
+    desecratedPrefixes: resolveSideWeights(desP, overlay, base.itemClass),
+    desecratedSuffixes: resolveSideWeights(desS, overlay, base.itemClass),
+    bloodmarkedSuffixes: resolveSideWeights(bmS, overlay, base.itemClass),
     essenceMods: perfectEssenceMods(base.itemClass, ilvl),
   };
 }

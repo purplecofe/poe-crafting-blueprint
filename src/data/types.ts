@@ -497,6 +497,11 @@ export interface SpawnWeightOverlay {
     readonly minReq: number;
     readonly multiplier: number;
   }[];
+  readonly classGroupMultipliers?: readonly {
+    readonly classes: readonly string[];
+    readonly group: string;
+    readonly multiplier: number;
+  }[];
   readonly overrides: Record<string, WeightOverrideEntry>;
 }
 

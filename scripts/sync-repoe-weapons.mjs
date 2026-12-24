@@ -200,6 +200,10 @@ const CURATED_GROUP_LABELS_ZH = {
   JewelRadiusLargerRadius: '珠寶範圍升級',
   JewelRadiusSmallNodeEffect: '範圍內小天賦效果',
   JewelRadiusNotableEffect: '範圍內核心天賦效果',
+  GrantedSkill: '賦予技能',
+  MinionGainPuppetMasterOnCommand: '號令獲得傀儡大師',
+  PuppeteerEffect: '傀儡大師效果',
+  EnemyCriticalMultiplier: '減少承受暴擊傷害',
 };
 
 function ddsToWebp(ddsPath) {
@@ -241,10 +245,10 @@ function stripHtml(html) {
 // Hand-written TW text, in PoE2DB's wording, for mods absent from PoE2DB's ModsView tab
 const MANUAL_MOD_ZH_FALLBACKS = {
   ConquerorsAmuletBloodGroundBoost1: { nameZh: '鮮血之', textZh: '可以被元素地面強化的技能，同時可以被鮮血地面強化' },
+  // PoE2DB TW inserts a line break (<br/>) mid-sentence here, which breaks the ' / ' stat-count invariant.
   ConquerorsDaggerAmbushingCorruptedBlood1: { nameZh: '鮮血之', textZh: '伏擊擊中會施加等同於(30–50)%擊中傷害的腐化之血' },
   ConquerorsAmuletSigilOfPower1: { nameZh: '鮮血之', textZh: '賦予技能：力量印記' },
   ConquerorsBeltMagebloodLegacy1: { nameZh: '鮮血之', textZh: '法血之遺' },
-  AbyssModDaggerAmanamuSuffixMaximumImpales: { nameZh: '阿姆那姆之', textZh: '你可在目標上施加 +(20–30) 層最大穿刺' },
   GrenadeSkillAdditionalProjectile2: { nameZh: '散射之', textZh: '擲彈技能發射2個額外投射物' },
   GrenadeSkillAdditionalProjectile1: { nameZh: '分叉之', textZh: '擲彈技能發射1個額外投射物' },
   GrenadeSkillAdditionalCooldownUse3: { textZh: '擲彈技能有+3次冷卻使用次數' },
@@ -532,6 +536,7 @@ function addUnique(map, key, entry) {
 function parsePoE2DBWeaponPage(html, enHtml, slug) {
   const baseByNormSlug = new Map();
   const baseByIcon = new Map();
+  const baseBySlugAndIcon = new Map();
   const modByGroup = new Map(); // key: `${domain}|${side}|${group}` -> [{ level, nameZh, textZh, textEn, enKey, spawnTags }]
   let modCount = 0;
 
@@ -539,21 +544,34 @@ function parsePoE2DBWeaponPage(html, enHtml, slug) {
   const cardRx =
     /<img[^>]*src="https:\/\/cdn\.poe2db\.tw\/image\/([^"]+\.webp)"[^>]*>\s*<\/a><\/div><div class="flex-grow-1 ms-2"><a class="whiteitem[^"]*"[^>]*href="([^"#?]+)"[^>]*>([^<]+)<\/a>([\s\S]{0,4000}?)(?=<div class="col"|<\/section|<div class="tab-pane|<div class="d-flex mt-|$)/gi;
   const implicitEnBySlug = new Map();
+  const implicitEnBySlugAndIcon = new Map();
   for (const card of (enHtml ?? '').matchAll(cardRx)) {
     const imp = card[4].match(/<div class="implicitMod">([\s\S]*?)<\/div>/i);
-    if (imp) implicitEnBySlug.set(normKey(decodeURIComponent(card[2].trim())), cleanImplicit(stripHtml(imp[1]), 'en'));
+    if (!imp) continue;
+    const text = cleanImplicit(stripHtml(imp[1]), 'en');
+    const enSlug = normKey(decodeURIComponent(card[2].trim()));
+    implicitEnBySlug.set(enSlug, text);
+    implicitEnBySlugAndIcon.set(`${enSlug}|${card[1].trim().toLowerCase()}`, text);
   }
   let m;
   while ((m = cardRx.exec(html)) !== null) {
     const iconPath = m[1].trim();
     const baseSlug = decodeURIComponent(m[2].trim());
+    const slugAndIcon = `${normKey(baseSlug)}|${iconPath.toLowerCase()}`;
     const nameZh = stripHtml(m[3]);
     const body = m[4];
     const impMatch = body.match(/<div class="implicitMod">([\s\S]*?)<\/div>/i);
     const implicitZh = impMatch ? cleanImplicit(stripHtml(impMatch[1]), 'zh') : undefined;
-    const entry = { nameZh, implicitZh, implicitEn: implicitEnBySlug.get(normKey(baseSlug)), slug: baseSlug, iconPath };
+    const entry = {
+      nameZh,
+      implicitZh,
+      implicitEn: implicitEnBySlugAndIcon.get(slugAndIcon) ?? implicitEnBySlug.get(normKey(baseSlug)),
+      slug: baseSlug,
+      iconPath,
+    };
     baseByNormSlug.set(normKey(baseSlug), entry);
     baseByIcon.set(iconPath.toLowerCase(), entry);
+    baseBySlugAndIcon.set(slugAndIcon, entry);
   }
 
   // Fallback anchor pass for any base items whose icon markup differed
@@ -598,7 +616,7 @@ function parsePoE2DBWeaponPage(html, enHtml, slug) {
     });
   }
 
-  return { baseByNormSlug, baseByIcon, modByGroup, modCount };
+  return { baseByNormSlug, baseByIcon, baseBySlugAndIcon, modByGroup, modCount };
 }
 
 const KEYWORD_PAIRS = [
@@ -743,6 +761,7 @@ async function main() {
   console.log(`Fetching PoE2DB TW pages (${WEAPON_CLASS_DEFS.length} classes, ${slugsToFetch.length} pages)...`);
   const twBaseByNormSlug = new Map();
   const twBaseByIcon = new Map();
+  const twBaseBySlugAndIcon = new Map();
   const twModByGroup = new Map();
 
   await mapWithConcurrency(slugsToFetch, 4, async (slug) => {
@@ -758,6 +777,9 @@ async function main() {
     }
     for (const [k, v] of parsed.baseByIcon) {
       if (!twBaseByIcon.has(k)) twBaseByIcon.set(k, v);
+    }
+    for (const [k, v] of parsed.baseBySlugAndIcon) {
+      if (!twBaseBySlugAndIcon.has(k)) twBaseBySlugAndIcon.set(k, v);
     }
     for (const [k, arr] of parsed.modByGroup) for (const e of arr) addUnique(twModByGroup, k, e);
     console.log(`  [${slug}] bases=${parsed.baseByNormSlug.size} mods=${parsed.modCount}`);
@@ -806,6 +828,7 @@ async function main() {
 
     const iconPath = ddsToWebp(b.visual_identity?.dds_file);
     const hit =
+      (iconPath ? twBaseBySlugAndIcon.get(`${normKey(b.name)}|${iconPath.toLowerCase()}`) : undefined) ??
       twBaseByNormSlug.get(normKey(b.name)) ??
       (iconPath ? twBaseByIcon.get(iconPath.toLowerCase()) : undefined);
 
@@ -980,8 +1003,8 @@ async function main() {
     // Resolve Official Traditional Chinese mod name & text with tag/keyword disambiguation
     const rawSpawnTags = m.spawn_weights.map((sw) => sw.tag);
     const cleanedText = cleanModText(m.text);
-    // PoE2DB lists bloodmarked mods without a family under an empty one.
-    const families = domain === 'bloodmarked' && !m.groups?.length ? [...groups, ''] : groups;
+    // PoE2DB lists mods without a family under an empty one.
+    const families = !m.groups?.length ? [...groups, ''] : groups;
     const candidates = families.flatMap((g) => twModByGroup.get(`${domain}|${side}|${g}`) ?? []);
     const enKey = modTextKey(cleanedText);
     const sameText = candidates.filter((c) => c.enKey && c.enKey === enKey);
