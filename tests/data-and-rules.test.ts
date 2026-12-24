@@ -956,3 +956,116 @@ describe('Essence rules (poe2db)', () => {
     expect(enumerateActionsC(jewel3, jewelCtx).some((a) => a.action.includes('GREATER_EXALT'))).toBe(false);
   });
 });
+
+describe('Omen of Greater Exaltation (B3) and per-currency toggles', () => {
+  const BOW = 'Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow6Endgame';
+  const SWORD = 'Metadata/Items/Weapons/TwoHandWeapons/TwoHandSwords/FourTwoHandSword16';
+
+  it('needs two open slots, on the same side when a directional omen is added', () => {
+    const bowCtx = resolveGoalContext(resolveWeaponPool(dataset, BOW, 82, DEFAULT_COMMUNITY_OVERLAY), {
+      id: 'g-bow', title: '', description: '', baseId: BOW, ilvl: 82,
+      targets: [
+        { id: 'p', label: 'p', side: 'P', isDesecrated: false, group: 'LocalPhysicalDamagePercent', minReq: 73 },
+        { id: 's', label: 's', side: 'S', isDesecrated: false, group: 'IncreasedAttackSpeed', minReq: 30 },
+      ],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+    });
+    const oneOpen = enumerateActionsC(
+      { rarity: 2, mask: 0, lowP: 0, highP: 2, lowS: 0, highS: 3, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 },
+      bowCtx
+    ).map((a) => a.action);
+    expect(oneOpen.some((n) => n.includes('GREATER_EXALT'))).toBe(false);
+
+    const onlyPOpen = enumerateActionsC(
+      { rarity: 2, mask: 0, lowP: 0, highP: 1, lowS: 0, highS: 3, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 },
+      bowCtx
+    ).map((a) => a.action);
+    expect(onlyPOpen).toContain('OMEN_GREATER_EXALT');
+    expect(onlyPOpen).toContain('OMEN_SINISTRAL_GREATER_EXALT');
+    expect(onlyPOpen.some((n) => n.startsWith('OMEN_DEXTRAL_GREATER_EXALT'))).toBe(false);
+
+    const bothOpen = enumerateActionsC(
+      { rarity: 2, mask: 0, lowP: 0, highP: 1, lowS: 0, highS: 1, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 },
+      bowCtx
+    ).map((a) => a.action);
+    expect(bothOpen).toContain('OMEN_GREATER_EXALT');
+    expect(bothOpen).toContain('OMEN_SINISTRAL_GREATER_EXALT');
+    expect(bothOpen).toContain('OMEN_DEXTRAL_GREATER_EXALT');
+  });
+
+  it('gates individual omens, falls back across essence tiers, and requires necromancy only when both sides are open', () => {
+    const swordPool = resolveWeaponPool(dataset, SWORD, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const hasteTarget = { id: 'speed', label: 'speed', side: 'S' as const, isDesecrated: false, group: 'IncreasedAttackSpeed', minReq: 37 };
+    const noGreaterEss = resolveGoalContext(swordPool, {
+      id: 'ess-fb', title: '', description: '', baseId: SWORD, ilvl: 82,
+      targets: [hasteTarget],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      disabledCurrencies: ['essence_greater'],
+      restartPenalty: 0,
+    });
+    expect(noGreaterEss.targets[0].essence?.name).toBe('Essence of Haste');
+
+    const bowPool = resolveWeaponPool(dataset, BOW, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const noGreaterExalt = resolveGoalContext(bowPool, {
+      id: 'no-ge', title: '', description: '', baseId: BOW, ilvl: 82,
+      targets: [
+        { id: 'p', label: 'p', side: 'P', isDesecrated: false, group: 'LocalPhysicalDamagePercent', minReq: 73 },
+        { id: 'a', label: 'a', side: 'P', isDesecrated: true, group: 'LightningResistancePenetration', modId: 'AbyssModGenWeaponUlamanPrefixLightningPenetration', minReq: 65 },
+      ],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      disabledCurrencies: ['omen_greater_exalt', 'omen_abyssal_echoes', 'omen_sinistral_necromancy'],
+      restartPenalty: 0,
+    });
+    const rareOpen = enumerateActionsC(
+      { rarity: 2, mask: 0, lowP: 0, highP: 1, lowS: 0, highS: 1, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 },
+      noGreaterExalt
+    ).map((a) => a.action);
+    expect(rareOpen.some((n) => n.startsWith('OMEN_GREATER_'))).toBe(false);
+    expect(rareOpen).toContain('OMEN_SINISTRAL_EXALT');
+    expect(rareOpen.some((n) => n.startsWith('DESECRATE_SINISTRAL'))).toBe(false);
+
+    const suffixFull = enumerateActionsC(
+      { rarity: 2, mask: 0, lowP: 0, highP: 1, lowS: 0, highS: 3, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 },
+      noGreaterExalt
+    ).map((a) => a.action);
+    expect(suffixFull).toContain('DESECRATE_SINISTRAL:1');
+    expect(suffixFull).not.toContain('DESECRATE_SINISTRAL_ECHOES:1');
+  });
+
+  it('gates coronation and Lich omens, Forgemarks and Bloodvials one by one', () => {
+    const bowPool = resolveWeaponPool(dataset, BOW, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const actionsOf = (disabledCurrencies: readonly string[], rarity: 1 | 2) => {
+      const ctx = resolveGoalContext(bowPool, {
+        id: 'marks', title: '', description: '', baseId: BOW, ilvl: 82,
+        targets: [
+          { id: 'p', label: 'p', side: 'P', isDesecrated: false, group: 'LocalPhysicalDamagePercent', minReq: 73 },
+          { id: 'a', label: 'a', side: 'P', isDesecrated: true, group: 'LightningResistancePenetration', modId: 'AbyssModGenWeaponUlamanPrefixLightningPenetration', minReq: 65 },
+          { id: 'b', label: 'b', side: 'S', isDesecrated: false, isBloodmarked: true, group: 'PoisonOnHit', modId: 'ConquerorsBowPoisonOnHit1', minReq: 65 },
+        ],
+        enabledMechanisms: ALL_MECHANISMS_ENABLED,
+        disabledCurrencies,
+        restartPenalty: 0,
+      });
+      const highP = rarity === 1 ? 0 : 1;
+      return enumerateActionsC(
+        { rarity, mask: 0, lowP: 0, highP, lowS: 0, highS: 1, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 },
+        ctx
+      ).map((a) => a.action);
+    };
+    const has = (actions: readonly string[], start: string) => actions.some((a) => a.startsWith(start));
+
+    for (const [id, rarity, action] of [
+      ['omen_sinistral_coronation', 1, 'OMEN_SINISTRAL_CORONATION_REGAL'],
+      ['omen_sovereign', 2, 'DESECRATE_SINISTRAL_LICH'],
+      ['bloodvial_of_komaki', 2, 'BLOODMARK'],
+      ['sovereign_iron', 2, 'FORGEMARK_S_PERFECT'],
+    ] as const) {
+      expect(has(actionsOf([], rarity), action), `${action} allowed`).toBe(true);
+      expect(has(actionsOf([id], rarity), action), `${action} without ${id}`).toBe(false);
+    }
+    // Turning off one Lich omen or one Forgemark leaves the others alone.
+    expect(has(actionsOf(['omen_liege'], 2), 'DESECRATE_SINISTRAL_LICH')).toBe(true);
+    expect(has(actionsOf(['sovereign_iron'], 2), 'FORGEMARK_S_GREATER')).toBe(true);
+  });
+});

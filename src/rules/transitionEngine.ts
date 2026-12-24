@@ -23,7 +23,12 @@ import {
   type ResolvedWeaponPool,
 } from '../data/types';
 import {
+  abyssBoneToggleId,
+  disabledEssenceTiersFromOffSet,
+  essenceTierToggleId,
   findEssenceForMods,
+  markToggleId,
+  offSetFromGoal,
   tieredActionKey,
   TIERED_ACTION_BASES,
   type TargetedAction,
@@ -102,6 +107,8 @@ export interface ResolvedGoalContext {
   readonly rareRolls: Map<string, readonly RawOutcome[]>;
   /** Index of the target an abyss modifier blocks, or -1. */
   desJams(m: ResolvedMod): number;
+  /** Whether the player allows a currency, by its toggle id. */
+  isCurrencyOn(id: string): boolean;
   canRollWithMinLevel(side: AffixSide, minModLevel: number): boolean;
   getRollDist(
     mask: number,
@@ -275,6 +282,10 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
     throw new AppError({ code: 'sidesOverfull', used: { P: pCount, S: sCount }, maxP, maxS });
   }
 
+  const offSet = offSetFromGoal(goal.enabledMechanisms, goal.disabledCurrencies);
+  const disabledEssenceTiers = disabledEssenceTiersFromOffSet(offSet);
+  const isCurrencyOn = (id: string) => !offSet.has(id);
+
   const targets: ResolvedTarget[] = goal.targets.map((spec, idx) => {
     const searchPool = spec.isBloodmarked
       ? pool.bloodmarkedSuffixes
@@ -303,13 +314,13 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
 
     const essence =
       !spec.isDesecrated && !spec.isBloodmarked && spec.essenceName !== null
-        ? findEssenceForMods(pool.base.itemClass, matchingIds)
+        ? findEssenceForMods(pool.base.itemClass, matchingIds, disabledEssenceTiers)
         : null;
 
     let bloodvialId: BloodvialId | null = null;
     if (spec.isBloodmarked) {
       const candidateVials = new Set<BloodvialId>();
-      for (const m of matchingMods) for (const v of m.bloodvials ?? []) candidateVials.add(v);
+      for (const m of matchingMods) for (const v of m.bloodvials ?? []) if (isCurrencyOn(markToggleId(BLOODVIALS[v]))) candidateVials.add(v);
       let bestRate = -1;
       for (const v of candidateVials) {
         let hitW = 0;
@@ -1054,6 +1065,7 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
     blockerIsLow,
     magicStart,
     rareRolls: new Map(),
+    isCurrencyOn,
     canRollWithMinLevel,
     getRollDist,
     getExpectedOpenWeight,
@@ -1139,6 +1151,12 @@ function normalizeTransitions(list: readonly RawOutcome[]) {
  * Uses `highJunk req = 85` so Omen of Whittling never optimistically assumes a high-ilvl junk mod
  * is lower than a held target mod.
  */
+const LICH_OMEN_TOGGLE: Readonly<Record<LichId, string>> = {
+  ulaman: 'omen_sovereign',
+  amanamu: 'omen_liege',
+  kurgal: 'omen_blackblooded',
+};
+
 export function enumerateActionsC(
   st: LevelCState,
   ctx: ResolvedGoalContext
@@ -1146,7 +1164,7 @@ export function enumerateActionsC(
   if (isGoalStateC(st, ctx.fullMask)) return [];
   const { targets, goal, maxP, maxS, profile } = ctx;
   const maxTotal = maxP + maxS;
-  const mech = goal.enabledMechanisms;
+  const on = ctx.isCurrencyOn;
   const actions: ActionTransitionList[] = [];
 
   const activeTiers: readonly CurrencyTier[] = enabledOrbTiers(goal.maxOrbTier ?? 'perfect');
@@ -1402,7 +1420,7 @@ export function enumerateActionsC(
   };
 
   if (st.rarity === 0) {
-    pushTieredAction('NEW_BASE_TRANSMUTE', (minLvl) => addAnyModOutcomes(st, 1, minLvl));
+    if (on('transmute')) pushTieredAction('NEW_BASE_TRANSMUTE', (minLvl) => addAnyModOutcomes(st, 1, minLvl));
     return actions;
   }
 
@@ -1448,7 +1466,7 @@ export function enumerateActionsC(
   };
 
   const pushForgemarkActions = (itemRarity: 1 | 2) => {
-    if (!mech.forgemark || st.fracId !== -1) return;
+    if (st.fracId !== -1) return;
     for (const [side, baseKey, otherCnt] of [
       ['P', 'FORGEMARK_P', c.otherP],
       ['S', 'FORGEMARK_S', c.otherS],
@@ -1458,7 +1476,7 @@ export function enumerateActionsC(
       if (!sac) continue;
       pushTieredAction(baseKey, (minLvl, tier) => {
         const spec = profile.forgemark[tier];
-        if (!spec || (spec.maxIlvl !== undefined && goal.ilvl > spec.maxIlvl)) return [];
+        if (!spec || !on(markToggleId(spec)) || (spec.maxIlvl !== undefined && goal.ilvl > spec.maxIlvl)) return [];
         return rollSide(sac.state, side, itemRarity, minLvl, sac.thinned).map((r) => {
           const gained = r.state.mask & ~sac.state.mask;
           if (gained !== 0) {
@@ -1475,7 +1493,7 @@ export function enumerateActionsC(
   };
 
   const pushBloodmarkActions = () => {
-    if (!mech.bloodmark || !profile.allowBloodmark || st.fracId !== -1 || goal.ilvl < BLOODMARK_MIN_ILVL || c.otherS <= 0) return;
+    if (!profile.allowBloodmark || st.fracId !== -1 || goal.ilvl < BLOODMARK_MIN_ILVL || c.otherS <= 0) return;
     const sac = sacrificeJunkOnSide(st, 'S');
     if (!sac) return;
     for (const t of targets) {
@@ -1500,20 +1518,21 @@ export function enumerateActionsC(
 
   if (st.rarity === 1) {
     // An empty Magic item is worth no more than a new base, so only plan around ones that hold something.
-    if (c.total > 0) pushTieredAction('AUGMENT', (minLvl) => addAnyModOutcomes(st, 1, minLvl));
-    pushTieredAction('REGAL', (minLvl) => addAnyModOutcomes(st, 2, minLvl));
-    if (mech.omens) {
-      for (const [side, name] of [
-        ['P', 'OMEN_SINISTRAL_CORONATION_REGAL'],
-        ['S', 'OMEN_DEXTRAL_CORONATION_REGAL'],
+    if (c.total > 0 && on('augment')) pushTieredAction('AUGMENT', (minLvl) => addAnyModOutcomes(st, 1, minLvl));
+    if (on('regal')) {
+      pushTieredAction('REGAL', (minLvl) => addAnyModOutcomes(st, 2, minLvl));
+      for (const [side, name, omen] of [
+        ['P', 'OMEN_SINISTRAL_CORONATION_REGAL', 'omen_sinistral_coronation'],
+        ['S', 'OMEN_DEXTRAL_CORONATION_REGAL', 'omen_dextral_coronation'],
       ] as const) {
-        if (!full[side]) pushTieredAction(name, (minLvl) => rollSide(st, side, 2, minLvl));
+        if (!full[side] && on(omen)) pushTieredAction(name, (minLvl) => rollSide(st, side, 2, minLvl));
       }
     }
-    if (mech.essences && profile.allowEssences && st.craftedId === -1) {
+    if (profile.allowEssences && st.craftedId === -1) {
       for (const t of targets) {
         // Perfect essences only work on Rare items.
         if (!t.essence || t.essence.tier === 'perfect') continue;
+        if (!on(essenceTierToggleId(t.essence.tier))) continue;
         if ((st.mask & (1 << t.idx)) !== 0) continue;
         if (shutOut(st) & (1 << t.idx)) continue;
         if (ctx.isGroupBlockedByHeld(t.idx, st.mask)) continue;
@@ -1523,23 +1542,21 @@ export function enumerateActionsC(
     }
     pushForgemarkActions(1);
     pushBloodmarkActions();
-    pushAction('ANNUL', getRemovals(st, 'ALL'));
-    if (mech.omens) {
-      pushAction('OMEN_SINISTRAL_ANNUL', getRemovals(st, 'P'));
-      pushAction('OMEN_DEXTRAL_ANNUL', getRemovals(st, 'S'));
+    if (on('annul')) {
+      pushAction('ANNUL', getRemovals(st, 'ALL'));
+      if (on('omen_sinistral_annul')) pushAction('OMEN_SINISTRAL_ANNUL', getRemovals(st, 'P'));
+      if (on('omen_dextral_annul')) pushAction('OMEN_DEXTRAL_ANNUL', getRemovals(st, 'S'));
     }
     return actions;
   }
 
-  if (c.total < maxTotal) {
+  if (c.total < maxTotal && on('exalt')) {
     pushTieredAction('EXALT', (minLvl) => addToRare(st, minLvl));
-    if (mech.omens) {
-      for (const [side, name] of [
-        ['P', 'OMEN_SINISTRAL_EXALT'],
-        ['S', 'OMEN_DEXTRAL_EXALT'],
-      ] as const) {
-        if (!full[side]) pushTieredAction(name, (minLvl) => rollSide(st, side, 2, minLvl));
-      }
+    const sinistral = on('omen_sinistral_exalt');
+    const dextral = on('omen_dextral_exalt');
+    if (!full.P && sinistral) pushTieredAction('OMEN_SINISTRAL_EXALT', (minLvl) => rollSide(st, 'P', 2, minLvl));
+    if (!full.S && dextral) pushTieredAction('OMEN_DEXTRAL_EXALT', (minLvl) => rollSide(st, 'S', 2, minLvl));
+    if (on('omen_greater_exalt')) {
       const addTwoOnSide = (side: AffixSide, minLvl: number) =>
         chain(rollSide(st, side, 2, minLvl), (r) => rollSide(r.state, side, 2, minLvl));
       if (c.total <= maxTotal - 2) {
@@ -1547,10 +1564,10 @@ export function enumerateActionsC(
           chain(addToRare(st, minLvl), (r) => addToRare(r.state, minLvl))
         );
       }
-      if (c.p <= maxP - 2) {
+      if (c.p <= maxP - 2 && sinistral) {
         pushTieredAction('OMEN_SINISTRAL_GREATER_EXALT', (minLvl) => addTwoOnSide('P', minLvl));
       }
-      if (c.s <= maxS - 2) {
+      if (c.s <= maxS - 2 && dextral) {
         pushTieredAction('OMEN_DEXTRAL_GREATER_EXALT', (minLvl) => addTwoOnSide('S', minLvl));
       }
     }
@@ -1563,22 +1580,25 @@ export function enumerateActionsC(
   const remP = getRemovals(st, 'P');
   const remS = getRemovals(st, 'S');
 
-  pushTieredAction('CHAOS', (minLvl) => addAfter(remAll, minLvl));
-  pushAction('ANNUL', remAll);
-  if (mech.omens) {
-    pushTieredAction('OMEN_SINISTRAL_ERASURE_CHAOS', (minLvl) => addAfter(remP, minLvl));
-    pushAction('OMEN_SINISTRAL_ANNUL', remP);
-    pushTieredAction('OMEN_DEXTRAL_ERASURE_CHAOS', (minLvl) => addAfter(remS, minLvl));
-    pushAction('OMEN_DEXTRAL_ANNUL', remS);
-    const remWhittle = getRemovals(st, 'WHITTLING');
-    pushTieredAction('OMEN_WHITTLING_CHAOS', (minLvl) => addAfter(remWhittle, minLvl));
+  if (on('chaos')) {
+    pushTieredAction('CHAOS', (minLvl) => addAfter(remAll, minLvl));
+    if (on('omen_sinistral_erasure')) pushTieredAction('OMEN_SINISTRAL_ERASURE_CHAOS', (minLvl) => addAfter(remP, minLvl));
+    if (on('omen_dextral_erasure')) pushTieredAction('OMEN_DEXTRAL_ERASURE_CHAOS', (minLvl) => addAfter(remS, minLvl));
+    if (on('omen_whittling')) {
+      const remWhittle = getRemovals(st, 'WHITTLING');
+      pushTieredAction('OMEN_WHITTLING_CHAOS', (minLvl) => addAfter(remWhittle, minLvl));
+    }
+  }
+  if (on('annul')) {
+    pushAction('ANNUL', remAll);
+    if (on('omen_sinistral_annul')) pushAction('OMEN_SINISTRAL_ANNUL', remP);
+    if (on('omen_dextral_annul')) pushAction('OMEN_DEXTRAL_ANNUL', remS);
+    if (st.desSlot !== 0 && on('omen_light')) pushAction('OMEN_LIGHT_ANNUL', getRemovals(st, 'DES_ONLY'));
   }
 
-  if (mech.desecration && mech.omens && st.desSlot !== 0) pushAction('OMEN_LIGHT_ANNUL', getRemovals(st, 'DES_ONLY'));
-
-  if (mech.essences && profile.allowEssences && st.craftedId === -1) {
+  if (profile.allowEssences && st.craftedId === -1) {
     for (const t of targets) {
-      if (t.essence?.tier !== 'perfect') continue;
+      if (t.essence?.tier !== 'perfect' || !on('essence_perfect')) continue;
       if ((st.mask & (1 << t.idx)) !== 0) continue;
       if (shutOut(st) & (1 << t.idx)) continue;
       if (ctx.isGroupBlockedByHeld(t.idx, st.mask)) continue;
@@ -1587,14 +1607,13 @@ export function enumerateActionsC(
       const withTarget = (rems: readonly RawOutcome[]): RawOutcome[] =>
         rems.map((r) => ({ state: { ...r.state, mask: r.state.mask | (1 << t.idx), craftedId: t.idx }, prob: r.prob }));
       pushAction(`ESSENCE_PERFECT:${t.idx}`, withTarget(sideFull ? (t.side === 'P' ? remP : remS) : remAll));
-      if (!mech.omens) continue;
       // An omen that removes from the other side cannot make room on a full one.
-      if (!sideFull || t.side === 'P') pushAction(`ESSENCE_SINISTRAL_CRYST:${t.idx}`, withTarget(remP));
-      if (!sideFull || t.side === 'S') pushAction(`ESSENCE_DEXTRAL_CRYST:${t.idx}`, withTarget(remS));
+      if ((!sideFull || t.side === 'P') && on('omen_sinistral_cryst')) pushAction(`ESSENCE_SINISTRAL_CRYST:${t.idx}`, withTarget(remP));
+      if ((!sideFull || t.side === 'S') && on('omen_dextral_cryst')) pushAction(`ESSENCE_DEXTRAL_CRYST:${t.idx}`, withTarget(remS));
     }
   }
 
-  if (mech.fracture && st.fracId === -1) {
+  if (on('fracture') && st.fracId === -1) {
     // PoE2 1.0.0: Fracturing Orbs require >= 4 fracturable (non-desecrated) modifiers and cannot hit desecrated mods.
     let fracturableTargets = 0;
     for (let i = 0; i < targets.length; i++) {
@@ -1629,7 +1648,7 @@ export function enumerateActionsC(
   pushForgemarkActions(2);
   pushBloodmarkActions();
 
-  if (mech.desecration && st.desSlot === 0) {
+  if (st.desSlot === 0 && on(abyssBoneToggleId(profile.abyssBone.id))) {
     for (const t of targets) {
       if (!t.isDesecrated) continue;
       if (((st.mask | shutOut(st)) & (1 << t.idx)) !== 0) continue;
@@ -1637,7 +1656,7 @@ export function enumerateActionsC(
       const otherSide: AffixSide = t.side === 'P' ? 'S' : 'P';
       const sideFull = full[t.side];
       const needsNecromancy = !full[otherSide] || sideFull;
-      if (needsNecromancy && !mech.omens) continue;
+      if (needsNecromancy && !on(t.side === 'P' ? 'omen_sinistral_necromancy' : 'omen_dextral_necromancy')) continue;
       const name = t.side === 'P' ? 'DESECRATE_SINISTRAL' : 'DESECRATE_DEXTRAL';
       const sideRems = sideFull ? (t.side === 'P' ? remP : remS) : null;
       const runUnveil = (rerolls: number, lich: LichId | null = null) =>
@@ -1646,12 +1665,11 @@ export function enumerateActionsC(
           : unveilOutcomes(st, t.side, rerolls, t.idx, lich);
 
       pushAction(`${name}:${t.idx}`, runUnveil(0));
-      if (mech.omens) {
-        pushAction(`${name}_ECHOES:${t.idx}`, runUnveil(1));
-        if (t.lich) {
-          pushAction(`${name}_LICH:${t.idx}`, runUnveil(0, t.lich));
-          pushAction(`${name}_LICH_ECHOES:${t.idx}`, runUnveil(1, t.lich));
-        }
+      const echoes = on('omen_abyssal_echoes');
+      if (echoes) pushAction(`${name}_ECHOES:${t.idx}`, runUnveil(1));
+      if (t.lich && on(LICH_OMEN_TOGGLE[t.lich])) {
+        pushAction(`${name}_LICH:${t.idx}`, runUnveil(0, t.lich));
+        if (echoes) pushAction(`${name}_LICH_ECHOES:${t.idx}`, runUnveil(1, t.lich));
       }
     }
   }

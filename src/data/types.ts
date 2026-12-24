@@ -563,6 +563,8 @@ export interface CraftingGoal {
   readonly ilvl: number;
   readonly targets: readonly CraftingTargetSpec[];
   readonly enabledMechanisms: Readonly<Record<MechanismId, boolean>>;
+  /** Individual currency toggle IDs turned off by the player. */
+  readonly disabledCurrencies?: readonly string[];
   readonly restartPenalty: number;
   /** Highest tiered core orb allowed (defaults to 'perfect'). */
   readonly maxOrbTier?: CurrencyTier;

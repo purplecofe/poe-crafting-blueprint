@@ -37,6 +37,9 @@ describe('short links', () => {
     expect(r.status).toBe(302);
     expect(r.headers.get('location')).toBe(`/?a=1#${PLAN}`);
     expect((await visit('nothing')).status).toBe(404);
+
+    const finePlan = `${PLAN.replace('off=omens', 'off=essences,+essence_perfect,omen_greater_exalt,chaos')}`;
+    expect((await create(finePlan)).status).toBe(200);
   });
 
   it('never overwrites a code taken by another plan', async () => {

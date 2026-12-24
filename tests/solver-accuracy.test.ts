@@ -26,7 +26,7 @@ function solveLink(hash: string) {
   expect(note).toBeNull();
   const kinds = kindsFor(dataset, plan.base!.id, plan.ilvl);
   const targets = plan.picks.map((p) => toTarget(kinds.find((k) => k.key === p.key)!, p.minReq));
-  const goal = { id: 'link', title: '', description: '', baseId: plan.base!.id, ilvl: plan.ilvl, targets, maxOrbTier: plan.orbTier };
+  const goal = { id: 'link', title: '', description: '', baseId: plan.base!.id, ilvl: plan.ilvl, targets, maxOrbTier: plan.orbTier, ...(plan.disabled ? { disabledCurrencies: plan.disabled } : {}) };
   return solveGoal(goal, plan.mechs);
 }
 

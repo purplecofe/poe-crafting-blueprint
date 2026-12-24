@@ -1,5 +1,6 @@
 import type { AffixSide, CurrencyTier, DefenceArchetype, MacroCategory, MechanismId } from '../data/types';
 import type { ErrorDetail } from '../errors';
+import type { CurrencyGroupId, EssenceTier } from '../rules/mechanicsRegistry';
 import type { LowJunk, OutcomeText, RouteSlot, StepId } from '../solver/routeMap';
 import type { AffixSource } from '../ui/affixes';
 import type { ItemRejection } from '../ui/itemText';
@@ -142,6 +143,20 @@ const methods: Readonly<Record<Method, string>> = {
   forgemark: '熔爐標記',
   bloodmark: '鮮血標記',
 };
+const currencyGroups: Readonly<Record<CurrencyGroupId, string>> = {
+  orbs: '基礎通貨',
+  omens: '預兆',
+  essences: '精髓',
+  desecration: '深淵揭示',
+  forgemark: '熔爐標記',
+  bloodmark: '鮮血標記',
+};
+const essenceTiers: Readonly<Record<EssenceTier, string>> = {
+  lesser: '低階精髓',
+  normal: '一般精髓',
+  greater: '高階精髓',
+  perfect: '完美精髓',
+};
 const orbTiers: Readonly<Record<CurrencyTier, string>> = { normal: '一般', greater: '高階', perfect: '完美' };
 const sources: Readonly<Record<AffixSource, string>> = { roll: '一般', essence: '完美精髓', abyss: '深淵', bloodmark: '鮮血標記' };
 
@@ -170,6 +185,8 @@ export const zh = {
   macros,
   defences,
   methods,
+  currencyGroups,
+  essenceTiers,
   orbTiers,
   sources,
   numberFormat: new Intl.NumberFormat('zh-Hant'),
@@ -182,7 +199,7 @@ export const zh = {
   outcome,
   slot,
   error,
-  lowJunk: (j: LowJunk) => `沒鎖的雜詞裡，需求等級低於 ${j.below} 的有 ${range(j)} 條`,
+  lowJunk: (j: LowJunk) => `沒鎖的雜詞裡，需求等級低於 ${j.below} 的有\u00a0${range(j)}\u00a0條`,
   loading: '載入中…',
   loadingSlow: '載入得比平常久',
   loadingSlowNote: '請再等一下。如果一直沒有畫面，請重新整理。',
@@ -251,6 +268,11 @@ export const zh = {
   limits: '做法',
   everythingAllowed: '全部可用',
   without: (off: readonly Method[]) => `不用${list(off.map((m) => methods[m]))}`,
+  withoutItems: (names: readonly string[]) => `不用${list(names)}`,
+  disabledCount: (n: number) => `已關閉 ${n} 項通貨`,
+  currencyOff: (name: string) => `${name}已關閉`,
+  turnAllOn: '全開',
+  turnAllOff: '全關',
   noEssenceOnJewels: '珠寶不適用精髓',
   noBloodmarkOnJewels: '珠寶不適用鮮血標記',
   highestOrb: '通貨最高用到',
@@ -288,6 +310,12 @@ export const zh = {
   usedTimes: (n: string) => `平均用 ${n} 次`,
   moreSituations: (n: number) => `再看 ${n} 種情況`,
   hiddenSituations: (n: number, visits: string) => `還有 ${n} 種，合計平均遇到 ${visits} 次`,
+  moreOutcomes: (n: number) => `再看 ${n} 種小機率結果`,
+  hiddenOutcomes: (restPct: string, head: number, headPct: string) => `合計 ${restPct}（前 ${head} 項已涵蓋 ${headPct}）`,
+  showAllOutcomes: (n: number) => `展開全部 ${n} 種`,
+  onlyGoodOutcomes: (n: number) => `只看中目標 (${n})`,
+  onlyBlockedOutcomes: (n: number) => `只看出卡詞 (${n})`,
+  foldOutcomes: '收合小機率結果',
   rarity: { 1: '藍裝', 2: '黃裝' },
   locked: '已鎖',
   use: (materials: readonly string[]) => {
@@ -354,7 +382,7 @@ export const zh = {
         ),
         limits: faq(
           '不想用某些通貨怎麼辦？',
-          '點「做法」，可以關掉精髓、預兆、破裂石、深淵揭示、熔爐標記和鮮血標記，也可以限制通貨最高用到一般、高階或完美。改完會重新算。'
+          '點「做法」，可以逐一開關每種基礎通貨、預兆、各階精髓、深淵骨頭、熔爐標記和鮮血標記，也可以限制通貨最高用到一般、高階或完美。改完會重新算。'
         ),
         currencies: faq(
           '支援哪些通貨？',

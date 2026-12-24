@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { CURRENCY_ICON_PATHS } from './data/assets';
 import { isoDateOf, parseWeaponDataset } from './data/loader';
 import {
   BLOODVIALS,
@@ -14,7 +13,6 @@ import {
   type CraftingGoal,
   type CurrencyTier,
   type DefenceArchetype,
-  type ItemCategoryProfile,
   type MacroCategory,
   type MechanismId,
   type ResolvedMod,
@@ -25,6 +23,17 @@ import { DEFAULT_COMMUNITY_OVERLAY } from './data/weightOverlay';
 import { errorDetail, type ErrorDetail } from './errors';
 import { LocaleProvider, useWords, WORDS } from './i18n';
 import { faqPathFor, HTML_LANG, initialLocale, pathFor, saveLocale, type Locale } from './i18n/locale';
+import {
+  abyssBoneToggleId,
+  CURRENCY_GROUP_ORDER,
+  CURRENCY_ITEMS_BY_GROUP,
+  CURRENCY_TOGGLE_BY_ID,
+  disabledEssenceTiersFromOffSet,
+  essenceTierToggleId,
+  markToggleId,
+  normalizeOffSet,
+  type CurrencyToggleItem,
+} from './rules/mechanicsRegistry';
 import type { RouteMap } from './solver/routeMap';
 import type { WorkerRequest, WorkerResponse } from './solver/solver.worker';
 import { accepted, canKeep, carryMagic, carryPicks, clashWith, defaultMinReq, findHeld, heldMagic, kindsFor, toTarget, type AffixKind, type MagicPlan, type Pick } from './ui/affixes';
@@ -32,7 +41,7 @@ import { useCanvas, useNarrow } from './ui/canvas';
 import { AffixPicker, BaseCard, Branch, HeldMod, Img, MagicAffixPicker, Picked, Rich, SideTag, Step, times, type MagicAffixRole } from './ui/nodes';
 import { StatusScreen } from './ui/status';
 import { importItem } from './ui/itemText';
-import { planFromHash, planToHash, rememberPlan, type PlanNote } from './ui/planLink';
+import { offSetOfPlan, planFromHash, planToHash, rememberPlan, type PlanNote } from './ui/planLink';
 import { TopBar } from './ui/topbar';
 
 const MACRO_TABS: readonly MacroCategory[] = ['weapon', 'armour', 'offhand', 'accessory', 'jewel'];
@@ -47,14 +56,6 @@ const DEFENCE_ORDER: readonly DefenceArchetype[] = [
   'str_dex_int',
 ];
 
-const METHOD_ICON: Readonly<Record<MechanismId, (profile: ItemCategoryProfile) => string>> = {
-  essences: () => CURRENCY_ICON_PATHS.essence_haste,
-  omens: () => CURRENCY_ICON_PATHS.omen_sinistral_exalt,
-  fracture: () => CURRENCY_ICON_PATHS.fracture,
-  desecration: (p) => p.abyssBone.iconPath,
-  forgemark: (p) => (p.forgemark.perfect ?? p.forgemark.normal)!.iconPath,
-  bloodmark: (p) => BLOODVIALS[p.defaultBloodvial ?? 'komaki'].iconPath,
-};
 const FIRST_SHOWN = 3;
 const PASTE_KEYS = navigator.userAgent.includes('Mac') ? '⌘V' : 'Ctrl+V';
 const HOME = { z: 0.8, fx: 0.7, top: 60 };
@@ -89,7 +90,9 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   const [allBases, setAllBases] = useState(false);
   const [ilvl, setIlvl] = useState(initial.ilvl);
   const [picks, setPicks] = useState<readonly Pick[]>(initial.picks);
-  const [mechs, setMechs] = useState(initial.mechs);
+  const [offCurrencies, setOffCurrencies] = useState<ReadonlySet<string>>(() => offSetOfPlan(initial));
+  const { mechs, disabled } = useMemo(() => normalizeOffSet(offCurrencies), [offCurrencies]);
+  const disabledEssenceTiers = useMemo(() => disabledEssenceTiersFromOffSet(offCurrencies), [offCurrencies]);
   const [orbTier, setOrbTier] = useState<CurrencyTier>(initial.orbTier);
   /** Modifiers already on the player's item; null while there are none, which makes it a white base. */
   const [magic, setMagic] = useState<MagicPlan | null>(() => heldMagic(initial.magic));
@@ -179,9 +182,19 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     if (clash?.code === 'oneAbyss') return m.oneAbyss;
     if (clash?.code === 'oneEssence') return m.oneEssence;
     if (clash?.code === 'oneBloodmark') return m.oneBloodmark;
-    if (k.source === 'abyss' && !mechs.desecration) return m.methodOff('desecration');
-    if (k.source === 'essence' && !mechs.essences) return m.methodOff('essences');
-    if (k.source === 'bloodmark' && !mechs.bloodmark) return m.methodOff('bloodmark');
+    if (k.source === 'abyss') {
+      if (!mechs.desecration) return m.methodOff('desecration');
+      if (offCurrencies.has(abyssBoneToggleId(profile.abyssBone.id))) return m.currencyOff(nameOf(profile.abyssBone));
+    }
+    if (k.source === 'essence') {
+      if (!mechs.essences) return m.methodOff('essences');
+      if (offCurrencies.has(essenceTierToggleId('perfect'))) return m.currencyOff(m.essenceTiers.perfect);
+    }
+    if (k.source === 'bloodmark') {
+      if (!mechs.bloodmark) return m.methodOff('bloodmark');
+      const vials = [...new Set(k.tiers.flatMap((t) => t.bloodvials ?? []))].map((v) => BLOODVIALS[v]);
+      if (vials.every((v) => offCurrencies.has(markToggleId(v)))) return m.currencyOff(vials.map(nameOf).join(' / '));
+    }
     return null;
   };
   const noteText = (n: PlanNote): string => {
@@ -194,8 +207,8 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   const nameIn = (targets: readonly AffixKind[]) => (i: number) => targets[i].label[locale];
 
   const hash = useMemo(
-    () => planToHash({ base, ilvl, picks, mechs, orbTier, magic }, kinds),
-    [base, ilvl, picks, mechs, orbTier, magic, kinds]
+    () => planToHash({ base, ilvl, picks, mechs, disabled, orbTier, magic }, kinds),
+    [base, ilvl, picks, mechs, disabled, orbTier, magic, kinds]
   );
   const linkAt = (path: string) => `${location.origin}${path}${location.search}${hash}`;
   const link = linkAt(pathFor(locale));
@@ -272,6 +285,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
         ilvl,
         targets: chosen.map((c) => toTarget(c.kind, c.pick.minReq)),
         enabledMechanisms: mechs,
+        ...(disabled ? { disabledCurrencies: disabled } : {}),
         restartPenalty: 0,
         maxOrbTier: orbTier,
         ...(magicSpec ? { magicStart: magicSpec } : {}),
@@ -284,13 +298,14 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
       clearTimeout(deadline);
       worker?.terminate();
     };
-  }, [data, base, ilvl, chosen, mechs, orbTier, magicSpec, magicIncomplete, nothingToMake]);
+  }, [data, base, ilvl, chosen, mechs, disabled, orbTier, magicSpec, magicIncomplete, nothingToMake]);
 
   useLayoutEffect(draw);
   useEffect(() => {
     if (!world.current) return;
     const ro = new ResizeObserver(draw);
     ro.observe(world.current);
+    for (const child of world.current.children) ro.observe(child);
     return () => ro.disconnect();
   }, [draw, world]);
   // Before the first paint, so neither a page load nor a reset, a paste or Back shows the canvas in its corner.
@@ -347,6 +362,68 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     ...(!profile.allowBloodmark && { bloodmark: m.noBloodmarkOnJewels }),
   };
   const off = OPTIONAL_MECHANISMS.filter((k) => !mechs[k] && !unusable[k]);
+  const toggleOneCurrency = (id: string) => {
+    const next = new Set(offCurrencies);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setOffCurrencies(next);
+  };
+  const toggleManyCurrencies = (items: readonly CurrencyToggleItem[]) => {
+    const allOn = items.every((i) => !offCurrencies.has(i.id));
+    const next = new Set(offCurrencies);
+    for (const i of items) {
+      if (allOn) next.add(i.id);
+      else next.delete(i.id);
+    }
+    setOffCurrencies(next);
+  };
+  const countOn = (items: readonly CurrencyToggleItem[]) => items.filter((i) => !offCurrencies.has(i.id)).length;
+  const toggleLabel = (item: CurrencyToggleItem) => (item.essenceTier ? m.essenceTiers[item.essenceTier] : nameOf(item));
+  const limitsSummary = (() => {
+    if (offCurrencies.size === 0) return m.everythingAllowed;
+    if (!disabled) return off.length ? m.without(off) : m.everythingAllowed;
+    const names = [...offCurrencies]
+      .map((id) => CURRENCY_TOGGLE_BY_ID.get(id))
+      .filter((item): item is CurrencyToggleItem => !!item && (item.group === 'orbs' || !unusable[item.group]));
+    if (names.length === 0) return m.everythingAllowed;
+    if (names.length <= 2) return m.withoutItems(names.map(toggleLabel));
+    return m.disabledCount(names.length);
+  })();
+  const renderChip = (item: CurrencyToggleItem, whyLocked?: string) => (
+    <button
+      key={item.id}
+      type="button"
+      className="cur-chip"
+      disabled={!!whyLocked}
+      title={whyLocked ?? toggleLabel(item)}
+      aria-pressed={whyLocked ? false : !offCurrencies.has(item.id)}
+      onClick={() => toggleOneCurrency(item.id)}
+    >
+      <Img path={item.iconPath} />
+      <span>{toggleLabel(item)}</span>
+    </button>
+  );
+  const renderGroupHead = (title: string, items: readonly CurrencyToggleItem[], whyLocked?: string) => {
+    const on = whyLocked ? 0 : countOn(items);
+    const partial = on > 0 && on < items.length;
+    return (
+      <div className="lim-head">
+        <span className="lim-title">
+          {title}
+          <span className={`lim-count ${partial ? 'partial' : ''}`}>{on}/{items.length}</span>
+          {whyLocked && <small>{whyLocked}</small>}
+        </span>
+        <button
+          type="button"
+          className="lim-all"
+          disabled={!!whyLocked}
+          onClick={() => toggleManyCurrencies(items)}
+        >
+          {on === items.length ? m.turnAllOff : m.turnAllOn}
+        </button>
+      </div>
+    );
+  };
 
   const sideBranch = (side: AffixSide) => {
     const maxSide = profile.rareLimits[side];
@@ -372,6 +449,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                     pick={pick}
                     itemClass={base!.itemClass}
                     held={held}
+                    disabledEssenceTiers={disabledEssenceTiers}
                     onTier={(minReq) => {
                       const others = picks.filter((p) => p.key !== kind.key);
                       // Back at the tier on the item, the target follows the item again.
@@ -392,6 +470,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                     chosen={chosen.map((c) => c.kind)}
                     blocked={blocked}
                     itemClass={base.itemClass}
+                    disabledEssenceTiers={disabledEssenceTiers}
                     onAdd={(k) => {
                       setPicks([...picks, { key: k.key, minReq: defaultMinReq(k) }]);
                       setNote(null);
@@ -577,7 +656,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
             <Branch
               node={
                 <button className="n tile small" aria-expanded={open === 'limits'} onClick={() => toggle('limits')}>
-                  {m.limits}<small>{off.length ? m.without(off) : m.everythingAllowed}</small>
+                  {m.limits}<small>{limitsSummary}</small>
                 </button>
               }
             >
@@ -585,41 +664,36 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                 <Branch
                   node={
                     <div className="n panel limits">
-                      <div>
-                        {OPTIONAL_MECHANISMS.map((method) => {
-                          const whyDisabled = unusable[method];
-                          const disabled = whyDisabled !== undefined;
-                          return (
-                            <button
-                              key={method}
-                              disabled={disabled}
-                              title={whyDisabled}
-                              aria-pressed={disabled ? false : mechs[method]}
-                              onClick={() => setMechs({ ...mechs, [method]: !mechs[method] })}
-                            >
-                              <Img path={METHOD_ICON[method](profile)} />
-                              {m.methods[method]}
-                              {disabled && <small>{whyDisabled}</small>}
-                            </button>
-                          );
-                        })}
+                      {CURRENCY_GROUP_ORDER.map((group) => {
+                        const items = CURRENCY_ITEMS_BY_GROUP[group];
+                        const whyLocked = group === 'orbs' ? undefined : unusable[group];
+                        return (
+                          <div key={group} className="lim-sec">
+                            {renderGroupHead(m.currencyGroups[group], items, whyLocked)}
+                            <div className="cur-grid">
+                              {items.map((item) => renderChip(item, whyLocked))}
+                            </div>
+                          </div>
+                        );
+                      })}
+                      <div className="limits-foot">
+                        <div className="tools">
+                          {m.highestOrb}
+                          {CURRENCY_TIER_ORDER.map((t) => (
+                            <button key={t} className="chip" aria-pressed={orbTier === t} onClick={() => setOrbTier(t)}>{m.orbTiers[t]}</button>
+                          ))}
+                        </div>
+                        <label className="tools">
+                          {m.itemLevel} <b>{ilvl}</b>
+                          <input
+                            type="range"
+                            min={1}
+                            max={MAX_ITEM_LEVEL}
+                            value={ilvl}
+                            onChange={(e) => (baseId ? moveTo(baseId, +e.target.value) : setIlvl(+e.target.value))}
+                          />
+                        </label>
                       </div>
-                      <div className="tools">
-                        {m.highestOrb}
-                        {CURRENCY_TIER_ORDER.map((t) => (
-                          <button key={t} className="chip" aria-pressed={orbTier === t} onClick={() => setOrbTier(t)}>{m.orbTiers[t]}</button>
-                        ))}
-                      </div>
-                      <label className="tools">
-                        {m.itemLevel} <b>{ilvl}</b>
-                        <input
-                          type="range"
-                          min={1}
-                          max={MAX_ITEM_LEVEL}
-                          value={ilvl}
-                          onChange={(e) => (baseId ? moveTo(baseId, +e.target.value) : setIlvl(+e.target.value))}
-                        />
-                      </label>
                     </div>
                   }
                 />

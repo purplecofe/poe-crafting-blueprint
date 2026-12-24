@@ -1,5 +1,6 @@
 import type { AffixSide, CurrencyTier, DefenceArchetype, MacroCategory } from '../data/types';
 import type { ErrorDetail } from '../errors';
+import type { CurrencyGroupId, EssenceTier } from '../rules/mechanicsRegistry';
 import type { LowJunk, OutcomeText, RouteSlot, StepId } from '../solver/routeMap';
 import type { AffixSource } from '../ui/affixes';
 import type { Messages } from './index';
@@ -140,6 +141,20 @@ const methods: Readonly<Record<Method, string>> = {
   forgemark: 'Forgemarks',
   bloodmark: 'Bloodmarks',
 };
+const currencyGroups: Readonly<Record<CurrencyGroupId, string>> = {
+  orbs: 'Basic orbs',
+  omens: 'Omens',
+  essences: 'Essences',
+  desecration: 'Desecration',
+  forgemark: 'Forgemarks',
+  bloodmark: 'Bloodvials',
+};
+const essenceTiers: Readonly<Record<EssenceTier, string>> = {
+  lesser: 'Lesser Essences',
+  normal: 'Regular Essences',
+  greater: 'Greater Essences',
+  perfect: 'Perfect Essences',
+};
 const orbTiers: Readonly<Record<CurrencyTier, string>> = { normal: 'Normal', greater: 'Greater', perfect: 'Perfect' };
 const sources: Readonly<Record<AffixSource, string>> = { roll: 'Rolled', essence: 'Perfect Essence', abyss: 'Desecrated', bloodmark: 'Bloodmark' };
 
@@ -150,6 +165,8 @@ export const en: Messages = {
   macros,
   defences,
   methods,
+  currencyGroups,
+  essenceTiers,
   orbTiers,
   sources,
   numberFormat: new Intl.NumberFormat('en'),
@@ -229,6 +246,11 @@ export const en: Messages = {
   limits: 'Methods',
   everythingAllowed: 'All allowed',
   without: (off) => `No ${or.format(off.map((m) => methods[m]))}`,
+  withoutItems: (names) => `No ${or.format(names)}`,
+  disabledCount: (n) => `${count(n, 'currency')} turned off`,
+  currencyOff: (name) => `${name} turned off`,
+  turnAllOn: 'All on',
+  turnAllOff: 'All off',
   noEssenceOnJewels: 'Essences do not work on jewels',
   noBloodmarkOnJewels: 'Bloodmarks do not work on jewels',
   highestOrb: 'Best orbs to use',
@@ -269,6 +291,12 @@ export const en: Messages = {
   usedTimes: (n) => `${count(n, 'use')} on average`,
   moreSituations: (n) => `Show ${n} more ${noun(n, 'situation')}`,
   hiddenSituations: (n, visits) => `${n} hidden, reached ${count(visits, 'time')} on average in total`,
+  moreOutcomes: (n) => `${n} more rare ${noun(n, 'outcome')}`,
+  hiddenOutcomes: (restPct, head, headPct) => `${restPct} total (top ${head} cover ${headPct})`,
+  showAllOutcomes: (n) => `Show all ${n}`,
+  onlyGoodOutcomes: (n) => `Hits only (${n})`,
+  onlyBlockedOutcomes: (n) => `Blockers only (${n})`,
+  foldOutcomes: 'Hide rare outcomes',
   rarity: { 1: 'Magic', 2: 'Rare' },
   locked: 'Locked',
   use: (materials) => {
@@ -333,7 +361,7 @@ export const en: Messages = {
         ),
         limits: faq(
           'What if I do not want to use some currency?',
-          'Open "Methods" to turn off Essences, Omens, the Fracturing Orb, Desecration, Forgemarks or Bloodmarks, or to limit orbs to Normal, Greater or Perfect. The route updates after each change.'
+          'Open "Methods" to toggle every basic orb, Omen, Essence tier, abyssal bone, Forgemark and Bloodvial individually, or limit orbs to Normal, Greater or Perfect. The route updates after each change.'
         ),
         currencies: faq(
           'Which currency is supported?',

@@ -3,7 +3,7 @@ import { getEssenceIconPath, getFallbackAssetUrl, getPrimaryAssetUrl } from '../
 import { requiredLevelOf, type AffixSide, type ResolvedMod, type WeaponBase } from '../data/types';
 import { useWords, type Messages } from '../i18n';
 import type { TargetName } from '../i18n/zh';
-import { getEssenceNameZh } from '../rules/mechanicsRegistry';
+import { getEssenceNameZh, type EssenceTier } from '../rules/mechanicsRegistry';
 import type { RouteOutcome, RouteSituation, RouteStep } from '../solver/routeMap';
 import { accepted, defaultMinReq, essenceFor, matchesSearch, overlaps, rollChance, type AffixKind, type Pick } from './affixes';
 
@@ -112,12 +112,13 @@ function Tiers({ kind, label, isOn, isPressed, onPick }: {
 
 const SOURCES = ['roll', 'essence', 'abyss', 'bloodmark'] as const;
 
-export function AffixPicker({ kinds, side, chosen, blocked, itemClass, onAdd }: {
+export function AffixPicker({ kinds, side, chosen, blocked, itemClass, disabledEssenceTiers, onAdd }: {
   kinds: readonly AffixKind[];
   side: AffixSide;
   chosen: readonly AffixKind[];
   blocked: (k: AffixKind) => string | null;
   itemClass: string;
+  disabledEssenceTiers?: ReadonlySet<EssenceTier>;
   onAdd: (k: AffixKind) => void;
 }) {
   const { locale, m, nameOf, textOf } = useWords();
@@ -127,7 +128,7 @@ export function AffixPicker({ kinds, side, chosen, blocked, itemClass, onAdd }: 
   const list = own
     .filter((k) => k.source === source && !chosen.includes(k))
     .filter((k) => matchesSearch(k, q, locale))
-    .map((k) => ({ k, chance: rollChance(k, defaultMinReq(k)), ess: essenceFor(k, defaultMinReq(k), itemClass) }))
+    .map((k) => ({ k, chance: rollChance(k, defaultMinReq(k)), ess: essenceFor(k, defaultMinReq(k), itemClass, disabledEssenceTiers) }))
     .sort((a, b) => b.chance - a.chance);
   return (
     <div className="n panel affixes">
@@ -158,12 +159,13 @@ export function AffixPicker({ kinds, side, chosen, blocked, itemClass, onAdd }: 
   );
 }
 
-export function Picked({ kind, pick, itemClass, held, onTier, onRemove }: {
+export function Picked({ kind, pick, itemClass, held, disabledEssenceTiers, onTier, onRemove }: {
   kind: AffixKind;
   pick: Pick;
   itemClass: string;
   /** The tier of it already on the player's item. Taking that off the item is what removes this target. */
   held: ResolvedMod | null;
+  disabledEssenceTiers?: ReadonlySet<EssenceTier>;
   onTier: (minReq: number) => void;
   onRemove: () => void;
 }) {
@@ -173,7 +175,7 @@ export function Picked({ kind, pick, itemClass, held, onTier, onRemove }: {
   const lowest = textOf(ok[ok.length - 1]);
   const heldTier = held ? kind.tiers.findIndex((t) => t.id === held.id) + 1 : 0;
   const met = held !== null && held.requiredLevel >= pick.minReq;
-  const ess = met ? null : essenceFor(kind, pick.minReq, itemClass);
+  const ess = met ? null : essenceFor(kind, pick.minReq, itemClass, disabledEssenceTiers);
   return (
     <div className="n picked">
       {!held && <button className="x" onClick={onRemove} aria-label={m.remove(label)}>✕</button>}
@@ -339,6 +341,9 @@ function Outcome({ o, name, from, steps, restartTo, onGo }: {
   return to ? <button className={cls} onClick={() => onGo(to, from)}>{body}</button> : <div className={cls}>{body}</div>;
 }
 
+const FIRST_OUTCOMES = 6;
+const FOLD_OUTCOMES_OVER = 8;
+
 function Situation({ s, name, steps, restartTo, active, onGo }: {
   s: RouteSituation;
   name: TargetName;
@@ -348,6 +353,25 @@ function Situation({ s, name, steps, restartTo, active, onGo }: {
   onGo: (to: string, from: string) => void;
 }) {
   const { m, nameOf } = useWords();
+  const [filter, setFilter] = useState<'fold' | 'all' | 'good' | 'loss'>('fold');
+  const foldable = s.outcomes.length > FOLD_OUTCOMES_OVER;
+  const byProb = foldable ? [...s.outcomes].sort((a, b) => b.prob - a.prob) : s.outcomes;
+  const rest = foldable ? byProb.slice(FIRST_OUTCOMES) : [];
+  const restProb = rest.reduce((a, o) => a + o.prob, 0);
+  const goodRest = rest.filter((o) => o.tone === 'good').length;
+  const lossRest = rest.filter((o) => o.tone === 'loss').length;
+  const goodAll = byProb.filter((o) => o.tone === 'good').length;
+  const lossAll = byProb.filter((o) => o.tone === 'loss').length;
+  const shownOutcomes = !foldable
+    ? s.outcomes
+    : filter === 'fold'
+    ? byProb.slice(0, FIRST_OUTCOMES)
+    : filter === 'good'
+    ? byProb.filter((o) => o.tone === 'good')
+    : filter === 'loss'
+    ? byProb.filter((o) => o.tone === 'loss')
+    : byProb;
+
   return (
     <div className={`situation ${active ? 'active' : ''}`} id={`s-${s.id}`}>
       <Branch node={<div className="n"><Board s={s} name={name} />{s.hint && <p className="hint">{m.lowJunk(s.hint)}</p>}</div>}>
@@ -359,12 +383,46 @@ function Situation({ s, name, steps, restartTo, active, onGo }: {
             </div>
           }
         >
-          {s.outcomes.map((o) => (
+          {shownOutcomes.map((o) => (
             <Branch
               key={o.id}
               node={<Outcome o={o} name={name} from={s.id} steps={steps} restartTo={restartTo} onGo={onGo} />}
             />
           ))}
+          {foldable && (
+            <Branch
+              node={
+                <div className="n more">
+                  {filter === 'fold' ? (
+                    <>
+                      <div className="more-head">{m.moreOutcomes(rest.length)}</div>
+                      <small>{m.hiddenOutcomes(pct(restProb), FIRST_OUTCOMES, pct(1 - restProb))}</small>
+                      <div className="more-filters">
+                        <button type="button" aria-pressed="false" onClick={() => setFilter('all')}>{m.showAllOutcomes(rest.length)}</button>
+                        {goodRest > 0 && (
+                          <button type="button" aria-pressed="false" onClick={() => setFilter('good')}>{m.onlyGoodOutcomes(goodRest)}</button>
+                        )}
+                        {lossRest > 0 && (
+                          <button type="button" aria-pressed="false" onClick={() => setFilter('loss')}>{m.onlyBlockedOutcomes(lossRest)}</button>
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <div className="more-filters">
+                      <button type="button" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>{m.showAllOutcomes(byProb.length)}</button>
+                      {goodAll > 0 && (
+                        <button type="button" aria-pressed={filter === 'good'} onClick={() => setFilter('good')}>{m.onlyGoodOutcomes(goodAll)}</button>
+                      )}
+                      {lossAll > 0 && (
+                        <button type="button" aria-pressed={filter === 'loss'} onClick={() => setFilter('loss')}>{m.onlyBlockedOutcomes(lossAll)}</button>
+                      )}
+                      <button type="button" onClick={() => setFilter('fold')}>{m.foldOutcomes}</button>
+                    </div>
+                  )}
+                </div>
+              }
+            />
+          )}
         </Branch>
       </Branch>
     </div>
@@ -393,8 +451,8 @@ export function Step({ step, name, first, steps, restartTo, shown, active, onMor
       node={
         <div className={`n tile ${rare ? 'rare' : ''}`} id={`step-${step.id}`}>
           <span>{first && <em>{m.startHere}</em>}{title}</span>
-          <span className={`pic ${step.icons.length > 1 ? 'two' : ''}`}>
-            {step.icons.slice(-2).map((p) => <Img key={p} path={p} />)}
+          <span className={`pic ${step.icons.length >= 3 ? 'three' : step.icons.length > 1 ? 'two' : ''}`}>
+            {step.icons.slice(-3).map((p) => <Img key={p} path={p} />)}
           </span>
           <small><Rich text={why} /></small>
           <small className="use">{rare ? m.rarelyUsed : m.usedTimes(times(step.uses, m))}</small>

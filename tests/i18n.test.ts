@@ -7,6 +7,7 @@ import { ABYSS_BONES, BLOODVIALS, FORGEMARK_FAMILIES, getItemProfile, type Level
 import { errorDetail, type ErrorDetail } from '../src/errors';
 import { WORDS } from '../src/i18n';
 import { faqPathFor, pathFor, pickLocale, type Locale } from '../src/i18n/locale';
+import { CURRENCY_TOGGLES } from '../src/rules/mechanicsRegistry';
 import type { ResolvedGoalContext } from '../src/rules/transitionEngine';
 import { STEP_IDS, actionMaterials, extractRouteMap, type OutcomeText, type RouteMaterial, type RouteSlot } from '../src/solver/routeMap';
 import { clashWith, defaultMinReq, kindsFor, matchesSearch, toTarget, type AffixKind } from '../src/ui/affixes';
@@ -73,6 +74,8 @@ describe('both languages describe the same route', () => {
   it('names materials as the game data does', () => {
     const official = new Map(Object.values(dataset.currencies).flat().map((c) => [c.name, c.nameZh]));
     expect(materials.size).toBeGreaterThan(5);
+    expect(CURRENCY_TOGGLES).toHaveLength(48);
+    expect(new Set(CURRENCY_TOGGLES.map((t) => t.id)).size).toBe(48);
     const { ctx } = solveGoal({
       id: '', title: '', description: '', baseId: goals[0].base.id, ilvl: 82,
       targets: goals[0].chosen.map((k) => toTarget(k, defaultMinReq(k))),
@@ -90,8 +93,13 @@ describe('both languages describe the same route', () => {
       ...WEAPON_ESSENCES,
       ...Object.values(FORGEMARK_FAMILIES).flatMap((f) => Object.values(f).filter((s) => s !== undefined)),
       ...Object.values(BLOODVIALS),
+      ...CURRENCY_TOGGLES.filter((t) => !t.essenceTier),
     ]) {
       expect(official.get(x.name), x.name).toBe(x.nameZh);
+    }
+    for (const t of CURRENCY_TOGGLES.filter((t) => t.essenceTier)) {
+      expect(t.name).toBe(WORDS.en.m.essenceTiers[t.essenceTier!]);
+      expect(t.nameZh).toBe(WORDS.zh.m.essenceTiers[t.essenceTier!]);
     }
   });
 

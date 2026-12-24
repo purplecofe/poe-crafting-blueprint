@@ -1,11 +1,15 @@
+import { CURRENCY_ICON_PATHS as ICON } from '../data/assets';
 import { essenceGrantFor, perfectEssenceModId, WEAPON_ESSENCES } from '../data/essences';
 import {
   ABYSS_BONES,
+  BLOODVIALS,
+  FORGEMARK_FAMILIES,
   getItemProfile,
   ORB_MIN_MOD_LEVEL,
   type AbyssBoneSpec,
   type CurrencyTier,
   type EssenceOption,
+  type MechanismId,
   type OrbFamily,
 } from '../data/types';
 
@@ -109,16 +113,146 @@ export function getEssenceNameZh(name?: string | null): string {
   return WEAPON_ESSENCES.find((e) => e.name === name)?.nameZh ?? name;
 }
 
+export type CurrencyGroupId = 'orbs' | Exclude<MechanismId, 'fracture'>;
+export const CURRENCY_GROUP_ORDER: readonly CurrencyGroupId[] = ['orbs', 'omens', 'essences', 'desecration', 'forgemark', 'bloodmark'];
+export const ESSENCE_TIER_ORDER = ['lesser', 'normal', 'greater', 'perfect'] as const;
+export type EssenceTier = (typeof ESSENCE_TIER_ORDER)[number];
+
+export interface CurrencyToggleItem {
+  readonly id: string;
+  readonly group: CurrencyGroupId;
+  readonly name: string;
+  readonly nameZh: string;
+  readonly iconPath: string;
+  readonly essenceTier?: EssenceTier;
+}
+
+export const essenceTierToggleId = (tier: EssenceTier) => `essence_${tier}` as const;
+export const abyssBoneToggleId = (boneId: AbyssBoneSpec['id']) => `bone_${boneId}`;
+/** Forgemarks and Bloodvials are told apart by name: `Crimson Iron` is `crimson_iron`. */
+export const markToggleId = (mark: { readonly name: string }) => mark.name.toLowerCase().replace(/\W+/g, '_');
+
+const markToggle = (
+  group: 'forgemark' | 'bloodmark',
+  mark: { readonly name: string; readonly nameZh: string; readonly iconPath: string }
+): CurrencyToggleItem => ({ id: markToggleId(mark), group, name: mark.name, nameZh: mark.nameZh, iconPath: mark.iconPath });
+
+/** Every currency the player can turn off on its own. The ids are part of shared links, so they must not change. */
+export const CURRENCY_TOGGLES: readonly CurrencyToggleItem[] = [
+  { id: 'transmute', group: 'orbs', name: 'Orb of Transmutation', nameZh: '蛻變石', iconPath: ICON.transmute },
+  { id: 'augment', group: 'orbs', name: 'Orb of Augmentation', nameZh: '增幅石', iconPath: ICON.augment },
+  { id: 'regal', group: 'orbs', name: 'Regal Orb', nameZh: '富豪石', iconPath: ICON.regal },
+  { id: 'exalt', group: 'orbs', name: 'Exalted Orb', nameZh: '崇高石', iconPath: ICON.exalt },
+  { id: 'chaos', group: 'orbs', name: 'Chaos Orb', nameZh: '混沌石', iconPath: ICON.chaos },
+  { id: 'annul', group: 'orbs', name: 'Orb of Annulment', nameZh: '無效石', iconPath: ICON.annul },
+  { id: 'fracture', group: 'orbs', name: 'Fracturing Orb', nameZh: '破裂石', iconPath: ICON.fracture },
+  { id: 'omen_sinistral_coronation', group: 'omens', name: 'Omen of Sinistral Coronation', nameZh: '左旋加冕之兆', iconPath: ICON.omen_sinistral_coronation },
+  { id: 'omen_dextral_coronation', group: 'omens', name: 'Omen of Dextral Coronation', nameZh: '右旋加冕之兆', iconPath: ICON.omen_dextral_coronation },
+  { id: 'omen_greater_exalt', group: 'omens', name: 'Omen of Greater Exaltation', nameZh: '大幅提升之兆', iconPath: ICON.omen_greater_exalt },
+  { id: 'omen_sinistral_exalt', group: 'omens', name: 'Omen of Sinistral Exaltation', nameZh: '左旋提升之兆', iconPath: ICON.omen_sinistral_exalt },
+  { id: 'omen_dextral_exalt', group: 'omens', name: 'Omen of Dextral Exaltation', nameZh: '右旋提升之兆', iconPath: ICON.omen_dextral_exalt },
+  { id: 'omen_whittling', group: 'omens', name: 'Omen of Whittling', nameZh: '削切之兆', iconPath: ICON.omen_whittling },
+  { id: 'omen_sinistral_erasure', group: 'omens', name: 'Omen of Sinistral Erasure', nameZh: '左旋抹除之兆', iconPath: ICON.omen_sinistral_erasure },
+  { id: 'omen_dextral_erasure', group: 'omens', name: 'Omen of Dextral Erasure', nameZh: '右旋抹除之兆', iconPath: ICON.omen_dextral_erasure },
+  { id: 'omen_sinistral_annul', group: 'omens', name: 'Omen of Sinistral Annulment', nameZh: '左旋廢止之兆', iconPath: ICON.omen_sinistral_annul },
+  { id: 'omen_dextral_annul', group: 'omens', name: 'Omen of Dextral Annulment', nameZh: '右旋廢止之兆', iconPath: ICON.omen_dextral_annul },
+  { id: 'omen_light', group: 'omens', name: 'Omen of Light', nameZh: '光明之兆', iconPath: ICON.omen_light },
+  { id: 'omen_sinistral_cryst', group: 'omens', name: 'Omen of Sinistral Crystallisation', nameZh: '左旋結晶之兆', iconPath: ICON.omen_sinistral_cryst },
+  { id: 'omen_dextral_cryst', group: 'omens', name: 'Omen of Dextral Crystallisation', nameZh: '右旋結晶之兆', iconPath: ICON.omen_dextral_cryst },
+  { id: 'omen_sinistral_necromancy', group: 'omens', name: 'Omen of Sinistral Necromancy', nameZh: '左旋死靈術之兆', iconPath: ICON.omen_sinistral_necromancy },
+  { id: 'omen_dextral_necromancy', group: 'omens', name: 'Omen of Dextral Necromancy', nameZh: '右旋死靈術之兆', iconPath: ICON.omen_dextral_necromancy },
+  { id: 'omen_abyssal_echoes', group: 'omens', name: 'Omen of Abyssal Echoes', nameZh: '深淵迴響之兆', iconPath: ICON.omen_abyssal_echoes },
+  { id: 'omen_sovereign', group: 'omens', name: 'Omen of the Sovereign', nameZh: '領主之兆', iconPath: ICON.omen_sovereign },
+  { id: 'omen_liege', group: 'omens', name: 'Omen of the Liege', nameZh: '諸侯之兆', iconPath: ICON.omen_liege },
+  { id: 'omen_blackblooded', group: 'omens', name: 'Omen of the Blackblooded', nameZh: '黑血者之兆', iconPath: ICON.omen_blackblooded },
+  { id: 'essence_lesser', group: 'essences', name: 'Lesser Essences', nameZh: '低階精髓', iconPath: 'Art/2DItems/Currency/Essence/SpeedEssenceLesser.webp', essenceTier: 'lesser' },
+  { id: 'essence_normal', group: 'essences', name: 'Regular Essences', nameZh: '一般精髓', iconPath: 'Art/2DItems/Currency/Essence/SpeedEssence.webp', essenceTier: 'normal' },
+  { id: 'essence_greater', group: 'essences', name: 'Greater Essences', nameZh: '高階精髓', iconPath: 'Art/2DItems/Currency/Essence/GreaterSpeedEssence.webp', essenceTier: 'greater' },
+  { id: 'essence_perfect', group: 'essences', name: 'Perfect Essences', nameZh: '完美精髓', iconPath: 'Art/2DItems/Currency/Essence/SpeedEssencePerfect.webp', essenceTier: 'perfect' },
+  ...(['jawbone', 'rib', 'collarbone', 'cranium'] as const).map((b): CurrencyToggleItem => ({
+    id: abyssBoneToggleId(b),
+    group: 'desecration',
+    name: ABYSS_BONES[b].name,
+    nameZh: ABYSS_BONES[b].nameZh,
+    iconPath: ABYSS_BONES[b].iconPath,
+  })),
+  ...Object.values(FORGEMARK_FAMILIES)
+    .flatMap((family) => Object.values(family))
+    .filter((mark) => mark !== undefined)
+    .map((mark) => markToggle('forgemark', mark)),
+  ...Object.values(BLOODVIALS).map((vial) => markToggle('bloodmark', vial)),
+];
+
+export const CURRENCY_TOGGLE_BY_ID: ReadonlyMap<string, CurrencyToggleItem> = new Map(
+  CURRENCY_TOGGLES.map((item) => [item.id, item])
+);
+
+export const CURRENCY_ITEMS_BY_GROUP: Readonly<Record<CurrencyGroupId, readonly CurrencyToggleItem[]>> = {
+  orbs: CURRENCY_TOGGLES.filter((i) => i.group === 'orbs'),
+  omens: CURRENCY_TOGGLES.filter((i) => i.group === 'omens'),
+  essences: CURRENCY_TOGGLES.filter((i) => i.group === 'essences'),
+  desecration: CURRENCY_TOGGLES.filter((i) => i.group === 'desecration'),
+  forgemark: CURRENCY_TOGGLES.filter((i) => i.group === 'forgemark'),
+  bloodmark: CURRENCY_TOGGLES.filter((i) => i.group === 'bloodmark'),
+};
+
+export function offSetFromGoal(
+  mechs: Readonly<Record<MechanismId, boolean>>,
+  disabled?: readonly string[]
+): Set<string> {
+  const off = new Set<string>();
+  if (!mechs.fracture) off.add('fracture');
+  for (const m of ['essences', 'omens', 'desecration', 'forgemark', 'bloodmark'] as const) {
+    if (!mechs[m]) {
+      for (const item of CURRENCY_ITEMS_BY_GROUP[m]) off.add(item.id);
+    }
+  }
+  if (disabled) {
+    for (const id of disabled) {
+      if (CURRENCY_TOGGLE_BY_ID.has(id)) off.add(id);
+    }
+  }
+  return off;
+}
+
+export function disabledEssenceTiersFromOffSet(offSet: ReadonlySet<string>): Set<EssenceTier> {
+  const tiers = new Set<EssenceTier>();
+  for (const item of CURRENCY_ITEMS_BY_GROUP.essences) {
+    if (item.essenceTier && offSet.has(item.id)) tiers.add(item.essenceTier);
+  }
+  return tiers;
+}
+
+export function normalizeOffSet(offSet: ReadonlySet<string>): {
+  mechs: Record<MechanismId, boolean>;
+  disabled?: string[];
+} {
+  const mechs: Record<MechanismId, boolean> = {
+    essences: !CURRENCY_ITEMS_BY_GROUP.essences.every((i) => offSet.has(i.id)),
+    omens: !CURRENCY_ITEMS_BY_GROUP.omens.every((i) => offSet.has(i.id)),
+    fracture: !offSet.has('fracture'),
+    desecration: !CURRENCY_ITEMS_BY_GROUP.desecration.every((i) => offSet.has(i.id)),
+    forgemark: !CURRENCY_ITEMS_BY_GROUP.forgemark.every((i) => offSet.has(i.id)),
+    bloodmark: !CURRENCY_ITEMS_BY_GROUP.bloodmark.every((i) => offSet.has(i.id)),
+  };
+  const disabled = CURRENCY_TOGGLES
+    .filter((i) => offSet.has(i.id) && i.id !== 'fracture' && (i.group === 'orbs' || mechs[i.group]))
+    .map((i) => i.id);
+  return disabled.length > 0 ? { mechs, disabled } : { mechs };
+}
+
 /**
  * Strongest essence whose guaranteed modifier satisfies one of `acceptedModIds` on this weapon class.
  * Accepted ids come from the item's own pool, so modifiers above its item level never match.
  */
 export function findEssenceForMods(
   itemClass: string,
-  acceptedModIds: ReadonlySet<string>
+  acceptedModIds: ReadonlySet<string>,
+  disabledEssenceTiers?: ReadonlySet<EssenceTier>
 ): EssenceOption | null {
   if (!getItemProfile(itemClass).allowEssences) return null;
   for (const e of WEAPON_ESSENCES) {
+    if (disabledEssenceTiers?.has(e.tier)) continue;
     const grant = essenceGrantFor(e, itemClass);
     if (!grant) continue;
     const ids = grant.modIds ?? (grant.modId ? [grant.modId] : [perfectEssenceModId(e)]);
