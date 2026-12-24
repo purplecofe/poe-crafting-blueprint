@@ -454,12 +454,14 @@ function occupancyFrom(graph: MdpGraph, sol: SolverSolution, rootId: number) {
   const visits = new Float64Array(graph.numStates);
   const time = new Float64Array(graph.numStates);
   let finished = 0;
+  let restarted = 0;
   order.forEach((s, j) => {
     visits[s] = v[j];
     time[s] = w[j];
     if (graph.isGoal[s]) finished += v[j];
+    else if (graph.actionsByState[s][sol.policy[s]].isRestart) restarted += v[j];
   });
-  return { visits, time, finished };
+  return { visits, time, finished, restarted };
 }
 
 export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = graph.startId): RouteMap {
@@ -475,12 +477,12 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = 
     const occB = occupancyFrom(graph, sol, startId);
     const occW = occupancyFrom(graph, sol, 0);
     const discardFirst = actionOf(startId).isRestart;
-    const whiteBases = (1 - occB.finished) / occW.finished;
+    const whiteBases = occB.restarted / occW.finished;
     let v0B = 0;
     for (let s = 0; s < graph.numStates; s++) {
       if (occB.visits[s] > 0 && !graph.isGoal[s] && !actionOf(s).isRestart) v0B += occB.visits[s];
     }
-    const timeOffset = discardFirst || occB.finished >= 1 - 1e-12 ? 0 : Math.max(1, v0B / (1 - occB.finished));
+    const timeOffset = discardFirst || occB.restarted === 0 ? 0 : Math.max(1, v0B / occB.restarted);
     for (let s = 0; s < graph.numStates; s++) {
       totalVisits[s] = occB.visits[s] + whiteBases * occW.visits[s];
       totalTime[s] = occB.time[s] + whiteBases * (occW.time[s] + timeOffset * occW.visits[s]);
