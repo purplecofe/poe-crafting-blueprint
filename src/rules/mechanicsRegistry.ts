@@ -18,8 +18,6 @@ export const STEP_IDS = [
   'NEW_BASE_TRANSMUTE',
   'AUGMENT',
   'REGAL',
-  'OMEN_SINISTRAL_CORONATION_REGAL',
-  'OMEN_DEXTRAL_CORONATION_REGAL',
   'EXALT',
   'OMEN_SINISTRAL_EXALT',
   'OMEN_DEXTRAL_EXALT',
@@ -66,8 +64,6 @@ export const TIERED_ACTION_BASES = {
   NEW_BASE_TRANSMUTE: 'transmute',
   AUGMENT: 'augment',
   REGAL: 'regal',
-  OMEN_SINISTRAL_CORONATION_REGAL: 'regal',
-  OMEN_DEXTRAL_CORONATION_REGAL: 'regal',
   EXALT: 'exalt',
   OMEN_SINISTRAL_EXALT: 'exalt',
   OMEN_DEXTRAL_EXALT: 'exalt',
@@ -146,8 +142,6 @@ export const CURRENCY_TOGGLES: readonly CurrencyToggleItem[] = [
   { id: 'chaos', group: 'orbs', name: 'Chaos Orb', nameZh: '混沌石', iconPath: ICON.chaos },
   { id: 'annul', group: 'orbs', name: 'Orb of Annulment', nameZh: '無效石', iconPath: ICON.annul },
   { id: 'fracture', group: 'orbs', name: 'Fracturing Orb', nameZh: '破裂石', iconPath: ICON.fracture },
-  { id: 'omen_sinistral_coronation', group: 'omens', name: 'Omen of Sinistral Coronation', nameZh: '左旋加冕之兆', iconPath: ICON.omen_sinistral_coronation },
-  { id: 'omen_dextral_coronation', group: 'omens', name: 'Omen of Dextral Coronation', nameZh: '右旋加冕之兆', iconPath: ICON.omen_dextral_coronation },
   { id: 'omen_greater_exalt', group: 'omens', name: 'Omen of Greater Exaltation', nameZh: '大幅提升之兆', iconPath: ICON.omen_greater_exalt },
   { id: 'omen_sinistral_exalt', group: 'omens', name: 'Omen of Sinistral Exaltation', nameZh: '左旋提升之兆', iconPath: ICON.omen_sinistral_exalt },
   { id: 'omen_dextral_exalt', group: 'omens', name: 'Omen of Dextral Exaltation', nameZh: '右旋提升之兆', iconPath: ICON.omen_dextral_exalt },
@@ -282,14 +276,6 @@ const STATIC_ACTIONS: Readonly<Record<string, Omit<ActionMeta, 'key'>>> = {
   REGAL: {
     labelZh: '富豪石（魔法 → 稀有）',
     ruleSummary: '使用 [富豪石] 將魔法裝備升級為稀有裝備，並依空位隨機附加 1 條新詞綴。',
-  },
-  OMEN_SINISTRAL_CORONATION_REGAL: {
-    labelZh: '左旋加冕之兆 + 富豪石',
-    ruleSummary: '啟動 [左旋加冕之兆] 後點 [富豪石]，保證這次只附加前綴。',
-  },
-  OMEN_DEXTRAL_CORONATION_REGAL: {
-    labelZh: '右旋加冕之兆 + 富豪石',
-    ruleSummary: '啟動 [右旋加冕之兆] 後點 [富豪石]，保證這次只附加後綴。',
   },
   EXALT: {
     labelZh: '崇高石（隨機 +1 詞）',

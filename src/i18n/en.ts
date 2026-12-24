@@ -18,8 +18,6 @@ const steps: Readonly<Record<StepId, readonly [name: string, why: string]>> = {
   NEW_BASE_TRANSMUTE: ['Transmute a base', 'Gives a white base one random modifier. What you get decides the next move.'],
   AUGMENT: ['Augment', 'Adds one more modifier to a Magic item, on a side that still has room.'],
   REGAL: ['Regal', 'Turns the Magic item Rare. It keeps its modifiers and gains a random one.'],
-  OMEN_SINISTRAL_CORONATION_REGAL: ['Regal a prefix', 'The omen makes sure this Regal Orb adds a prefix.'],
-  OMEN_DEXTRAL_CORONATION_REGAL: ['Regal a suffix', 'The omen makes sure this Regal Orb adds a suffix.'],
   EXALT: ['Exalt', 'Adds one random modifier, prefix or suffix.'],
   OMEN_SINISTRAL_EXALT: ['Exalt a prefix', 'The omen makes sure this adds a prefix.'],
   OMEN_DEXTRAL_EXALT: ['Exalt a suffix', 'The omen makes sure this adds a suffix.'],
@@ -379,7 +377,7 @@ export const en: Messages = {
               },
               omens: {
                 kind: 'Omens',
-                items: 'Omen of Sinistral Coronation, Omen of Dextral Coronation, Omen of Sinistral Exaltation, Omen of Dextral Exaltation, Omen of Greater Exaltation, Omen of Sinistral Erasure, Omen of Dextral Erasure, Omen of Whittling, Omen of Sinistral Annulment, Omen of Dextral Annulment, Omen of Light, Omen of Sinistral Crystallisation, Omen of Dextral Crystallisation, Omen of Sinistral Necromancy, Omen of Dextral Necromancy, Omen of Abyssal Echoes, Omen of the Sovereign, Omen of the Liege, Omen of the Blackblooded',
+                items: 'Omen of Sinistral Exaltation, Omen of Dextral Exaltation, Omen of Greater Exaltation, Omen of Sinistral Erasure, Omen of Dextral Erasure, Omen of Whittling, Omen of Sinistral Annulment, Omen of Dextral Annulment, Omen of Light, Omen of Sinistral Crystallisation, Omen of Dextral Crystallisation, Omen of Sinistral Necromancy, Omen of Dextral Necromancy, Omen of Abyssal Echoes, Omen of the Sovereign, Omen of the Liege, Omen of the Blackblooded',
               },
               bones: {
                 kind: 'Abyssal bones',
@@ -468,7 +466,7 @@ export const en: Messages = {
         },
         otherCurrency: {
           what: 'Orb of Alchemy and some Omens',
-          why: 'An Orb of Alchemy gives four modifiers at once, and Omens like Catalysing Exaltation and Greater Annulment are not built in yet.',
+          why: 'An Orb of Alchemy gives four modifiers at once, and Omens like Catalysing Exaltation are not built in yet.',
           instead: 'Routes use other currency and supported Omens instead.',
         },
         liquids: {

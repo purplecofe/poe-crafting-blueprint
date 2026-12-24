@@ -1524,15 +1524,7 @@ export function enumerateActionsC(
   if (st.rarity === 1) {
     // An empty Magic item is worth no more than a new base, so only plan around ones that hold something.
     if ((c.total > 0 || !ctx.canRestart) && on('augment')) pushTieredAction('AUGMENT', (minLvl) => addAnyModOutcomes(st, 1, minLvl));
-    if (on('regal')) {
-      pushTieredAction('REGAL', (minLvl) => addAnyModOutcomes(st, 2, minLvl));
-      for (const [side, name, omen] of [
-        ['P', 'OMEN_SINISTRAL_CORONATION_REGAL', 'omen_sinistral_coronation'],
-        ['S', 'OMEN_DEXTRAL_CORONATION_REGAL', 'omen_dextral_coronation'],
-      ] as const) {
-        if (!full[side] && on(omen)) pushTieredAction(name, (minLvl) => rollSide(st, side, 2, minLvl));
-      }
-    }
+    if (on('regal')) pushTieredAction('REGAL', (minLvl) => addAnyModOutcomes(st, 2, minLvl));
     if (profile.allowEssences && st.craftedId === -1) {
       for (const t of targets) {
         // Perfect essences only work on Rare items.

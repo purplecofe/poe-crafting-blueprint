@@ -71,8 +71,6 @@ const ACTION_CODES: Readonly<Record<StepId | 'RESTART' | 'GOAL', number>> = {
   DESECRATE_DEXTRAL: 21,
   DESECRATE_DEXTRAL_ECHOES: 22,
   ESSENCE_PERFECT: 23,
-  OMEN_SINISTRAL_CORONATION_REGAL: 24,
-  OMEN_DEXTRAL_CORONATION_REGAL: 25,
   DESECRATE_SINISTRAL_LICH: 26,
   DESECRATE_DEXTRAL_LICH: 27,
   DESECRATE_SINISTRAL_LICH_ECHOES: 28,
@@ -811,8 +809,6 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
         case 20: runDesecrate(0, 1, arg); break;
         case 21: runDesecrate(1, 0, arg); break;
         case 22: runDesecrate(1, 1, arg); break;
-        case 24: rarity = 2; addRandom(0, minLvl); break;
-        case 25: rarity = 2; addRandom(1, minLvl); break;
         case 26: runDesecrate(0, 0, arg, true); break;
         case 27: runDesecrate(1, 0, arg, true); break;
         case 28: runDesecrate(0, 1, arg, true); break;
