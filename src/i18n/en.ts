@@ -189,6 +189,7 @@ export const en: Messages = {
   unsolvable: 'No route found',
   averageUses: (n) => `${count(n, 'use')} on average`,
   solved: (uses, bases) => `Takes *${uses}* currency ${noun(uses, 'use')} and *${bases}* white ${noun(bases, 'base')} on average`,
+  solvedMagicOnly: (uses) => `From this Magic item, takes *${uses}* currency ${noun(uses, 'use')} on average`,
   solvedMagicNoWhite: (uses, saved) =>
     `From this Magic item, takes *${uses}* currency ${noun(uses, 'use')} on average, saving *${saved}* over a white base`,
   solvedMagicWithWhite: (uses, saved, bases) =>

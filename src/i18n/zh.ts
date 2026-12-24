@@ -212,6 +212,7 @@ export const zh = {
   unsolvable: '算不出做法',
   averageUses: (n: string) => `平均 ${n} 手`,
   solved: (uses: string, bases: string, unit: string) => `平均 *${uses}* 手做成，用掉 *${bases}* ${unit}白底`,
+  solvedMagicOnly: (uses: string) => `從這件藍裝平均 *${uses}* 手做成`,
   solvedMagicNoWhite: (uses: string, saved: string) => `從這件藍裝平均 *${uses}* 手做成，比白底省 *${saved}* 手`,
   solvedMagicWithWhite: (uses: string, saved: string, bases: string, unit: string) =>
     `從這件藍裝平均 *${uses}* 手做成，比白底省 *${saved}* 手，做壞平均補 *${bases}* ${unit}白底`,

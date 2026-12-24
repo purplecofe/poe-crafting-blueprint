@@ -1,14 +1,18 @@
 import { describe, expect, it } from 'vitest';
+import { resolveWeaponPool } from '../src/data/loader';
 import {
   ALL_MECHANISMS_ENABLED,
   type CraftingGoal,
   type CraftingTargetSpec,
   type MagicStartSpec,
 } from '../src/data/types';
+import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
 import { WORDS } from '../src/i18n';
+import { resolveGoalContext } from '../src/rules/transitionEngine';
+import { buildMdpGraph } from '../src/solver/mdpGraph';
 import { runConcreteMonteCarlo } from '../src/solver/monteCarlo';
 import { actionMaterials, extractRouteMap, type RouteMap } from '../src/solver/routeMap';
-import { JUNK_HEAVY_GOALS, SHIFTED_LIMIT_GOALS, solveGoal, TEST_GOALS, TIMELOST_RUBY, TIMELOST_RUBY_TARGETS, type GoalFixture } from './fixtures';
+import { dataset, JUNK_HEAVY_GOALS, SHIFTED_LIMIT_GOALS, solveGoal, TEST_GOALS, TIMELOST_RUBY, TIMELOST_RUBY_TARGETS, type GoalFixture } from './fixtures';
 
 const t = (group: string, side: 'P' | 'S', minReq: number): CraftingTargetSpec => ({
   id: group, label: group, side, group, minReq, isDesecrated: false, isEssenceOnly: group.startsWith('essence:'),
@@ -211,7 +215,17 @@ describe('Concrete items never get stuck on the solved policy', () => {
     readonly name: string;
     readonly fixture: GoalFixture;
     readonly magicStart: MagicStartSpec;
+    readonly off?: readonly string[];
   }[] = [
+    {
+      name: 'magic start without Transmutation, so no new base',
+      fixture: { ...TEST_GOALS[0], targets: TEST_GOALS[0].targets.slice(0, 2) },
+      magicStart: {
+        prefixModId: 'LocalIncreasedPhysicalDamagePercent7',
+        suffixModId: 'LocalIncreasedCriticalStrikeChance1',
+      },
+      off: ['transmute'],
+    },
     {
       name: 'magic start (white fallback): phys_bow_4 2T',
       fixture: TEST_GOALS[0],
@@ -231,7 +245,7 @@ describe('Concrete items never get stuck on the solved policy', () => {
   ];
   for (const mcCase of magicStuck) {
     it(mcCase.name, () => {
-      const { ctx, graph, sol } = solveGoal({ ...mcCase.fixture, magicStart: mcCase.magicStart });
+      const { ctx, graph, sol } = solveGoal({ ...mcCase.fixture, magicStart: mcCase.magicStart, disabledCurrencies: mcCase.off });
       const mc = runConcreteMonteCarlo(ctx, graph, sol.policyNames, sol.stepV[graph.startId], { trials: 5000 });
       expect(mc.timeoutCount).toBe(0);
       expect(mc.missingPolicyHits).toBe(0);
@@ -268,6 +282,25 @@ describe('Magic-item starting route maps', () => {
       expect((after + 1) / s.remaining).toBeCloseTo(1, 2);
     }
   };
+
+  it('never sends a Magic item back to a white base when Transmutation is off', () => {
+    const magicStart = { prefixModId: 'LocalIncreasedPhysicalDamagePercent7', suffixModId: 'LocalIncreasedCriticalStrikeChance1' };
+    const fixture = { ...physBow4, targets: physBow4.targets.slice(0, 2), disabledCurrencies: ['transmute'] };
+    const { graph, sol, map } = solveMagicRoute(fixture, magicStart);
+    expect(sol.converged).toBe(true);
+    expect(graph.actionsByState.flat().some((a) => a.isRestart)).toBe(false);
+    expect(map.magic).toEqual({ whiteSteps: Infinity, discardFirst: false });
+    expect(map.bases).toBe(0);
+    expect(map.steps.flatMap((s) => s.situations.flatMap((x) => x.outcomes)).some((o) => o.kind === 'restart')).toBe(false);
+    assertBellmanAndUses(map);
+    // Being able to replace the item can only help.
+    const free = solveMagicRoute({ ...fixture, disabledCurrencies: [] }, magicStart).map;
+    expect(map.expectedSteps).toBeGreaterThanOrEqual(free.expectedSteps * 0.999);
+    // With no way to undo a bad modifier, nothing is certain to work.
+    const goal = { ...fixture, magicStart, disabledCurrencies: ['transmute', 'annul', 'chaos'], enabledMechanisms: ALL_MECHANISMS_ENABLED, restartPenalty: 0 };
+    const doomed = buildMdpGraph(resolveGoalContext(resolveWeaponPool(dataset, goal.baseId, goal.ilvl, DEFAULT_COMMUNITY_OVERLAY), goal));
+    expect(doomed.isGoal.includes(1)).toBe(false);
+  });
 
   it('phys_bow_4 2T magic start (white fallback) starts from the magic item and beats white bases', () => {
     const { map } = solveMagicRoute(physBow4, {

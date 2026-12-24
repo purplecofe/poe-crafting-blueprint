@@ -116,11 +116,23 @@ function breakClosedPolicyCycles(graph: MdpGraph, policy: Int32Array): void {
     }
   }
   floodBack(rev, queue, tail, reached);
+  let stuck: number[] = [];
   for (let s = 0; s < n; s++) {
-    if (!reached[s]) {
-      const rIdx = graph.actionsByState[s].findIndex((a) => a.isRestart);
-      if (rIdx >= 0) policy[s] = rIdx;
-    }
+    if (reached[s]) continue;
+    const rIdx = graph.actionsByState[s].findIndex((a) => a.isRestart);
+    if (rIdx >= 0) policy[s] = rIdx;
+    else stuck.push(s);
+  }
+  // An item that cannot be replaced has no restart: lead it out through any action that can reach a state with a way out.
+  for (let before = -1; stuck.length !== before; ) {
+    before = stuck.length;
+    stuck = stuck.filter((s) => {
+      const out = graph.actionsByState[s].findIndex((a) => a.targets.some((t) => reached[t]));
+      if (out < 0) return true;
+      policy[s] = out;
+      reached[s] = 1;
+      return false;
+    });
   }
 }
 
