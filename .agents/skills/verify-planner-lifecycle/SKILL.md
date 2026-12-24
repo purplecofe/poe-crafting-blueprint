@@ -29,12 +29,12 @@ This skill checks the asynchronous interaction between the React planner UI and 
 - `src/App.tsx` for `UndoHistory` — the 300 ms `replaceState` effect on `link`, `onReset`, `onPaste`, `undo`, `App` `go`, `canUndo`, and the `popstate` listener
 - `src/solver/solver.worker.ts` — `self.onmessage` (`SOLVE` → `SOLVED` / `ERROR`)
 - `src/ui/nodes.tsx` — `Outcome` `onGo` click handler while `.kids.route.stale` is rendered
-- **Last confirmed sync commit:** `2a7cb160e6c849c48cc823e7af165c899ffb8d88`. Use a commit on `master`: PRs are squash-merged, so branch commits are missing from other clones.
+- **Last confirmed sync commit:** `1cb892c7c9e1941e63090bc0b03fa59a9d3dffe9`. Use a commit on `master`: PRs are squash-merged, so branch commits are missing from other clones.
 
 Before trusting a run, check whether covered files moved after the sync commit:
 
 ```sh
-git diff 2a7cb160e6c849c48cc823e7af165c899ffb8d88 -- src/App.tsx src/solver/solver.worker.ts src/ui/nodes.tsx
+git diff 1cb892c7c9e1941e63090bc0b03fa59a9d3dffe9 -- src/App.tsx src/solver/solver.worker.ts src/ui/nodes.tsx
 ```
 
 Move the sync commit forward **only** after confirming `PlannerLifecycle.tla` still matches the changed code and re-running the check.

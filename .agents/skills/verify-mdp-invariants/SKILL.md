@@ -18,7 +18,7 @@ This skill checks the real production TypeScript code (`buildMdpGraph` and `solv
 - `src/solver/howardSolver.ts` — `solveMdp`, `actionQValue`, `breakClosedPolicyCycles`, `stepV`
 - `src/solver/solver.worker.ts` — only the `unreachable` guard before `solveMdp`, which the check repeats
 - `src/rules/transitionEngine.ts` — `resolveGoalContext` (including `magicStart` and `getDesUnveilDist`), `classifyMagicMod`, `enumerateActionsC` (including Forgemarks, Bloodmarks and `disabledCurrencies`), `stateKeyC`, `isGoalStateC`
-- **Last confirmed sync commit:** `2a7cb160e6c849c48cc823e7af165c899ffb8d88`. Use a commit on `master`: PRs are squash-merged, so branch commits are missing from other clones.
+- **Last confirmed sync commit:** `1cb892c7c9e1941e63090bc0b03fa59a9d3dffe9`. Use a commit on `master`: PRs are squash-merged, so branch commits are missing from other clones.
 
 Move the sync commit forward **only** after confirming the invariants above still match the changed code and running the check command cleanly.
 

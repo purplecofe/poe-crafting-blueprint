@@ -79,6 +79,46 @@ describe('plan links', () => {
     expect(planFromHash(data, planToHash(oneVialOff, kinds))).toEqual({ plan: oneVialOff, note: null });
   });
 
+  it('ignores retired coronation omens in legacy shared links, including inverted groups', () => {
+    const base = data.bases.find((b) => b.id.endsWith(BOW))!;
+    const kinds = kindsOf(base.id, 82);
+
+    const onlyRetired = planFromHash(data, `#base=Items/${BOW}&ilvl=82&off=omen_sinistral_coronation,omen_dextral_coronation`);
+    expect(onlyRetired.note).toBeNull();
+    expect(onlyRetired.plan.mechs.omens).toBe(true);
+    expect(onlyRetired.plan.disabled).toBeUndefined();
+    expect(planToHash(onlyRetired.plan, kinds)).not.toContain('off=');
+
+    const mixedWithActive = planFromHash(data, `#base=Items/${BOW}&ilvl=82&off=omen_sinistral_coronation,chaos`);
+    expect(mixedWithActive.note).toBeNull();
+    expect(mixedWithActive.plan.mechs.omens).toBe(true);
+    expect(mixedWithActive.plan.disabled).toEqual(['chaos']);
+    const mixedHash = planToHash(mixedWithActive.plan, kinds);
+    expect(mixedHash).toContain('off=chaos');
+    expect(mixedHash).not.toContain('coronation');
+
+    const invertedRetiredOnly = planFromHash(
+      data,
+      `#base=Items/${BOW}&ilvl=82&off=omens,+omen_sinistral_coronation,+omen_dextral_coronation`
+    );
+    expect(invertedRetiredOnly.note).toBeNull();
+    expect(invertedRetiredOnly.plan.mechs.omens).toBe(false);
+    expect(invertedRetiredOnly.plan.disabled).toBeUndefined();
+    const invertedRetiredHash = planToHash(invertedRetiredOnly.plan, kinds);
+    expect(invertedRetiredHash).toContain('off=omens');
+    expect(invertedRetiredHash).not.toContain('coronation');
+
+    const invertedMixed = planFromHash(
+      data,
+      `#base=Items/${BOW}&ilvl=82&off=omens,+omen_sinistral_coronation,+omen_whittling`
+    );
+    expect(invertedMixed.note).toBeNull();
+    expect(invertedMixed.plan.mechs.omens).toBe(true);
+    expect(invertedMixed.plan.disabled).toHaveLength(16);
+    expect(invertedMixed.plan.disabled).not.toContain('omen_whittling');
+    expect(planToHash(invertedMixed.plan, kinds)).toContain('off=omens,+omen_whittling');
+  });
+
   it('decodes legacy hashes without blue to magic: null and re-encodes identically', () => {
     const legacy = `#base=Items/${BOW}&ilvl=82&mods=LocalIncreasedPhysicalDamagePercent7`;
     const { plan, note } = planFromHash(data, legacy);
