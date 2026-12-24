@@ -430,24 +430,42 @@ describe('Layer B: Declarative action transition engine invariants', () => {
     expect(enumerateActionsC(fullP, ctxOff).some((a) => a.action.startsWith('DESECRATE_'))).toBe(false);
   });
 
-  it('supports Regal Coronation omens and restricts Lich Desecration omens to weapons and jewellery', () => {
+  it('upgrades Magic items to Rare 3P+3S limits on Regal and restricts Lich Desecration omens to weapons and jewellery', () => {
     const bowPreset = TEST_GOALS[2]; // endgame_bow_6 (target 2 is Ulaman prefix)
     const bowPool = resolveWeaponPool(dataset, bowPreset.baseId, 82, DEFAULT_COMMUNITY_OVERLAY);
     const bowCtx = resolveGoalContext(bowPool, { ...bowPreset, enabledMechanisms: ALL_MECHANISMS_ENABLED, restartPenalty: 0 });
     expect(bowCtx.targets[2].lich).toBe('ulaman');
 
     const magic1P: LevelCState = { rarity: 1, mask: 1, lowP: 0, highP: 0, lowS: 0, highS: 0, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 };
-    const magicActs = enumerateActionsC(magic1P, bowCtx).map((a) => a.action);
-    // Regal upgrades to Rare (3P+3S), so Sinistral Coronation is legal on a 1P Magic bow.
-    expect(magicActs).toContain('OMEN_SINISTRAL_CORONATION_REGAL');
-    expect(magicActs).toContain('OMEN_DEXTRAL_CORONATION_REGAL');
-    const cor1P = enumerateActionsC(magic1P, bowCtx).find((a) => a.action === 'OMEN_SINISTRAL_CORONATION_REGAL');
-    expect(cor1P!.transitions.every((t) => t.state.rarity === 2 && t.state.lowS + t.state.highS === 0)).toBe(true);
+    const magic1PActs = enumerateActionsC(magic1P, bowCtx);
+    const magicActs = magic1PActs.map((a) => a.action);
+    expect(magicActs).toContain('AUGMENT');
+    expect(magicActs).toContain('REGAL');
+    const augment1P = magic1PActs.find((a) => a.action === 'AUGMENT')!;
+    expect(augment1P.transitions.reduce((s, t) => s + t.prob, 0)).toBeCloseTo(1, 6);
+    expect(
+      augment1P.transitions.every(
+        (t) =>
+          t.state.rarity === 1 &&
+          t.state.lowP + t.state.highP === 0 &&
+          (t.state.mask & ~1) === (t.state.mask & 0b111000) &&
+          (t.state.lowS + t.state.highS > 0 || (t.state.mask & 0b111000) !== 0)
+      )
+    ).toBe(true);
+
+    // Regal upgrades to Rare (3P+3S), so a 1P Magic bow can roll either a 2nd prefix or a suffix.
+    const regal1P = magic1PActs.find((a) => a.action === 'REGAL')!;
+    expect(regal1P.transitions.reduce((s, t) => s + t.prob, 0)).toBeCloseTo(1, 6);
+    expect(regal1P.transitions.every((t) => t.state.rarity === 2)).toBe(true);
+    expect(regal1P.transitions.some((t) => t.state.lowP + t.state.highP > 0 || (t.state.mask & 0b110) !== 0)).toBe(true);
+    expect(regal1P.transitions.some((t) => t.state.lowS + t.state.highS > 0 || (t.state.mask & 0b111000) !== 0)).toBe(true);
 
     const magicEmpty: LevelCState = { rarity: 1, mask: 0, lowP: 0, highP: 0, lowS: 0, highS: 0, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 };
-    const corSin = enumerateActionsC(magicEmpty, bowCtx).find((a) => a.action === 'OMEN_SINISTRAL_CORONATION_REGAL');
-    expect(corSin).toBeDefined();
-    expect(corSin!.transitions.every((t) => t.state.rarity === 2 && t.state.lowS + t.state.highS === 0)).toBe(true);
+    const emptyActs = enumerateActionsC(magicEmpty, bowCtx);
+    expect(emptyActs.some((a) => a.action === 'AUGMENT')).toBe(false);
+    const regalEmpty = emptyActs.find((a) => a.action === 'REGAL')!;
+    expect(regalEmpty.transitions.reduce((s, t) => s + t.prob, 0)).toBeCloseTo(1, 6);
+    expect(regalEmpty.transitions.every((t) => t.state.rarity === 2)).toBe(true);
 
     const rare: LevelCState = { rarity: 2, mask: 1, lowP: 0, highP: 1, lowS: 1, highS: 0, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 };
     expect(enumerateActionsC(rare, bowCtx).some((a) => a.action === 'DESECRATE_SINISTRAL_LICH:2')).toBe(true);
@@ -1101,7 +1119,7 @@ describe('Omen of Greater Exaltation (B3) and per-currency toggles', () => {
     expect(suffixFull).not.toContain('DESECRATE_SINISTRAL_ECHOES:1');
   });
 
-  it('gates coronation and Lich omens, Forgemarks and Bloodvials one by one', () => {
+  it('gates individual Magic and Rare omens, Forgemarks and Bloodvials one by one', () => {
     const bowPool = resolveWeaponPool(dataset, BOW, 82, DEFAULT_COMMUNITY_OVERLAY);
     const actionsOf = (disabledCurrencies: readonly string[], rarity: 1 | 2) => {
       const ctx = resolveGoalContext(bowPool, {
@@ -1124,7 +1142,7 @@ describe('Omen of Greater Exaltation (B3) and per-currency toggles', () => {
     const has = (actions: readonly string[], start: string) => actions.some((a) => a.startsWith(start));
 
     for (const [id, rarity, action] of [
-      ['omen_sinistral_coronation', 1, 'OMEN_SINISTRAL_CORONATION_REGAL'],
+      ['omen_dextral_annul', 1, 'OMEN_DEXTRAL_ANNUL'],
       ['omen_sovereign', 2, 'DESECRATE_SINISTRAL_LICH'],
       ['bloodvial_of_komaki', 2, 'BLOODMARK'],
       ['sovereign_iron', 2, 'FORGEMARK_S_PERFECT'],

@@ -132,8 +132,6 @@ const SINISTRAL_EXALT = omen('Sinistral Exaltation', '左旋提升', ICON.omen_s
 const DEXTRAL_EXALT = omen('Dextral Exaltation', '右旋提升', ICON.omen_dextral_exalt);
 const GREATER_EXALT = omen('Greater Exaltation', '大幅提升', ICON.omen_greater_exalt);
 const OMEN: Readonly<Partial<Record<StepId, readonly RouteMaterial[]>>> = {
-  OMEN_SINISTRAL_CORONATION_REGAL: [omen('Sinistral Coronation', '左旋加冕', ICON.omen_sinistral_coronation)],
-  OMEN_DEXTRAL_CORONATION_REGAL: [omen('Dextral Coronation', '右旋加冕', ICON.omen_dextral_coronation)],
   OMEN_SINISTRAL_EXALT: [SINISTRAL_EXALT],
   OMEN_DEXTRAL_EXALT: [DEXTRAL_EXALT],
   OMEN_GREATER_EXALT: [GREATER_EXALT],

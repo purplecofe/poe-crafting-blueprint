@@ -37,8 +37,6 @@ export const CURRENCY_ICON_PATHS = {
   omen_dextral_cryst: 'Art/2DItems/Currency/Omens/OmenOnPerfectEssenceSuffix.webp',
   omen_sinistral_necromancy: 'Art/2DItems/Currency/Omens/OmenOnAbyssAddPrefixes.webp',
   omen_dextral_necromancy: 'Art/2DItems/Currency/Omens/OmenOnAbyssAddSuffixes.webp',
-  omen_sinistral_coronation: 'Art/2DItems/Currency/Omens/VoodooOmens1Red.webp',
-  omen_dextral_coronation: 'Art/2DItems/Currency/Omens/VoodooOmens2Red.webp',
   omen_sovereign: 'Art/2DItems/Currency/Omens/OmenOnAbyssGuarenteedLichTypeMod1.webp',
   omen_liege: 'Art/2DItems/Currency/Omens/OmenOnAbyssGuarenteedLichTypeMod2.webp',
   omen_blackblooded: 'Art/2DItems/Currency/Omens/OmenOnAbyssGuarenteedLichTypeMod3.webp',
