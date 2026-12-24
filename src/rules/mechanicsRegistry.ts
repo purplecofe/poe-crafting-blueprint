@@ -14,9 +14,14 @@ export const STEP_IDS = [
   'NEW_BASE_TRANSMUTE',
   'AUGMENT',
   'REGAL',
+  'OMEN_SINISTRAL_CORONATION_REGAL',
+  'OMEN_DEXTRAL_CORONATION_REGAL',
   'EXALT',
   'OMEN_SINISTRAL_EXALT',
   'OMEN_DEXTRAL_EXALT',
+  'OMEN_GREATER_EXALT',
+  'OMEN_SINISTRAL_GREATER_EXALT',
+  'OMEN_DEXTRAL_GREATER_EXALT',
   'CHAOS',
   'OMEN_SINISTRAL_ERASURE_CHAOS',
   'OMEN_DEXTRAL_ERASURE_CHAOS',
@@ -26,6 +31,9 @@ export const STEP_IDS = [
   'OMEN_DEXTRAL_ANNUL',
   'OMEN_LIGHT_ANNUL',
   'FRACTURE',
+  'FORGEMARK_P',
+  'FORGEMARK_S',
+  'BLOODMARK',
   'ESSENCE_REGAL',
   'ESSENCE_PERFECT',
   'ESSENCE_SINISTRAL_CRYST',
@@ -34,6 +42,10 @@ export const STEP_IDS = [
   'DESECRATE_DEXTRAL',
   'DESECRATE_SINISTRAL_ECHOES',
   'DESECRATE_DEXTRAL_ECHOES',
+  'DESECRATE_SINISTRAL_LICH',
+  'DESECRATE_DEXTRAL_LICH',
+  'DESECRATE_SINISTRAL_LICH_ECHOES',
+  'DESECRATE_DEXTRAL_LICH_ECHOES',
 ] as const;
 export type StepId = (typeof STEP_IDS)[number];
 
@@ -50,13 +62,20 @@ export const TIERED_ACTION_BASES = {
   NEW_BASE_TRANSMUTE: 'transmute',
   AUGMENT: 'augment',
   REGAL: 'regal',
+  OMEN_SINISTRAL_CORONATION_REGAL: 'regal',
+  OMEN_DEXTRAL_CORONATION_REGAL: 'regal',
   EXALT: 'exalt',
   OMEN_SINISTRAL_EXALT: 'exalt',
   OMEN_DEXTRAL_EXALT: 'exalt',
+  OMEN_GREATER_EXALT: 'exalt',
+  OMEN_SINISTRAL_GREATER_EXALT: 'exalt',
+  OMEN_DEXTRAL_GREATER_EXALT: 'exalt',
   CHAOS: 'chaos',
   OMEN_SINISTRAL_ERASURE_CHAOS: 'chaos',
   OMEN_DEXTRAL_ERASURE_CHAOS: 'chaos',
   OMEN_WHITTLING_CHAOS: 'chaos',
+  FORGEMARK_P: 'forgemark',
+  FORGEMARK_S: 'forgemark',
 } as const satisfies Partial<Record<StepId, OrbFamily>>;
 export type TieredStep = keyof typeof TIERED_ACTION_BASES;
 const isTiered = (step: string): step is TieredStep => Object.hasOwn(TIERED_ACTION_BASES, step);
@@ -130,6 +149,14 @@ const STATIC_ACTIONS: Readonly<Record<string, Omit<ActionMeta, 'key'>>> = {
     labelZh: '富豪石（魔法 → 稀有）',
     ruleSummary: '使用 [富豪石] 將魔法裝備升級為稀有裝備，並依空位隨機附加 1 條新詞綴。',
   },
+  OMEN_SINISTRAL_CORONATION_REGAL: {
+    labelZh: '左旋加冕之兆 + 富豪石',
+    ruleSummary: '啟動 [左旋加冕之兆] 後點 [富豪石]，保證這次只附加前綴。',
+  },
+  OMEN_DEXTRAL_CORONATION_REGAL: {
+    labelZh: '右旋加冕之兆 + 富豪石',
+    ruleSummary: '啟動 [右旋加冕之兆] 後點 [富豪石]，保證這次只附加後綴。',
+  },
   EXALT: {
     labelZh: '崇高石（隨機 +1 詞）',
     ruleSummary: '對未滿 6 詞的稀有裝備使用 [崇高石]，隨機附加 1 條前綴或後綴。',
@@ -141,6 +168,18 @@ const STATIC_ACTIONS: Readonly<Record<string, Omit<ActionMeta, 'key'>>> = {
   OMEN_DEXTRAL_EXALT: {
     labelZh: '右旋提升之兆 + 崇高石',
     ruleSummary: '啟動 [右旋提升之兆] 後點 [崇高石]，保證這次只附加後綴。',
+  },
+  OMEN_GREATER_EXALT: {
+    labelZh: '大幅提升之兆 + 崇高石',
+    ruleSummary: '啟動 [大幅提升之兆] 後點 [崇高石]，一次隨機附加 2 條前綴或後綴。',
+  },
+  OMEN_SINISTRAL_GREATER_EXALT: {
+    labelZh: '左旋＋大幅提升之兆 + 崇高石',
+    ruleSummary: '同時啟動 [左旋提升之兆] 與 [大幅提升之兆] 後點 [崇高石]，保證一次附加 2 條前綴。',
+  },
+  OMEN_DEXTRAL_GREATER_EXALT: {
+    labelZh: '右旋＋大幅提升之兆 + 崇高石',
+    ruleSummary: '同時啟動 [右旋提升之兆] 與 [大幅提升之兆] 後點 [崇高石]，保證一次附加 2 條後綴。',
   },
   CHAOS: {
     labelZh: '混沌石（隨機 1 換 1）',
@@ -178,6 +217,14 @@ const STATIC_ACTIONS: Readonly<Record<string, Omit<ActionMeta, 'key'>>> = {
     labelZh: '破裂石（永久鎖定 1 詞）',
     ruleSummary: '使用 [破裂石] 隨機永久鎖定 1 條詞綴，!若鎖到無用雜詞建議直接換新底子!。',
   },
+  FORGEMARK_P: {
+    labelZh: '熔爐標記（重鑄並鎖定前綴）',
+    ruleSummary: '犧牲 1 條未保留前綴雜詞，重鑄並永久鎖定 1 條新前綴（保留稀有度）。',
+  },
+  FORGEMARK_S: {
+    labelZh: '熔爐標記（重鑄並鎖定後綴）',
+    ruleSummary: '犧牲 1 條未保留後綴雜詞，重鑄並永久鎖定 1 條新後綴（保留稀有度）。',
+  },
 };
 
 export const TIER_PREFIX_ZH: Readonly<Record<CurrencyTier, string>> = {
@@ -198,6 +245,7 @@ export const ORB_BASE_EN: Readonly<Record<OrbFamily, string>> = {
   regal: 'Regal Orb',
   exalt: 'Exalted Orb',
   chaos: 'Chaos Orb',
+  forgemark: 'Forgemark',
 };
 
 export const ORB_BASE_ZH: Readonly<Record<OrbFamily, string>> = {
@@ -206,6 +254,7 @@ export const ORB_BASE_ZH: Readonly<Record<OrbFamily, string>> = {
   regal: '富豪石',
   exalt: '崇高石',
   chaos: '混沌石',
+  forgemark: '熔爐標記',
 };
 
 function withTierMeta(
@@ -249,6 +298,13 @@ export function describeAction(
   const essName = targetEssenceNames?.[targetIdx] ?? null;
   const essNameZh = getEssenceNameZh(essName);
 
+  if (step === 'BLOODMARK') {
+    return {
+      key: actionName,
+      labelZh: `血瓶標記（鎖定後綴）`,
+      ruleSummary: `犧牲 1 條未保留後綴雜詞，使用血瓶重鑄並永久鎖定 {${tLabel}}（保留稀有度）。`,
+    };
+  }
   if (step === 'ESSENCE_REGAL') {
     return {
       key: actionName,
@@ -274,7 +330,22 @@ export function describeAction(
   }
   if (step.startsWith('DESECRATE_')) {
     const bone = abyssBone.nameZh;
-    return step.endsWith('_ECHOES')
+    const isLich = step.includes('_LICH');
+    const isEcho = step.endsWith('_ECHOES');
+    if (isLich) {
+      return isEcho
+        ? {
+            key: actionName,
+            labelZh: `氏族之兆 + 深淵迴響之兆 + ${bone}`,
+            ruleSummary: `搭配氏族之兆、[深淵迴響之兆] 與 [${bone}] 進行 2 次三選一揭示${sideZh}，鎖定 {${tLabel}}。`,
+          }
+        : {
+            key: actionName,
+            labelZh: `氏族之兆 + ${bone}（深淵${sideZh}）`,
+            ruleSummary: `搭配氏族之兆與 [${bone}] 揭示深淵${sideZh}（首項必出該氏族），鎖定 {${tLabel}}。`,
+          };
+    }
+    return isEcho
       ? {
           key: actionName,
           labelZh: `深淵迴響之兆 + ${bone}`,

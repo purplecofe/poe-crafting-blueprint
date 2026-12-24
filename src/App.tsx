@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { CURRENCY_ICON_PATHS } from './data/assets';
 import { isoDateOf, parseWeaponDataset } from './data/loader';
 import {
+  BLOODVIALS,
   canStartFromMagic,
   CURRENCY_TIER_ORDER,
   getItemProfile,
@@ -13,6 +14,7 @@ import {
   type CraftingGoal,
   type CurrencyTier,
   type DefenceArchetype,
+  type ItemCategoryProfile,
   type MacroCategory,
   type MechanismId,
   type ResolvedMod,
@@ -45,11 +47,13 @@ const DEFENCE_ORDER: readonly DefenceArchetype[] = [
   'str_dex_int',
 ];
 
-/** Desecration is missing because its bone depends on the item. */
-const METHOD_ICONS: Readonly<Record<Exclude<MechanismId, 'desecration'>, string>> = {
-  essences: CURRENCY_ICON_PATHS.essence_haste,
-  omens: CURRENCY_ICON_PATHS.omen_sinistral_exalt,
-  fracture: CURRENCY_ICON_PATHS.fracture,
+const METHOD_ICON: Readonly<Record<MechanismId, (profile: ItemCategoryProfile) => string>> = {
+  essences: () => CURRENCY_ICON_PATHS.essence_haste,
+  omens: () => CURRENCY_ICON_PATHS.omen_sinistral_exalt,
+  fracture: () => CURRENCY_ICON_PATHS.fracture,
+  desecration: (p) => p.abyssBone.iconPath,
+  forgemark: (p) => (p.forgemark.perfect ?? p.forgemark.normal)!.iconPath,
+  bloodmark: (p) => BLOODVIALS[p.defaultBloodvial ?? 'komaki'].iconPath,
 };
 const FIRST_SHOWN = 3;
 const PASTE_KEYS = navigator.userAgent.includes('Mac') ? '⌘V' : 'Ctrl+V';
@@ -173,8 +177,11 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     if (clash?.code === 'sideFull') return m.sideFull(clash.side);
     if (clash?.code === 'sameGroup') return m.sameGroup(clash.other.label[locale]);
     if (clash?.code === 'oneAbyss') return m.oneAbyss;
+    if (clash?.code === 'oneEssence') return m.oneEssence;
+    if (clash?.code === 'oneBloodmark') return m.oneBloodmark;
     if (k.source === 'abyss' && !mechs.desecration) return m.methodOff('desecration');
     if (k.source === 'essence' && !mechs.essences) return m.methodOff('essences');
+    if (k.source === 'bloodmark' && !mechs.bloodmark) return m.methodOff('bloodmark');
     return null;
   };
   const noteText = (n: PlanNote): string => {
@@ -334,8 +341,12 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   const macroClasses = data.weaponClasses.filter(
     (c) => getItemProfile(c).macro === macro && data.bases.some((b) => b.itemClass === c)
   );
-  const canUse = (method: MechanismId) => method !== 'essences' || profile.allowEssences;
-  const off = OPTIONAL_MECHANISMS.filter((k) => !mechs[k] && canUse(k));
+  /** Why the item class cannot use a method. */
+  const unusable: Partial<Record<MechanismId, string>> = {
+    ...(!profile.allowEssences && { essences: m.noEssenceOnJewels }),
+    ...(!profile.allowBloodmark && { bloodmark: m.noBloodmarkOnJewels }),
+  };
+  const off = OPTIONAL_MECHANISMS.filter((k) => !mechs[k] && !unusable[k]);
 
   const sideBranch = (side: AffixSide) => {
     const maxSide = profile.rareLimits[side];
@@ -576,19 +587,19 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                     <div className="n panel limits">
                       <div>
                         {OPTIONAL_MECHANISMS.map((method) => {
-                          const disabled = !canUse(method);
-                          const shownIcon = method === 'desecration' ? profile.abyssBone.iconPath : METHOD_ICONS[method];
+                          const whyDisabled = unusable[method];
+                          const disabled = whyDisabled !== undefined;
                           return (
                             <button
                               key={method}
                               disabled={disabled}
-                              title={disabled ? m.noEssenceOnJewels : undefined}
+                              title={whyDisabled}
                               aria-pressed={disabled ? false : mechs[method]}
                               onClick={() => setMechs({ ...mechs, [method]: !mechs[method] })}
                             >
-                              <Img path={shownIcon} />
+                              <Img path={METHOD_ICON[method](profile)} />
                               {m.methods[method]}
-                              {disabled && <small>{m.noEssenceOnJewels}</small>}
+                              {disabled && <small>{whyDisabled}</small>}
                             </button>
                           );
                         })}

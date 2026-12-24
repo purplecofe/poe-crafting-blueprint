@@ -39,6 +39,41 @@ const NON_WEAPON_GOALS: readonly GoalFixture[] = [
     ilvl: 82,
     targets: TIMELOST_RUBY_TARGETS,
   },
+  {
+    id: 'bow_komaki_bloodmark_3',
+    title: '弓 科馬凱血瓶中毒 + 雙物理前綴',
+    description: '',
+    baseId: 'Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow7Endgame',
+    ilvl: 82,
+    targets: [
+      { id: 'phys_pct', label: '物理傷害 %', side: 'P', isDesecrated: false, group: 'LocalPhysicalDamagePercent', minReq: 60 },
+      { id: 'phys_flat', label: '物理點傷', side: 'P', isDesecrated: false, group: 'PhysicalDamage', minReq: 54 },
+      { id: 'poison', label: '擊中必中毒', side: 'S', isDesecrated: false, isBloodmarked: true, group: 'PoisonOnHit', modId: 'ConquerorsBowPoisonOnHit1', minReq: 65 },
+    ],
+  },
+  {
+    id: 'body_eldra_bloodmark_3',
+    title: '胸甲 不死皮革 + 艾爾德拉腐化血免疫',
+    description: '',
+    baseId: 'Metadata/Items/Armours/BodyArmours/FourBodyDexInt8Endgame',
+    ilvl: 82,
+    targets: [
+      { id: 'def', label: '閃避/護盾 %', side: 'P', isDesecrated: false, group: 'DefencesPercent', modIds: ['LocalIncreasedEvasionAndEnergyShield8', 'LocalIncreasedEvasionAndEnergyShield7'], minReq: 65 },
+      { id: 'life', label: '最大生命', side: 'P', isDesecrated: false, group: 'IncreasedLife', minReq: 64 },
+      { id: 'cb', label: '腐化之血免疫', side: 'S', isDesecrated: false, isBloodmarked: true, group: 'ImmuneToCorruptedBlood', modId: 'ConquerorsBodyArmourImmuneToCorruptedBlood1', minReq: 65 },
+    ],
+  },
+  {
+    id: 'amulet_rithva_bloodmark_2',
+    title: '項鍊 瑞瑟瓦戰吼等級 + 最大生命',
+    description: '',
+    baseId: 'Metadata/Items/Amulets/FourAmuletB1c',
+    ilvl: 82,
+    targets: [
+      { id: 'life', label: '最大生命', side: 'P', isDesecrated: false, group: 'IncreasedLife', minReq: 60 },
+      { id: 'warcry', label: '戰吼技能等級', side: 'S', isDesecrated: false, isBloodmarked: true, group: 'IncreaseSocketedGemLevel', modId: 'ConquerorsAmuletWarcrySkillLevels1', minReq: 65 },
+    ],
+  },
 ];
 
 describe('Layer C: Exact Howard MDP + 50,000-trial concrete MC backtests', () => {

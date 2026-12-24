@@ -39,18 +39,22 @@ export type OutcomeText =
   | { readonly type: 'lockedTarget'; readonly target: number }
   | { readonly type: 'lockedJunk'; readonly side: AffixSide }
   | { readonly type: 'gainedAndLost'; readonly gained: readonly number[]; readonly lost: readonly number[] }
+  | { readonly type: 'gainedAndBlocked'; readonly gained: readonly number[]; readonly blocked: readonly number[] }
   | {
       readonly type: 'gained';
-      readonly via: 'roll' | 'essence' | 'abyss';
+      readonly via: 'roll' | 'essence' | 'abyss' | 'forgemark' | 'bloodmark';
       readonly gained: readonly number[];
       readonly replaced: AffixSide | null;
+      readonly junk?: AffixSide;
     }
   | { readonly type: 'lostToBlocker'; readonly lost: readonly number[] }
-  | { readonly type: 'blocked' | 'unblocked'; readonly targets: readonly number[] }
+  | { readonly type: 'blocked'; readonly targets: readonly number[]; readonly junk?: AffixSide }
+  | { readonly type: 'unblocked'; readonly targets: readonly number[] }
   | { readonly type: 'lost'; readonly lost: readonly number[]; readonly added: AffixSide | null }
   | { readonly type: 'abyssMissed'; readonly blocks: number | null }
   | { readonly type: 'removedJunk'; readonly side: AffixSide | null }
   | { readonly type: 'swappedJunk'; readonly removed: AffixSide; readonly added: AffixSide }
+  | { readonly type: 'addedTwoJunk'; readonly p: number; readonly s: number }
   | { readonly type: 'addedJunk'; readonly side: AffixSide }
   | { readonly type: 'stillJunk' };
 
@@ -123,18 +127,31 @@ const omen = (name: string, nameZh: string, iconPath: string): RouteMaterial => 
   nameZh: `${nameZh}之兆`,
   iconPath,
 });
-const OMEN: Readonly<Partial<Record<StepId, RouteMaterial>>> = {
-  OMEN_SINISTRAL_EXALT: omen('Sinistral Exaltation', '左旋提升', ICON.omen_sinistral_exalt),
-  OMEN_DEXTRAL_EXALT: omen('Dextral Exaltation', '右旋提升', ICON.omen_dextral_exalt),
-  OMEN_SINISTRAL_ERASURE_CHAOS: omen('Sinistral Erasure', '左旋抹除', ICON.omen_sinistral_erasure),
-  OMEN_DEXTRAL_ERASURE_CHAOS: omen('Dextral Erasure', '右旋抹除', ICON.omen_dextral_erasure),
-  OMEN_WHITTLING_CHAOS: omen('Whittling', '削切', ICON.omen_whittling),
-  OMEN_SINISTRAL_ANNUL: omen('Sinistral Annulment', '左旋廢止', ICON.omen_sinistral_annul),
-  OMEN_DEXTRAL_ANNUL: omen('Dextral Annulment', '右旋廢止', ICON.omen_dextral_annul),
-  OMEN_LIGHT_ANNUL: omen('Light', '光明', ICON.omen_light),
-  ESSENCE_SINISTRAL_CRYST: omen('Sinistral Crystallisation', '左旋結晶', ICON.omen_sinistral_cryst),
-  ESSENCE_DEXTRAL_CRYST: omen('Dextral Crystallisation', '右旋結晶', ICON.omen_dextral_cryst),
+const SINISTRAL_EXALT = omen('Sinistral Exaltation', '左旋提升', ICON.omen_sinistral_exalt);
+const DEXTRAL_EXALT = omen('Dextral Exaltation', '右旋提升', ICON.omen_dextral_exalt);
+const GREATER_EXALT = omen('Greater Exaltation', '大幅提升', ICON.omen_greater_exalt);
+const OMEN: Readonly<Partial<Record<StepId, readonly RouteMaterial[]>>> = {
+  OMEN_SINISTRAL_CORONATION_REGAL: [omen('Sinistral Coronation', '左旋加冕', ICON.omen_sinistral_coronation)],
+  OMEN_DEXTRAL_CORONATION_REGAL: [omen('Dextral Coronation', '右旋加冕', ICON.omen_dextral_coronation)],
+  OMEN_SINISTRAL_EXALT: [SINISTRAL_EXALT],
+  OMEN_DEXTRAL_EXALT: [DEXTRAL_EXALT],
+  OMEN_GREATER_EXALT: [GREATER_EXALT],
+  OMEN_SINISTRAL_GREATER_EXALT: [SINISTRAL_EXALT, GREATER_EXALT],
+  OMEN_DEXTRAL_GREATER_EXALT: [DEXTRAL_EXALT, GREATER_EXALT],
+  OMEN_SINISTRAL_ERASURE_CHAOS: [omen('Sinistral Erasure', '左旋抹除', ICON.omen_sinistral_erasure)],
+  OMEN_DEXTRAL_ERASURE_CHAOS: [omen('Dextral Erasure', '右旋抹除', ICON.omen_dextral_erasure)],
+  OMEN_WHITTLING_CHAOS: [omen('Whittling', '削切', ICON.omen_whittling)],
+  OMEN_SINISTRAL_ANNUL: [omen('Sinistral Annulment', '左旋廢止', ICON.omen_sinistral_annul)],
+  OMEN_DEXTRAL_ANNUL: [omen('Dextral Annulment', '右旋廢止', ICON.omen_dextral_annul)],
+  OMEN_LIGHT_ANNUL: [omen('Light', '光明', ICON.omen_light)],
+  ESSENCE_SINISTRAL_CRYST: [omen('Sinistral Crystallisation', '左旋結晶', ICON.omen_sinistral_cryst)],
+  ESSENCE_DEXTRAL_CRYST: [omen('Dextral Crystallisation', '右旋結晶', ICON.omen_dextral_cryst)],
 };
+const LICH_OMEN = {
+  ulaman: omen('the Sovereign', '領主', ICON.omen_sovereign),
+  amanamu: omen('the Liege', '諸侯', ICON.omen_liege),
+  kurgal: omen('the Blackblooded', '黑血者', ICON.omen_blackblooded),
+} as const;
 const NECROMANCY = {
   P: omen('Sinistral Necromancy', '左旋死靈術', ICON.omen_sinistral_necromancy),
   S: omen('Dextral Necromancy', '右旋死靈術', ICON.omen_dextral_necromancy),
@@ -157,11 +174,18 @@ export function actionMaterials(
 ): readonly RouteMaterial[] {
   const base = stepOf(action);
   const { targetIdx, family, tier } = parseAction(action);
-  const omenUsed = OMEN[base];
-  const lead = omenUsed ? [omenUsed] : [];
+  const lead = OMEN[base] ?? [];
+  if (family === 'forgemark') {
+    const spec = ctx.profile.forgemark[tier];
+    return spec ? [{ name: spec.name, nameZh: spec.nameZh, iconPath: spec.iconPath }] : [];
+  }
   if (family) {
     const name = TIER_PREFIX_EN[tier] + ORB_BASE_EN[family];
     return [...lead, { name, nameZh: TIER_PREFIX_ZH[tier] + ORB_BASE_ZH[family], iconPath: ICON[family] }];
+  }
+  if (base === 'BLOODMARK') {
+    const vial = ctx.targets[targetIdx].bloodvial;
+    if (vial) return [{ name: vial.name, nameZh: vial.nameZh, iconPath: vial.iconPath }];
   }
   if (base === 'FRACTURE') return [{ name: 'Fracturing Orb', nameZh: '破裂石', iconPath: ICON.fracture }];
   if (base.endsWith('ANNUL')) return [...lead, ANNUL];
@@ -171,9 +195,14 @@ export function actionMaterials(
   }
   if (base.startsWith('DESECRATE')) {
     const c = getStateCountsC(st, ctx.targets);
+    const side = ctx.targets[targetIdx].side;
     const out: RouteMaterial[] = [];
-    // With both sides open the bone picks a side at random unless an omen fixes it.
-    if (c.p < ctx.maxP && c.s < ctx.maxS) out.push(NECROMANCY[ctx.targets[targetIdx].side]);
+    // Necromancy is needed unless the other side is the only full side forcing the bone onto `side`.
+    const sideFull = side === 'P' ? c.p >= ctx.maxP : c.s >= ctx.maxS;
+    const otherFull = side === 'P' ? c.s >= ctx.maxS : c.p >= ctx.maxP;
+    if (!otherFull || sideFull) out.push(NECROMANCY[side]);
+    const lich = base.includes('_LICH') ? ctx.targets[targetIdx].lich : null;
+    if (lich) out.push(LICH_OMEN[lich]);
     if (base.endsWith('ECHOES')) out.push(omen('Abyssal Echoes', '深淵迴響', ICON.omen_abyssal_echoes));
     const { name, nameZh, iconPath } = ctx.profile.abyssBone;
     out.push({ name, nameZh, iconPath });
@@ -219,8 +248,20 @@ function lowJunkHint(counts: readonly number[], ctx: ResolvedGoalContext): LowJu
   return { below: ctx.whittleRefReq, min: Math.min(...counts), max: Math.max(...counts) };
 }
 
-const lookOf = (st: LevelCState) =>
-  [st.rarity, st.mask, st.lowP + st.highP, st.lowS + st.highS, st.blk, fracJunkOf(st.fracId)?.side ?? st.fracId, st.desSlot].join('.');
+/** What the player can see of an item. Whether junk is low is left out; the hint covers it. */
+const lookOf = (st: LevelCState) => {
+  const abyss = desJunkOf(st.desSlot);
+  return [
+    st.rarity,
+    st.mask,
+    st.lowP + st.highP,
+    st.lowS + st.highS,
+    st.blk,
+    fracJunkOf(st.fracId)?.side ?? st.fracId,
+    abyss ? `${abyss.side}${abyss.jams}` : st.desSlot,
+    st.craftedId,
+  ].join('.');
+};
 
 function outcomeOf(
   base: StepId,
@@ -231,6 +272,11 @@ function outcomeOf(
   const targetsIn = (bits: number) => ctx.targets.filter((t) => bits & (1 << t.idx)).map((t) => t.idx);
   if (to.fracId === FRAC_DEAD) return { text: { type: 'lockedBlocker' }, tone: 'loss' };
   if (from.fracId === -1 && to.fracId !== -1) {
+    if (to.fracId < 100 && (base === 'FORGEMARK_P' || base === 'FORGEMARK_S' || base === 'BLOODMARK')) {
+      const via = base === 'BLOODMARK' ? 'bloodmark' : 'forgemark';
+      const replaced: AffixSide = base === 'FORGEMARK_P' ? 'P' : 'S';
+      return { text: { type: 'gained', via, gained: [to.fracId], replaced }, tone: 'good' };
+    }
     return to.fracId < 100
       ? { text: { type: 'lockedTarget', target: to.fracId }, tone: 'good' }
       : { text: { type: 'lockedJunk', side: fracJunkOf(to.fracId)?.side ?? 'S' }, tone: 'loss' };
@@ -243,17 +289,32 @@ function outcomeOf(
   const dS = to.lowS + to.highS - from.lowS - from.highS;
   const added = dP > 0 ? 'P' : dS > 0 ? 'S' : null;
   const removed = dP < 0 ? 'P' : dS < 0 ? 'S' : null;
+  const blockedTargets = jammed ? targetsIn(jammed) : [];
+  const plainP = Math.max(0, dP - blockedTargets.filter((i) => ctx.blockerSide[i] === 'P').length);
+  const plainS = Math.max(0, dS - blockedTargets.filter((i) => ctx.blockerSide[i] === 'S').length);
+  const extraJunk: AffixSide | null = plainP + plainS === 1 ? (plainP === 1 ? 'P' : 'S') : null;
   const isAbyss = base.startsWith('DESECRATE');
 
   if (gained && lost) {
     return { text: { type: 'gainedAndLost', gained: targetsIn(gained), lost: targetsIn(lost) }, tone: 'loss' };
   }
+  if (gained && jammed) {
+    return { text: { type: 'gainedAndBlocked', gained: targetsIn(gained), blocked: blockedTargets }, tone: 'neutral' };
+  }
   if (gained) {
     const via = base.startsWith('ESSENCE') ? 'essence' : isAbyss ? 'abyss' : 'roll';
-    return { text: { type: 'gained', via, gained: targetsIn(gained), replaced: removed }, tone: 'good' };
+    return {
+      text: { type: 'gained', via, gained: targetsIn(gained), replaced: removed, ...(extraJunk ? { junk: extraJunk } : {}) },
+      tone: 'good',
+    };
   }
   if (lost && jammed) return { text: { type: 'lostToBlocker', lost: targetsIn(lost) }, tone: 'loss' };
-  if (jammed) return { text: { type: 'blocked', targets: targetsIn(jammed) }, tone: 'loss' };
+  if (jammed) {
+    return {
+      text: { type: 'blocked', targets: blockedTargets, ...(extraJunk ? { junk: extraJunk } : {}) },
+      tone: 'loss',
+    };
+  }
   if (freed && !lost) return { text: { type: 'unblocked', targets: targetsIn(freed) }, tone: 'good' };
   if (lost) return { text: { type: 'lost', lost: targetsIn(lost), added }, tone: 'loss' };
   if (isAbyss) {
@@ -264,6 +325,7 @@ function outcomeOf(
   }
   if (base.endsWith('ANNUL')) return { text: { type: 'removedJunk', side: removed }, tone: 'good' };
   if (added && removed) return { text: { type: 'swappedJunk', removed, added }, tone: 'neutral' };
+  if (plainP + plainS === 2) return { text: { type: 'addedTwoJunk', p: plainP, s: plainS }, tone: 'neutral' };
   if (added) return { text: { type: 'addedJunk', side: added }, tone: 'neutral' };
   return { text: { type: 'stillJunk' }, tone: 'neutral' };
 }
