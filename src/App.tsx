@@ -505,6 +505,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     const uses = times(r.expectedSteps, m);
     if (!r.magic) return m.solved(uses, times(r.bases, m), profile.unitZh);
     if (r.magic.discardFirst) return m.solvedMagicDiscard(uses, times(r.bases, m), profile.unitZh);
+    if (r.magic.whiteSteps === Infinity) return m.solvedMagicOnly(uses);
     const saved = times(Math.max(0, r.magic.whiteSteps - r.expectedSteps), m);
     return r.bases > 1e-6
       ? m.solvedMagicWithWhite(uses, saved, times(r.bases, m), profile.unitZh)

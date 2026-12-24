@@ -107,6 +107,7 @@ export interface RouteStep {
 }
 
 export interface MagicRouteInfo {
+  /** Infinity when a white base cannot be used at all. */
   readonly whiteSteps: number;
   readonly discardFirst: boolean;
 }
@@ -488,12 +489,14 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = 
     magic = { whiteSteps: sol.stepV[0], discardFirst };
   } else {
     const occ = occupancyFrom(graph, sol, 0);
-    bases = 1 / occ.finished;
+    const ownItem = ctx.magicStart !== null;
+    bases = ownItem ? 0 : 1 / occ.finished;
+    const items = 1 / occ.finished;
     for (let s = 0; s < graph.numStates; s++) {
-      totalVisits[s] = occ.visits[s] * bases;
-      totalTime[s] = occ.time[s] * bases;
+      totalVisits[s] = occ.visits[s] * items;
+      totalTime[s] = occ.time[s] * items;
     }
-    magic = null;
+    magic = ownItem ? { whiteSteps: Infinity, discardFirst: false } : null;
   }
 
   // One situation = items that look alike to the player and share the best action.

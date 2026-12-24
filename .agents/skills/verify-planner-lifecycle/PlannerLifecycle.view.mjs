@@ -46,6 +46,7 @@ export function step(action, from, to) {
   if (action === "FireDebounceTimer") return "solver worker starts";
   if (action === "WorkerSolved") return "worker returns a route";
   if (action === "WorkerError") return "worker reports an error";
+  if (action === "SolveTimesOut") return "solving takes over 30 seconds";
   if (action === "StartFollow") return "you enter follow-along mode";
   if (action === "StopFollow") return "you exit follow-along mode";
   if (action === "SwitchLocale") {
