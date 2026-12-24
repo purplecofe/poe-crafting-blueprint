@@ -46,8 +46,8 @@ const ARMOUR_AND_SHIELD_CLASSES = [
 const GEAR_AND_JEWELRY_CLASSES = [...ARMOUR_AND_SHIELD_CLASSES, "Amulet", "Ring", "Belt"] as const;
 
 const RANGED_CLASSES: readonly string[] = ["Bow", "Crossbow", "TrapTool"];
-const ONE_HAND_MARTIAL_CLASSES: readonly string[] = ["One Hand Sword", "One Hand Axe", "One Hand Mace", "Spear", "Dagger", "Bow", "Flail"];
-const TWO_HAND_MARTIAL_CLASSES: readonly string[] = ["Two Hand Sword", "Two Hand Axe", "Two Hand Mace", "Warstaff", "Crossbow", "Talisman", "TrapTool"];
+const ONE_HAND_MARTIAL_CLASSES: readonly string[] = ["One Hand Sword", "One Hand Mace", "Spear", "Dagger", "Bow"];
+const TWO_HAND_MARTIAL_CLASSES: readonly string[] = ["Two Hand Sword", "Two Hand Mace", "Warstaff", "Crossbow", "Talisman", "TrapTool"];
 const MARTIAL_CLASSES = [...ONE_HAND_MARTIAL_CLASSES, ...TWO_HAND_MARTIAL_CLASSES];
 const MELEE_CLASSES = MARTIAL_CLASSES.filter((c) => !RANGED_CLASSES.includes(c));
 

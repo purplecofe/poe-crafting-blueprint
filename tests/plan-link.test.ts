@@ -127,23 +127,56 @@ describe('plan links', () => {
     expect(planToHash(plan, kindsOf(plan.base!.id, plan.ilvl))).toBe(legacy);
   });
 
-  it('round-trips full and partial magic-start plans', () => {
+  it('round-trips full, partial, legacy, and shifted magic-start plans', () => {
     const base = data.bases.find((b) => b.id.endsWith(BOW))!;
     const kinds = kindsOf(base.id, 82);
     const pMod = kinds.find((k) => k.source === 'roll' && k.side === 'P')!.tiers[0];
     const sMod = kinds.find((k) => k.source === 'roll' && k.side === 'S')!.tiers[0];
 
     const cases: readonly MagicPlan[] = [
-      { prefixId: pMod.id, suffixId: sMod.id },
-      { prefixId: pMod.id, suffixId: null },
-      { prefixId: null, suffixId: null },
+      { modIds: [pMod.id, sMod.id] },
+      { modIds: [pMod.id] },
     ];
     for (const magic of cases) {
       const plan: Plan = { ...DEFAULT_PLAN, base, ilvl: 82, magic };
       const hash = planToHash(plan, kinds);
-      expect(hash).toContain(`blue=${magic.prefixId ?? ''},${magic.suffixId ?? ''}`);
+      expect(hash).toContain(`blue=${magic.modIds.join(',')}`);
       expect(planFromHash(data, hash)).toEqual({ plan, note: null });
     }
+    expect(planToHash({ ...DEFAULT_PLAN, base, ilvl: 82, magic: { modIds: [] } }, kinds)).not.toContain('blue=');
+
+    // Legacy empty/partial blue= formats remain readable.
+    expect(planFromHash(data, `#base=Items/${BOW}&ilvl=82&blue=${pMod.id},${sMod.id}`).plan.magic).toEqual({ modIds: [pMod.id, sMod.id] });
+    expect(planFromHash(data, `#base=Items/${BOW}&ilvl=82&blue=${pMod.id},`).plan.magic).toEqual({ modIds: [pMod.id] });
+    expect(planFromHash(data, `#base=Items/${BOW}&ilvl=82&blue=,${sMod.id}`).plan.magic).toEqual({ modIds: [sMod.id] });
+    expect(planFromHash(data, `#base=Items/${BOW}&ilvl=82&blue=,`).plan.magic).toBeNull();
+
+    // Shifted Magic bases: Dusk Ring (2P0S), Penumbra Ring (3P0S), Twisted Amulet (0P1S), Absent Amulet (0P0S).
+    const pickDistinct = (itemId: string, side: 'P' | 'S', count: number) => {
+      const pool = resolveWeaponPool(data, itemId, 82, DEFAULT_COMMUNITY_OVERLAY);
+      const src = side === 'P' ? pool.prefixes : pool.suffixes;
+      const picked: (typeof src)[number][] = [];
+      for (const m of src) {
+        if (picked.every((x) => !x.groups.some((g) => m.groups.includes(g)))) picked.push(m);
+        if (picked.length === count) break;
+      }
+      return picked.map((m) => m.id);
+    };
+    for (const [suffix, side, count] of [
+      ['Items/Rings/FourRingLake1', 'P', 2],
+      ['Items/Rings/FourRingLake3', 'P', 3],
+      ['Items/Amulets/FourAmuletDelirium1', 'S', 1],
+    ] as const) {
+      const b = data.bases.find((x) => x.id === `Metadata/${suffix}`)!;
+      const ks = kindsOf(b.id, 82);
+      const modIds = pickDistinct(b.id, side, count);
+      const plan: Plan = { ...DEFAULT_PLAN, base: b, ilvl: 82, magic: { modIds } };
+      expect(planFromHash(data, planToHash(plan, ks))).toEqual({ plan, note: null });
+    }
+    const absent = data.bases.find((x) => x.name === 'Absent Amulet')!;
+    const absentRead = planFromHash(data, `#base=${absent.id.replace('Metadata/', '')}&ilvl=82&blue=${pickDistinct(absent.id, 'P', 1)[0]}`);
+    expect(absentRead.plan.magic).toBeNull();
+    expect(absentRead.note).toEqual({ code: 'affixesLost', count: 1 });
   });
 
   it('drops invalid, non-rollable, above-ilvl, and clashing magic mods with affixesLost', () => {
@@ -156,15 +189,15 @@ describe('plan links', () => {
     const validS30 = bowPool30.suffixes[0];
 
     const nonRoll = planFromHash(data, `#base=Items/${BOW}&ilvl=82&blue=${essenceMod.id},${abyssMod.id}`);
-    expect(nonRoll.plan.magic).toEqual({ prefixId: null, suffixId: null });
+    expect(nonRoll.plan.magic).toBeNull();
     expect(nonRoll.note).toEqual({ code: 'affixesLost', count: 2 });
 
     const aboveIlvl = planFromHash(data, `#base=Items/${BOW}&ilvl=30&blue=${highLevelP.id},${validS30.id}`);
-    expect(aboveIlvl.plan.magic).toEqual({ prefixId: null, suffixId: validS30.id });
+    expect(aboveIlvl.plan.magic).toEqual({ modIds: [validS30.id] });
     expect(aboveIlvl.note).toEqual({ code: 'affixesLost', count: 1 });
 
     const missingBoth = planFromHash(data, `#base=Items/${BOW}&ilvl=82&blue=NoSuchP,NoSuchS&salvage=1&keep=P`);
-    expect(missingBoth.plan.magic).toEqual({ prefixId: null, suffixId: null });
+    expect(missingBoth.plan.magic).toBeNull();
     expect(missingBoth.note).toEqual({ code: 'affixesLost', count: 2 });
 
     const jewel = data.bases.find((b) => b.id === `Metadata/${JEWEL_DEX}`)!;
@@ -183,7 +216,7 @@ describe('plan links', () => {
     }
     expect(foundClash).toBe(true);
     const clashed = planFromHash(data, `#base=${JEWEL_DEX}&ilvl=82&blue=${clashP.id},${clashS.id}`);
-    expect(clashed.plan.magic).toEqual({ prefixId: clashP.id, suffixId: null });
+    expect(clashed.plan.magic).toEqual({ modIds: [clashP.id] });
     expect(clashed.note).toEqual({ code: 'affixesLost', count: 1 });
   });
 
@@ -200,19 +233,19 @@ describe('plan links', () => {
       (k) => k.source === 'roll' && k.side === 'P' && !bow30.some((x) => x.source === 'roll' && x.tiers.some((t) => t.id === k.tiers[0].id))
     )!;
     const lowSKind = bow30.find((k) => k.source === 'roll' && k.side === 'S')!;
-    const initial: MagicPlan = { prefixId: highPKind.tiers[0].id, suffixId: lowSKind.tiers[0].id };
+    const initial: MagicPlan = { modIds: [highPKind.tiers[0].id, lowSKind.tiers[0].id] };
 
     expect(carryMagic(initial, bow82, bow82, profileOfBase(bow))).toEqual({ magic: initial, dropped: [] });
 
     const lowered = carryMagic(initial, bow82, bow30, profileOfBase(bow));
-    expect(lowered.magic).toEqual({ prefixId: null, suffixId: lowSKind.tiers[0].id });
+    expect(lowered.magic).toEqual({ modIds: [lowSKind.tiers[0].id] });
     expect(lowered.dropped).toEqual([highPKind]);
 
     const bowOnlyP = bow82.find(
       (k) => k.source === 'roll' && k.side === 'P' && !wand82.some((x) => x.source === 'roll' && x.tiers.some((t) => t.id === k.tiers[0].id))
     )!;
-    const movedClass = carryMagic({ prefixId: bowOnlyP.tiers[0].id, suffixId: null }, bow82, wand82, profileOfBase(wand));
-    expect(movedClass.magic).toEqual({ prefixId: null, suffixId: null });
+    const movedClass = carryMagic({ modIds: [bowOnlyP.tiers[0].id] }, bow82, wand82, profileOfBase(wand));
+    expect(movedClass.magic).toBeNull();
     expect(movedClass.dropped).toEqual([bowOnlyP]);
   });
 

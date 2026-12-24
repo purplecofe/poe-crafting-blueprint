@@ -1,3 +1,5 @@
+import { minRarityOfClass } from './baseRules';
+
 export type AffixSide = 'P' | 'S';
 export type ModDomain = 'item' | 'desecrated' | 'bloodmarked';
 export type BloodvialId = 'komaki' | 'eldra' | 'rithva' | 'sevira';
@@ -159,6 +161,8 @@ export const BLOODMARK_MIN_ILVL = 65;
 
 export interface ItemCategoryProfile {
   readonly macro: MacroCategory;
+  /** Minimum non-unique rarity this class can drop or start at (0 = Normal white base, 1 = Magic blue base). */
+  readonly minRarity: 0 | 1;
   readonly magicLimits: AffixLimits;
   readonly rareLimits: AffixLimits;
   readonly allowEssences: boolean;
@@ -206,6 +210,7 @@ export const ABYSS_BONES: Readonly<Record<AbyssBoneId, AbyssBoneSpec>> = {
 
 /** What every class but jewels has in common. */
 const GEAR = {
+  minRarity: 0,
   magicLimits: { P: 1, S: 1 },
   rareLimits: { P: 3, S: 3 },
   allowEssences: true,
@@ -239,7 +244,8 @@ const QUIVER_PROFILE: ItemCategoryProfile = {
   macro: 'offhand',
   abyssBone: ABYSS_BONES.jawbone,
   forgemark: FORGEMARK_FAMILIES.iron,
-  defaultBloodvial: 'komaki',
+  allowBloodmark: false,
+  defaultBloodvial: null,
   unitZh: '個',
 };
 
@@ -294,6 +300,7 @@ const RING_PROFILE: ItemCategoryProfile = {
 const JEWEL_PROFILE: ItemCategoryProfile = {
   ...GEAR,
   macro: 'jewel',
+  minRarity: minRarityOfClass('Jewel'),
   abyssBone: ABYSS_BONES.cranium,
   forgemark: FORGEMARK_FAMILIES.bloodstone,
   allowBloodmark: false,
@@ -313,12 +320,8 @@ export const ITEM_CLASS_PROFILE: Readonly<Record<string, ItemCategoryProfile>> =
   'Two Hand Mace': WEAPON_PROFILE,
   'One Hand Sword': WEAPON_PROFILE,
   'Two Hand Sword': WEAPON_PROFILE,
-  'One Hand Axe': WEAPON_PROFILE,
-  'Two Hand Axe': WEAPON_PROFILE,
   Spear: WEAPON_PROFILE,
   Dagger: WEAPON_PROFILE,
-  Claw: WEAPON_PROFILE,
-  Flail: WEAPON_PROFILE,
   Sceptre: WEAPON_PROFILE,
   Talisman: WEAPON_PROFILE,
   TrapTool: WEAPON_PROFILE,
@@ -362,7 +365,7 @@ const shiftLimits = (limits: AffixLimits, shift: AffixLimits): AffixLimits => ({
  */
 export function profileOfBase(base: WeaponBase): ItemCategoryProfile {
   const profile = getItemProfile(base.itemClass);
-  const shift = affixLimitShift(base.implicitEn);
+  const shift = base.affixLimitShift ?? affixLimitShift(base.implicitEn);
   if (shift.P === 0 && shift.S === 0) return profile;
   return {
     ...profile,
@@ -371,9 +374,9 @@ export function profileOfBase(base: WeaponBase): ItemCategoryProfile {
   };
 }
 
-/** A starting Magic item is described by one prefix and one suffix, so the base must have room for both. */
+/** A starting Magic item requires at least one available Magic modifier slot on the base. */
 export const canStartFromMagic = (profile: ItemCategoryProfile) =>
-  profile.magicLimits.P > 0 && profile.magicLimits.S > 0;
+  profile.magicLimits.P + profile.magicLimits.S > 0;
 
 export interface WeaponProperties {
   readonly physMin?: number;
@@ -417,6 +420,8 @@ export interface WeaponBase {
   readonly requirements?: WeaponRequirements;
   readonly implicitZh?: string;
   readonly implicitEn?: string;
+  readonly domain?: 'item' | 'misc';
+  readonly affixLimitShift?: AffixLimits;
   readonly defenceArchetype?: DefenceArchetype;
 }
 
@@ -554,10 +559,9 @@ export interface CraftingTargetSpec {
   readonly essenceName?: string | null;
 }
 
-/** A Magic item to start from. When it cannot be saved, crafting goes on with free white bases. */
+/** A Magic item to start from. When it cannot be saved, crafting restarts with fresh base items. */
 export interface MagicStartSpec {
-  readonly prefixModId: string;
-  readonly suffixModId: string;
+  readonly modIds: readonly string[];
 }
 
 export interface CraftingGoal {

@@ -36,7 +36,7 @@ import {
 } from './rules/mechanicsRegistry';
 import type { RouteMap } from './solver/routeMap';
 import type { WorkerRequest, WorkerResponse } from './solver/solver.worker';
-import { accepted, canKeep, carryMagic, carryPicks, clashWith, defaultMinReq, findHeld, heldMagic, kindsFor, toTarget, type AffixKind, type MagicPlan, type Pick } from './ui/affixes';
+import { accepted, canKeep, carryMagic, carryPicks, clashWith, defaultMinReq, findHeldById, heldMagic, kindsFor, toTarget, type AffixKind, type Held, type MagicPlan, type Pick } from './ui/affixes';
 import { useCanvas, useNarrow } from './ui/canvas';
 import { AffixPicker, BaseCard, Branch, HeldMod, Img, MagicAffixPicker, Picked, Rich, SideTag, Step, times, type MagicAffixRole } from './ui/nodes';
 import { StatusScreen } from './ui/status';
@@ -123,16 +123,22 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     [picks, kinds]
   );
 
-  const magicP = useMemo(() => findHeld(kinds, 'P', magic?.prefixId), [magic?.prefixId, kinds]);
-  const magicS = useMemo(() => findHeld(kinds, 'S', magic?.suffixId), [magic?.suffixId, kinds]);
+  const heldMods = useMemo<readonly Held[]>(
+    () =>
+      (magic?.modIds ?? []).flatMap((id) => {
+        const h = findHeldById(kinds, id);
+        return h ? [h] : [];
+      }),
+    [magic, kinds]
+  );
+  const heldBySide = (side: AffixSide) => heldMods.filter((h) => h.kind.side === side);
   /**
    * Every target. A modifier already on the item is one at its own tier, unless the player picked another tier for it.
    * Derived, so it always follows the item. Those on the item come first and stay put when their tier is picked.
    */
   const chosen = useMemo(() => {
     const pickedKinds = picked.map((c) => c.kind);
-    const onItem = [magicP, magicS].flatMap((held) => {
-      if (!held) return [];
+    const onItem = heldMods.flatMap((held) => {
       const own = picked.find((c) => c.kind === held.kind);
       if (own) return [{ ...own, held: held.mod }];
       return canKeep(held, pickedKinds, profile)
@@ -141,13 +147,12 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     });
     const rest = picked.filter((c) => !onItem.some((o) => o.kind === c.kind));
     return [...onItem, ...rest.map((c) => ({ ...c, held: null }))];
-  }, [picked, magicP, magicS, profile]);
+  }, [picked, heldMods, profile]);
   const missing = chosen.filter((c) => !c.held || c.held.requiredLevel < c.pick.minReq);
   const magicSpec = useMemo(
-    () => (magicP && magicS ? { prefixModId: magicP.mod.id, suffixModId: magicS.mod.id } : null),
-    [magicP, magicS]
+    () => (heldMods.length > 0 ? { modIds: heldMods.map((h) => h.mod.id) } : null),
+    [heldMods]
   );
-  const magicIncomplete = magic !== null && !magicSpec;
   /** Everything wanted is already on the item, so there is no route to look for yet. */
   const nothingToMake = magicSpec !== null && chosen.length > 0 && missing.length === 0;
 
@@ -245,7 +250,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   // Re-solve on every change; a newer request replaces the one still running.
   useEffect(() => {
     setTrail([]);
-    if (!base || chosen.length === 0 || magicIncomplete || nothingToMake) {
+    if (!base || chosen.length === 0 || nothingToMake) {
       setSolved(null);
       setSolve({ status: 'idle' });
       return;
@@ -298,7 +303,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
       clearTimeout(deadline);
       worker?.terminate();
     };
-  }, [data, base, ilvl, chosen, mechs, disabled, orbTier, magicSpec, magicIncomplete, nothingToMake]);
+  }, [data, base, ilvl, chosen, mechs, disabled, orbTier, magicSpec, nothingToMake]);
 
   useLayoutEffect(draw);
   useEffect(() => {
@@ -359,8 +364,16 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   /** Why the item class cannot use a method. */
   const unusable: Partial<Record<MechanismId, string>> = {
     ...(!profile.allowEssences && { essences: m.noEssenceOnJewels }),
-    ...(!profile.allowBloodmark && { bloodmark: m.noBloodmarkOnJewels }),
+    ...(!profile.allowBloodmark && {
+      bloodmark: profile.macro === 'jewel' ? m.noBloodmarkOnJewels : m.noBloodmarkOnItem,
+    }),
   };
+  const lockFor = (item: CurrencyToggleItem): string | undefined =>
+    item.id === 'transmute' && profile.minRarity === 1
+      ? m.noTransmuteOnJewels
+      : item.group === 'orbs'
+        ? undefined
+        : unusable[item.group];
   const off = OPTIONAL_MECHANISMS.filter((k) => !mechs[k] && !unusable[k]);
   const toggleOneCurrency = (id: string) => {
     const next = new Set(offCurrencies);
@@ -369,22 +382,24 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     setOffCurrencies(next);
   };
   const toggleManyCurrencies = (items: readonly CurrencyToggleItem[]) => {
-    const allOn = items.every((i) => !offCurrencies.has(i.id));
+    const usableItems = items.filter((i) => !lockFor(i));
+    if (usableItems.length === 0) return;
+    const allOn = usableItems.every((i) => !offCurrencies.has(i.id));
     const next = new Set(offCurrencies);
-    for (const i of items) {
+    for (const i of usableItems) {
       if (allOn) next.add(i.id);
       else next.delete(i.id);
     }
     setOffCurrencies(next);
   };
-  const countOn = (items: readonly CurrencyToggleItem[]) => items.filter((i) => !offCurrencies.has(i.id)).length;
+  const countOn = (items: readonly CurrencyToggleItem[]) => items.filter((i) => !lockFor(i) && !offCurrencies.has(i.id)).length;
   const toggleLabel = (item: CurrencyToggleItem) => (item.essenceTier ? m.essenceTiers[item.essenceTier] : nameOf(item));
   const limitsSummary = (() => {
     if (offCurrencies.size === 0) return m.everythingAllowed;
     if (!disabled) return off.length ? m.without(off) : m.everythingAllowed;
     const names = [...offCurrencies]
       .map((id) => CURRENCY_TOGGLE_BY_ID.get(id))
-      .filter((item): item is CurrencyToggleItem => !!item && (item.group === 'orbs' || !unusable[item.group]));
+      .filter((item): item is CurrencyToggleItem => !!item && !lockFor(item));
     if (names.length === 0) return m.everythingAllowed;
     if (names.length <= 2) return m.withoutItems(names.map(toggleLabel));
     return m.disabledCount(names.length);
@@ -404,8 +419,9 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     </button>
   );
   const renderGroupHead = (title: string, items: readonly CurrencyToggleItem[], whyLocked?: string) => {
+    const usableItems = items.filter((i) => !lockFor(i));
     const on = whyLocked ? 0 : countOn(items);
-    const partial = on > 0 && on < items.length;
+    const partial = on > 0 && on < usableItems.length;
     return (
       <div className="lim-head">
         <span className="lim-title">
@@ -416,10 +432,10 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
         <button
           type="button"
           className="lim-all"
-          disabled={!!whyLocked}
+          disabled={!!whyLocked || usableItems.length === 0}
           onClick={() => toggleManyCurrencies(items)}
         >
-          {on === items.length ? m.turnAllOff : m.turnAllOn}
+          {usableItems.length > 0 && on === usableItems.length ? m.turnAllOff : m.turnAllOn}
         </button>
       </div>
     );
@@ -488,28 +504,37 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   const status =
     solve.status === 'busy' ? m.solving : solve.status === 'error' ? m.unsolvable : route ? m.averageUses(times(route.expectedSteps, m)) : '';
 
-  // A Magic start needs one of each, so an item that cannot hold or roll both has nothing to fill in.
-  const canStartMagic = canStartFromMagic(profile) && (['P', 'S'] as const).every((side) => kinds.some((k) => k.source === 'roll' && k.side === side));
-  const missingSide: AffixSide | null = !magicIncomplete ? null : magicP ? 'S' : 'P';
+  // A Magic start needs at least one usable Magic slot whose side can roll modifiers.
+  const canStartMagic =
+    canStartFromMagic(profile) &&
+    (['P', 'S'] as const).some((side) => profile.magicLimits[side] > 0 && kinds.some((k) => k.source === 'roll' && k.side === side));
   const closeMagicPicker = () => {
     setMagicSide(null);
     hero.current?.focus({ preventScroll: true });
   };
-  const holdMod = (side: AffixSide, modId: string | null) => {
-    const held = magic ?? { prefixId: null, suffixId: null };
-    setMagic(heldMagic(side === 'P' ? { ...held, prefixId: modId } : { ...held, suffixId: modId }));
+  const addMagicMod = (modId: string) => {
+    const ids = magic?.modIds ?? [];
+    setMagic(heldMagic({ modIds: [...ids, modId] }));
+  };
+  const replaceMagicMod = (oldModId: string, newModId: string) => {
+    const ids = magic?.modIds ?? [];
+    setMagic(heldMagic({ modIds: ids.map((id) => (id === oldModId ? newModId : id)) }));
+  };
+  const removeMagicMod = (modId: string) => {
+    const ids = magic?.modIds ?? [];
+    setMagic(heldMagic({ modIds: ids.filter((id) => id !== modId) }));
   };
   const startSit = route?.startSituationId ?? route?.steps[0]?.situations[0]?.id ?? null;
 
   const solvedSummary = (r: RouteMap): string => {
     const uses = times(r.expectedSteps, m);
-    if (!r.magic) return m.solved(uses, times(r.bases, m), profile.unitZh);
-    if (r.magic.discardFirst) return m.solvedMagicDiscard(uses, times(r.bases, m), profile.unitZh);
-    if (r.magic.whiteSteps === Infinity) return m.solvedMagicOnly(uses);
-    const saved = times(Math.max(0, r.magic.whiteSteps - r.expectedSteps), m);
+    if (!r.magic) return m.solved(uses, times(r.bases, m), profile.unitZh, r.baseRarity);
+    if (r.magic.discardFirst) return m.solvedMagicDiscard(uses, times(r.bases, m), profile.unitZh, r.baseRarity);
+    if (r.magic.freshSteps === Infinity) return m.solvedMagicOnly(uses);
+    const saved = times(Math.max(0, r.magic.freshSteps - r.expectedSteps), m);
     return r.bases > 1e-6
-      ? m.solvedMagicWithWhite(uses, saved, times(r.bases, m), profile.unitZh)
-      : m.solvedMagicNoWhite(uses, saved);
+      ? m.solvedMagicWithFresh(uses, saved, times(r.bases, m), profile.unitZh, r.baseRarity)
+      : m.solvedMagicNoFresh(uses, saved, r.baseRarity);
   };
 
   const syncDate = isoDateOf(data.generatedAt);
@@ -672,7 +697,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                           <div key={group} className="lim-sec">
                             {renderGroupHead(m.currencyGroups[group], items, whyLocked)}
                             <div className="cur-grid">
-                              {items.map((item) => renderChip(item, whyLocked))}
+                              {items.map((item) => renderChip(item, lockFor(item)))}
                             </div>
                           </div>
                         );
@@ -715,7 +740,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                 <>
                   <header>
                     <h1>{nameOf(base)}</h1>
-                    <span>{m.itemState(magic ? m.rarity[1] : m.startWhite, ilvl)}</span>
+                    <span>{m.itemState(magic ? m.rarity[1] : profile.minRarity === 1 ? m.startMagicBase : m.startWhite, ilvl)}</span>
                   </header>
                   <div className="now">
                     <Img path={base.iconPath} className="weapon" />
@@ -723,33 +748,39 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                       <div>
                         <h2>{m.heldMods}</h2>
                         {(['P', 'S'] as const).map((side) => {
-                          const held = side === 'P' ? magicP : magicS;
-                          return held ? (
-                            <HeldMod
-                              key={side}
-                              side={side}
-                              kind={held.kind}
-                              mod={held.mod}
-                              role={magicRoleOf(held.mod)}
-                              onTier={(modId) => holdMod(side, modId)}
-                              onRemove={() => {
-                                holdMod(side, null);
-                                closeMagicPicker();
-                              }}
-                            />
-                          ) : (
-                            <button
-                              key={side}
-                              className="slot"
-                              aria-expanded={magicSide === side}
-                              onClick={() => setMagicSide(magicSide === side ? null : side)}
-                            >
-                              <SideTag side={side} />
-                              {m.heldNone}
-                            </button>
+                          const sideHeld = heldBySide(side);
+                          const openSlots = Math.max(0, profile.magicLimits[side] - sideHeld.length);
+                          return (
+                            <div key={side}>
+                              {sideHeld.map((held) => (
+                                <HeldMod
+                                  key={held.mod.id}
+                                  side={side}
+                                  kind={held.kind}
+                                  mod={held.mod}
+                                  role={magicRoleOf(held.mod)}
+                                  onTier={(modId) => replaceMagicMod(held.mod.id, modId)}
+                                  onRemove={() => {
+                                    removeMagicMod(held.mod.id);
+                                    closeMagicPicker();
+                                  }}
+                                />
+                              ))}
+                              {Array.from({ length: openSlots }, (_, idx) => (
+                                <button
+                                  key={`${side}-slot-${idx}`}
+                                  className="slot"
+                                  aria-expanded={magicSide === side}
+                                  onClick={() => setMagicSide(magicSide === side ? null : side)}
+                                >
+                                  <SideTag side={side} />
+                                  {m.heldNone}
+                                </button>
+                              ))}
+                            </div>
                           );
                         })}
-                        {!magic && <small>{m.heldHint}</small>}
+                        {!magic && <small>{profile.minRarity === 1 ? m.heldHintMagicBase : m.heldHint}</small>}
                       </div>
                     )}
                   </div>
@@ -759,14 +790,19 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                       kinds={kinds}
                       side={magicSide}
                       targets={chosen.map((c) => c.kind)}
-                      otherMagicKind={(magicSide === 'P' ? magicS : magicP)?.kind ?? null}
+                      otherMagicKinds={heldMods.map((h) => h.kind)}
                       onPick={(k) => {
-                        holdMod(magicSide, k.tiers[0].id);
+                        const modId = k.tiers[0].id;
+                        addMagicMod(modId);
                         // A target still at the default tier was not a choice of tier, so let it follow the item.
                         setPicks(picks.filter((p) => p.key !== k.key || p.minReq !== defaultMinReq(k)));
                         setNote(null);
-                        if (magicSide === 'P' ? magicS : magicP) closeMagicPicker();
-                        else setMagicSide(magicSide === 'P' ? 'S' : 'P');
+                        const sideCountAfter = heldBySide(magicSide).length + 1;
+                        const otherSide: AffixSide = magicSide === 'P' ? 'S' : 'P';
+                        const otherOpen = heldBySide(otherSide).length < profile.magicLimits[otherSide];
+                        if (sideCountAfter < profile.magicLimits[magicSide]) return;
+                        if (otherOpen) setMagicSide(otherSide);
+                        else closeMagicPicker();
                       }}
                       onClose={closeMagicPicker}
                     />
@@ -794,7 +830,6 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                   </>
                 )}
                 <p role="status" className={solve.status === 'error' ? 'bad' : ''}>
-                  {chosen.length > 0 && missingSide && m.askMagicMod(missingSide)}
                   {nothingToMake && m.askMoreMods}
                   {solve.status === 'busy' && m.solving}
                   {solve.status === 'error' && m.error(solve.error, nameIn(chosen.map((c) => c.kind)))}
@@ -817,7 +852,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                     <p><Img path={base.iconPath} />{m.magicBase}<b>1</b></p>
                   )}
                   {(!route.magic || route.magic.discardFirst || route.bases >= 0.05) && (
-                    <p><Img path={base.iconPath} />{m.whiteBase}<b>{times(route.bases, m)}</b></p>
+                    <p><Img path={base.iconPath} />{route.baseRarity === 1 ? m.blueBase : m.whiteBase}<b>{times(route.bases, m)}</b></p>
                   )}
                   {route.shopping.filter((x) => x.count >= 0.05).map((x) => (
                     <p key={x.name}><Img path={x.iconPath} />{nameOf(x)}<b>{times(x.count, m)}</b></p>
@@ -837,6 +872,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                 first={i === 0}
                 steps={solved.map.steps}
                 restartTo={solved.map.restartSituationId}
+                baseRarity={solved.map.baseRarity}
                 shown={shown[s.id] ?? FIRST_SHOWN}
                 active={active}
                 onMore={() => setShown({ ...shown, [s.id]: (shown[s.id] ?? FIRST_SHOWN) + 6 })}

@@ -222,8 +222,16 @@ describe('Layer A: RePoE weapon dataset & pluggable weight overlay', () => {
     expect(trapGemMod?.textZh).toContain('陷阱');
   });
 
-  it('populates all 32 equipment classes with released bases, mod pools, TW text, and icons', () => {
-    expect(dataset.weaponClasses.length).toBe(32);
+  it('populates all 28 equipment classes with released bases, mod pools, TW text, and icons', () => {
+    expect(dataset.weaponClasses.length).toBe(28);
+    for (const removed of ['One Hand Axe', 'Two Hand Axe', 'Flail', 'Claw']) {
+      expect(dataset.weaponClasses).not.toContain(removed);
+      expect(dataset.bases.some((b) => b.itemClass === removed)).toBe(false);
+    }
+    expect(dataset.bases.some((b) => /Demigod/i.test(b.id) || b.tags.includes('demigods'))).toBe(false);
+    expect(dataset.bases.some((b) => /EtherealBlade1|FourGlovesDexIntAscendancy/.test(b.id))).toBe(false);
+    expect(getItemProfile('Quiver').allowBloodmark).toBe(false);
+    expect(getItemProfile('Jewel').minRarity).toBe(1);
     for (const cls of dataset.weaponClasses) {
       const clsBases = dataset.bases.filter((b) => b.itemClass === cls);
       expect(clsBases.length, cls).toBeGreaterThan(0);
@@ -574,16 +582,96 @@ describe('Layer B: Declarative action transition engine invariants', () => {
     expect(namesOff).not.toContain('OMEN_DEXTRAL_ANNUL');
   });
 
+  it('starts Jewels from a fresh 1P+1S Magic base via NEW_MAGIC_BASE instead of Transmutation', () => {
+    const jewelId = 'Metadata/Items/Jewels/JewelStr';
+    const pool = resolveWeaponPool(dataset, jewelId, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const ctx = resolveGoalContext(pool, {
+      id: 'jewel-start',
+      title: 'jewel-start',
+      description: '',
+      baseId: jewelId,
+      ilvl: 82,
+      targets: [
+        {
+          id: pool.prefixes[0].id,
+          label: pool.prefixes[0].textZh ?? pool.prefixes[0].id,
+          side: 'P',
+          isDesecrated: false,
+          group: pool.prefixes[0].primaryGroup,
+          modId: pool.prefixes[0].id,
+          minReq: 1,
+        },
+        {
+          id: pool.suffixes[0].id,
+          label: pool.suffixes[0].textZh ?? pool.suffixes[0].id,
+          side: 'S',
+          isDesecrated: false,
+          group: pool.suffixes[0].primaryGroup,
+          modId: pool.suffixes[0].id,
+          minReq: 1,
+        },
+      ],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+    });
+    expect(ctx.canRestart).toBe(true);
+    const startActs = enumerateActionsC(startStateC(), ctx);
+    expect(startActs.map((a) => a.action)).toEqual(['NEW_MAGIC_BASE']);
+    const act = startActs[0];
+    expect(act.transitions.reduce((s, t) => s + t.prob, 0)).toBeCloseTo(1, 6);
+    for (const tr of act.transitions) {
+      expect(tr.state.rarity).toBe(1);
+      const counts = getStateCountsC(tr.state, ctx.targets);
+      expect([counts.p, counts.s]).toEqual([1, 1]);
+    }
+  });
+
   it('resolves magicStart states for targets, blockers, low/high junk, and rejects invalid or clashing mods', () => {
     const preset = TEST_GOALS.find((g) => g.id === 'phys_bow_4')!;
     const pool = resolveWeaponPool(dataset, preset.baseId, 82, DEFAULT_COMMUNITY_OVERLAY);
-    const makeCtx = (prefixModId: string, suffixModId: string) =>
+    const makeCtx = (...modIds: string[]) =>
       resolveGoalContext(pool, {
         ...preset,
         enabledMechanisms: ALL_MECHANISMS_ENABLED,
         restartPenalty: 0,
-        magicStart: { prefixModId, suffixModId },
+        magicStart: { modIds },
       });
+
+    const ctx1T = makeCtx('LocalIncreasedPhysicalDamagePercent7');
+    expect(ctx1T.magicStart!.state).toEqual({
+      rarity: 1,
+      mask: 1 << 0,
+      lowP: 0,
+      highP: 0,
+      lowS: 0,
+      highS: 0,
+      blk: 0,
+      fracId: -1,
+      desSlot: 0,
+      craftedId: -1,
+    });
+
+    const duskPool = resolveWeaponPool(dataset, 'Metadata/Items/Rings/FourRingLake1', 82, DEFAULT_COMMUNITY_OVERLAY);
+    const duskPrefixes: (typeof duskPool.prefixes)[number][] = [];
+    for (const p of duskPool.prefixes) {
+      if (duskPrefixes.every((x) => !x.groups.some((g) => p.groups.includes(g)))) duskPrefixes.push(p);
+      if (duskPrefixes.length === 2) break;
+    }
+    const duskCtx = resolveGoalContext(duskPool, {
+      id: 'dusk-2p0s',
+      title: 'dusk-2p0s',
+      description: '',
+      baseId: duskPool.base.id,
+      ilvl: 82,
+      targets: [
+        { id: 't0', label: 't0', side: 'P', isDesecrated: false, group: duskPrefixes[0].primaryGroup, modId: duskPrefixes[0].id, minReq: 1 },
+      ],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+      magicStart: { modIds: duskPrefixes.map((p) => p.id) },
+    });
+    expect(duskCtx.magicStart!.mods).toHaveLength(2);
+    expect(getStateCountsC(duskCtx.magicStart!.state, duskCtx.targets)).toMatchObject({ p: 2, s: 0 });
 
     const ctx2T = makeCtx('LocalIncreasedPhysicalDamagePercent7', 'GlobalProjectileSkillGemLevelWeapon5');
     expect(ctx2T.magicStart).not.toBeNull();
@@ -599,8 +687,8 @@ describe('Layer B: Declarative action transition engine invariants', () => {
       desSlot: 0,
       craftedId: -1,
     });
-    expect(classifyMagicMod(ctx2T, ctx2T.magicStart!.prefixMod)).toEqual({ kind: 'target', targetIdx: 0 });
-    expect(classifyMagicMod(ctx2T, ctx2T.magicStart!.suffixMod)).toEqual({ kind: 'target', targetIdx: 3 });
+    expect(classifyMagicMod(ctx2T, ctx2T.magicStart!.mods[0])).toEqual({ kind: 'target', targetIdx: 0 });
+    expect(classifyMagicMod(ctx2T, ctx2T.magicStart!.mods[1])).toEqual({ kind: 'target', targetIdx: 3 });
 
     const ctxBlkLow = makeCtx('LocalIncreasedPhysicalDamagePercent6', 'LocalIncreasedCriticalStrikeChance1');
     expect(ctxBlkLow.blockerIsLow[0]).toBe(false);
@@ -616,8 +704,8 @@ describe('Layer B: Declarative action transition engine invariants', () => {
       desSlot: 0,
       craftedId: -1,
     });
-    expect(classifyMagicMod(ctxBlkLow, ctxBlkLow.magicStart!.prefixMod)).toEqual({ kind: 'blocker', targetIdx: 0 });
-    expect(classifyMagicMod(ctxBlkLow, ctxBlkLow.magicStart!.suffixMod)).toEqual({ kind: 'low' });
+    expect(classifyMagicMod(ctxBlkLow, ctxBlkLow.magicStart!.mods[0])).toEqual({ kind: 'blocker', targetIdx: 0 });
+    expect(classifyMagicMod(ctxBlkLow, ctxBlkLow.magicStart!.mods[1])).toEqual({ kind: 'low' });
 
     const restart = enumerateActionsC(ctxBlkLow.magicStart!.state, ctxBlkLow).find((a) => a.action === 'RESTART');
     expect(restart?.transitions).toHaveLength(1);
@@ -636,7 +724,7 @@ describe('Layer B: Declarative action transition engine invariants', () => {
       desSlot: 0,
       craftedId: -1,
     });
-    expect(classifyMagicMod(ctxHighJunk, ctxHighJunk.magicStart!.suffixMod)).toEqual({ kind: 'high' });
+    expect(classifyMagicMod(ctxHighJunk, ctxHighJunk.magicStart!.mods[1])).toEqual({ kind: 'high' });
 
     const bootsId = 'Metadata/Items/Armours/Boots/FourBootsDexInt4Endgame';
     const bootsPool = resolveWeaponPool(dataset, bootsId, 82, DEFAULT_COMMUNITY_OVERLAY);
@@ -652,7 +740,7 @@ describe('Layer B: Declarative action transition engine invariants', () => {
       ],
       enabledMechanisms: ALL_MECHANISMS_ENABLED,
       restartPenalty: 0,
-      magicStart: { prefixModId: 'MovementVelocity6', suffixModId: 'FireResist1' },
+      magicStart: { modIds: ['MovementVelocity6', 'FireResist1'] },
     });
     expect(bootsCtx.blockerIsLow[1]).toBe(true);
     expect(bootsCtx.magicStart!.state).toEqual({
@@ -672,7 +760,7 @@ describe('Layer B: Declarative action transition engine invariants', () => {
       new AppError({ code: 'magicModNotInPool', side: 'P', baseName: pool.base.name, ilvl: 82 })
     );
     expect(() => makeCtx('LocalIncreasedPhysicalDamagePercent7', 'NoSuchSuffixMod')).toThrow(
-      new AppError({ code: 'magicModNotInPool', side: 'S', baseName: pool.base.name, ilvl: 82 })
+      new AppError({ code: 'magicModNotInPool', side: 'P', baseName: pool.base.name, ilvl: 82 })
     );
 
     const jewelPool = resolveWeaponPool(dataset, 'Metadata/Items/Jewels/JewelDex', 82, DEFAULT_COMMUNITY_OVERLAY);
@@ -696,7 +784,7 @@ describe('Layer B: Declarative action transition engine invariants', () => {
         ],
         enabledMechanisms: ALL_MECHANISMS_ENABLED,
         restartPenalty: 0,
-        magicStart: { prefixModId: 'JewelFragmentDamage', suffixModId: 'JewelHazardRearmChance' },
+        magicStart: { modIds: ['JewelFragmentDamage', 'JewelHazardRearmChance'] },
       })
     ).toThrow(new AppError({ code: 'magicModsClash' }));
   });

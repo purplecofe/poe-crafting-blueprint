@@ -131,6 +131,7 @@ describe('both languages describe the same route', () => {
       { type: 'addedTwoJunk', p: 1, s: 1 },
       ...sides.flatMap((side) => [{ type: 'addedJunk' as const, side }, { type: 'lockedJunk' as const, side }]),
       { type: 'stillJunk' },
+      { type: 'becameMagicEmpty' },
     ];
     const slots: RouteSlot[] = [
       { kind: 'hit', target: 0 },

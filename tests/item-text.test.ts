@@ -128,8 +128,8 @@ describe('pasted item import', () => {
 
     const shared = data.bases.filter((b) => data.bases.some((o) => o !== b && o.name === b.name));
     const firstOfClass = data.weaponClasses.flatMap((c) => data.bases.filter((b) => b.itemClass === c).slice(0, 1));
-    expect(new Set(firstOfClass.map((b) => b.itemClass)).size).toBe(32);
-    expect(new Set(shared.map((b) => b.name)).size).toBe(9);
+    expect(new Set(firstOfClass.map((b) => b.itemClass)).size).toBe(28);
+    expect(new Set(shared.map((b) => b.name)).size).toBe(8);
 
     [...firstOfClass, ...shared].forEach((base, i) => {
       const zh = i % 2 === 1;

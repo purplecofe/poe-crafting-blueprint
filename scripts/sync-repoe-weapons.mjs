@@ -27,12 +27,8 @@ const WEAPON_CLASS_DEFS = [
   { id: 'Two Hand Mace', nameZh: '雙手錘', slug: 'Two_Hand_Maces', macro: 'weapon' },
   { id: 'One Hand Sword', nameZh: '單手劍', slug: 'One_Hand_Swords', macro: 'weapon' },
   { id: 'Two Hand Sword', nameZh: '雙手劍', slug: 'Two_Hand_Swords', macro: 'weapon' },
-  { id: 'One Hand Axe', nameZh: '單手斧', slug: 'One_Hand_Axes', macro: 'weapon' },
-  { id: 'Two Hand Axe', nameZh: '雙手斧', slug: 'Two_Hand_Axes', macro: 'weapon' },
   { id: 'Spear', nameZh: '長矛', slug: 'Spears', macro: 'weapon' },
   { id: 'Dagger', nameZh: '匕首', slug: 'Daggers', macro: 'weapon' },
-  { id: 'Claw', nameZh: '爪', slug: 'Claws', macro: 'weapon' },
-  { id: 'Flail', nameZh: '鏈錘', slug: 'Flails', macro: 'weapon' },
   { id: 'Sceptre', nameZh: '權杖', slug: 'Sceptres', macro: 'weapon' },
   { id: 'Talisman', nameZh: '魔符', slug: 'Talismans', macro: 'weapon' },
   { id: 'TrapTool', nameZh: '陷阱', slug: 'Traps', macro: 'weapon' },
@@ -72,6 +68,7 @@ const EXCLUDED_BASE_IDS = new Set([
   'Metadata/Items/Armours/BodyArmours/FourBodyStrDexIntBase',
   'Metadata/Items/Armours/BodyArmours/FourBodyStrDexIntBaseVerisium',
   'Metadata/Items/Armours/BodyArmours/FourBodyDemigod',
+  'Metadata/Items/Armours/Gloves/FourGlovesDexIntAscendancy',
 ]);
 
 const WEAPON_CLASSES = WEAPON_CLASS_DEFS.map((c) => c.id);
@@ -474,6 +471,43 @@ function fullerEnglish(poe2dbText) {
   return /Passive Skills in Radius also grant|^Minions have .* \/ Minions have .* Area of Effect$/.test(text) ? text : '';
 }
 
+/** Reads prefix/suffix cap shifts directly from RePoE implicit modifier stats. */
+function affixLimitShiftFromImplicits(implicitIds, rawMods) {
+  let P = 0;
+  let S = 0;
+  for (const id of implicitIds ?? []) {
+    for (const st of rawMods[id]?.stats ?? []) {
+      if (st.id === 'local_maximum_prefixes_allowed_+') P += Number(st.min ?? 0);
+      else if (st.id === 'local_maximum_suffixes_allowed_+') S += Number(st.min ?? 0);
+    }
+  }
+  return P !== 0 || S !== 0 ? { P, S } : undefined;
+}
+
+/** Appends any prefix/suffix cap shift lines missing from an item's displayed implicit text. */
+function appendAffixLimitShift(text, shift, lang) {
+  if (!shift) return text;
+  const parts = text ? text.split(/\s*\/\s*/).filter(Boolean) : [];
+  const fmtSigned = (n) => (n > 0 ? `+${n}` : String(n));
+  const checkP = lang === 'zh' ? /前綴/ : /prefix modifiers? allowed/i;
+  const checkS = lang === 'zh' ? /後綴/ : /suffix modifiers? allowed/i;
+  if (shift.P !== 0 && !parts.some((p) => checkP.test(p))) {
+    parts.push(
+      lang === 'zh'
+        ? `允許${fmtSigned(shift.P)}條前綴`
+        : `${fmtSigned(shift.P)} Prefix ${Math.abs(shift.P) === 1 ? 'Modifier' : 'Modifiers'} allowed`
+    );
+  }
+  if (shift.S !== 0 && !parts.some((p) => checkS.test(p))) {
+    parts.push(
+      lang === 'zh'
+        ? `允許${fmtSigned(shift.S)}條後綴`
+        : `${fmtSigned(shift.S)} Suffix ${Math.abs(shift.S) === 1 ? 'Modifier' : 'Modifiers'} allowed`
+    );
+  }
+  return parts.length > 0 ? parts.join(' / ') : undefined;
+}
+
 /**
  * English for the implicit PoE2DB shows in Chinese. Several bases share a name and PoE2DB lists one page for
  * them, so RePoE's own text wins when it describes something else.
@@ -811,12 +845,14 @@ async function main() {
   for (const [id, b] of Object.entries(baseItems)) {
     if (!WEAPON_CLASS_SET.has(b.item_class)) continue;
     if (b.release_state !== 'released') continue;
+    if (b.domain !== 'item' && b.domain !== 'misc') continue;
     if (EXCLUDED_BASE_IDS.has(id)) continue;
     if (/Unique/i.test(id)) continue;
     if (!b.name || /\[DNT\]/i.test(b.name)) continue;
     if (MACRO_BY_CLASS.get(b.item_class) === 'weapon' && b.properties?.physical_damage_max === 0) continue;
 
     const tags = Array.isArray(b.tags) ? b.tags : [];
+    if (/Demigod/i.test(id) || tags.includes('demigods')) continue;
     // Runeforged bases are left out on purpose. The name check catches ones RePoE does not tag.
     if (tags.includes('runeforged') || /^Rune(forged|mastered) /.test(b.name)) {
       runeforgedSkipped++;
@@ -879,21 +915,29 @@ async function main() {
       'Metadata/Items/Rings/FourRing13b': '+(12–16)%火焰與閃電抗性',
       'Metadata/Items/Rings/FourRing13c': '+(12–16)%冰冷與閃電抗性',
     };
-    const implicitZh =
+    const shift = affixLimitShiftFromImplicits(b.implicits, rawMods);
+    const implicitZh = appendAffixLimitShift(
       TWO_STONE_IMPLICITS[id] ??
-      hit?.implicitZh ??
-      (b.item_class === 'Jewel' && tags.includes('radius_jewel') ? '範圍：小' : undefined);
+        hit?.implicitZh ??
+        (b.item_class === 'Jewel' && tags.includes('radius_jewel') ? '範圍：小' : undefined),
+      shift,
+      'zh'
+    );
 
-    const implicitEn =
+    const implicitEn = appendAffixLimitShift(
       b.item_class === 'Jewel' && tags.includes('radius_jewel')
         ? IMPLICIT_WORDS.en.smallRadius
-        : implicitEnglish(hit?.implicitEn, b.implicits ?? [], rawMods);
+        : implicitEnglish(hit?.implicitEn, b.implicits ?? [], rawMods),
+      shift,
+      'en'
+    );
 
     bases.push({
       id,
       name: b.name,
       nameZh: hit?.nameZh || b.name,
       itemClass: b.item_class,
+      domain: b.domain,
       dropLevel: Number(b.drop_level || 0),
       tags,
       iconPath,
@@ -903,6 +947,7 @@ async function main() {
       ...(requirements ? { requirements } : {}),
       ...(implicitZh ? { implicitZh } : {}),
       ...(implicitEn ? { implicitEn: unwrap(implicitEn) } : {}),
+      ...(shift ? { affixLimitShift: shift } : {}),
       ...(defenceArchetype ? { defenceArchetype } : {}),
     });
   }

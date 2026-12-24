@@ -16,7 +16,7 @@ const HARD_GOALS: Readonly<Record<string, string>> = {
   'returned a worse route than it had found':
     '#base=Items/Armours/Gloves/FourGlovesStrDexInt1&ilvl=86&mods=ColdResist8,AbyssModGlovesUlamanSuffixAilmentMagnitude,IncreasedAccuracy9,EvasionGrantsDeflection5,AddedColdDamage9,IncreasedLife9&off=essences,omens,fracture&orb=greater',
   'stopped far from the best route':
-    '#base=Items/Armours/Shields/FourShieldDemigod&ilvl=86&mods=FireResist8,MaximumChaosResist3,LocalIncreasedEvasionAndEnergyShield8,MaximumFireResist3,LocalBlockChance3,IncreasedLife11&off=essences,omens,fracture&orb=greater',
+    '#base=Items/Armours/Shields/FourShieldStrInt7Endgame&ilvl=86&mods=FireResist8,MaximumChaosResist3,LocalIncreasedArmourAndEnergyShield8,MaximumFireResist3,LocalBlockChance3,IncreasedLife11&off=essences,omens,fracture&orb=greater',
   'misjudged its own route':
     '#base=Items/Armours/Gloves/FourGlovesInt6Endgame&ilvl=86&mods=essence:Perfect+Essence+of+Opulence,ChaosResist6,FireResist8,AddedLightningDamage9,IncreasedLife9,IncreasedMana9&off=omens,fracture&orb=normal',
 };
