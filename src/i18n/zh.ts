@@ -20,6 +20,7 @@ const range = ({ min, max }: LowJunk) => (min === max ? `${min}` : `${min}–${m
 
 const steps: Readonly<Record<StepId, readonly [name: string, why: string]>> = {
   NEW_BASE_TRANSMUTE: ['點蛻變', '白底隨機出一條詞，出什麼決定下一手。'],
+  NEW_MAGIC_BASE: ['換新藍底', '取得一顆新的隨機藍底（1 前 1 後），計為 1 手。'],
   AUGMENT: ['補增幅', '幫藍裝再補一條詞，補在還有空位的那一側。'],
   REGAL: ['點富豪', '藍裝變黃裝，原本的詞留著，再隨機多一條。'],
   EXALT: ['丟崇高', '隨機補一條詞，前後綴都可能。'],
@@ -77,6 +78,7 @@ function outcome(o: OutcomeText, name: TargetName): string {
     case 'addedTwoJunk':
       return o.p === 2 ? '出兩條沒用的前綴' : o.s === 2 ? '出兩條沒用的後綴' : '各出一條沒用的前綴和後綴';
     case 'addedJunk': return `出沒用的${SIDE[o.side]}`;
+    case 'becameMagicEmpty': return '變為無詞綴藍裝';
     case 'stillJunk': return '還是雜詞';
   }
 }
@@ -209,13 +211,15 @@ export const zh = {
   solving: '正在算做法',
   unsolvable: '算不出做法',
   averageUses: (n: string) => `平均 ${n} 手`,
-  solved: (uses: string, bases: string, unit: string) => `平均 *${uses}* 手做成，用掉 *${bases}* ${unit}白底`,
+  solved: (uses: string, bases: string, unit: string, baseRarity: 0 | 1 = 0) =>
+    `平均 *${uses}* 手做成，用掉 *${bases}* ${unit}${baseRarity === 1 ? '藍底' : '白底'}`,
   solvedMagicOnly: (uses: string) => `從這件藍裝平均 *${uses}* 手做成`,
-  solvedMagicNoWhite: (uses: string, saved: string) => `從這件藍裝平均 *${uses}* 手做成，比白底省 *${saved}* 手`,
-  solvedMagicWithWhite: (uses: string, saved: string, bases: string, unit: string) =>
-    `從這件藍裝平均 *${uses}* 手做成，比白底省 *${saved}* 手，做壞平均補 *${bases}* ${unit}白底`,
-  solvedMagicDiscard: (uses: string, bases: string, unit: string) =>
-    `!這件藍裝不值得留（省 0 手）!，直接換白底平均 *${uses}* 手做成，用掉 *${bases}* ${unit}白底`,
+  solvedMagicNoFresh: (uses: string, saved: string, baseRarity: 0 | 1 = 0) =>
+    `從這件藍裝平均 *${uses}* 手做成，比${baseRarity === 1 ? '新藍底' : '白底'}省 *${saved}* 手`,
+  solvedMagicWithFresh: (uses: string, saved: string, bases: string, unit: string, baseRarity: 0 | 1 = 0) =>
+    `從這件藍裝平均 *${uses}* 手做成，比${baseRarity === 1 ? '新藍底' : '白底'}省 *${saved}* 手，做壞平均補 *${bases}* ${unit}${baseRarity === 1 ? '藍底' : '白底'}`,
+  solvedMagicDiscard: (uses: string, bases: string, unit: string, baseRarity: 0 | 1 = 0) =>
+    `!這件藍裝不值得留（省 0 手）!，直接換${baseRarity === 1 ? '新藍底' : '白底'}平均 *${uses}* 手做成，用掉 *${bases}* ${unit}${baseRarity === 1 ? '藍底' : '白底'}`,
 
   pickClass: '選一種',
   classGroups: '裝備大類',
@@ -272,16 +276,20 @@ export const zh = {
   currencyOff: (name: string) => `${name}已關閉`,
   turnAllOn: '全開',
   turnAllOff: '全關',
+  noTransmuteOnJewels: '珠寶沒有白底，不適用蛻變石',
   noEssenceOnJewels: '珠寶不適用精髓',
   noBloodmarkOnJewels: '珠寶不適用鮮血標記',
+  noBloodmarkOnItem: '此裝備不適用鮮血標記',
   highestOrb: '通貨最高用到',
   itemLevel: '物品等級',
 
   startWhite: '白裝',
+  startMagicBase: '藍底',
   itemState: (rarity: string, ilvl: number) => `${rarity}・物品等級 ${ilvl}`,
   heldMods: '這件現在有的詞',
   heldNone: '沒有',
   heldHint: '全新的白裝不用填。手上是藍裝就點開來選。',
+  heldHintMagicBase: '不填會從隨機藍底起手。手上已有特定藍裝就點開來選。',
   askHeldMod: (side: AffixSide) => `這件藍裝的${SIDE[side]}是？`,
   yourTargets: '你的目標',
   otherAffixes: '其他詞',
@@ -294,7 +302,6 @@ export const zh = {
   exactTier: '藍裝詞綴階級',
   magicRole: { blocker: '卡住目標同類詞', junk: '一般雜詞' },
   magicBase: '起手藍裝',
-  askMagicMod: (side: AffixSide) => `再填上這件藍裝的${SIDE[side]}就能算。`,
 
   legend: { act: '黑色 操作', good: '綠色 好結果', plain: '白色 沒進展', alt: '橙色 變差', brick: '紅色 換底' },
   askItem: '想做哪件裝備？',
@@ -302,6 +309,8 @@ export const zh = {
   askAffixes: '接著選想要的前綴和後綴。',
   shopping: '平均備料',
   whiteBase: '白底',
+  blueBase: '藍底',
+  freshMagicBase: '新藍底',
   disclaimer: '機率用社群估算的權重計算，不是官方數字。做法只求手數最少，沒有算通貨價格。',
 
   startHere: '從這裡開始',
@@ -318,13 +327,16 @@ export const zh = {
   rarity: { 1: '藍裝', 2: '黃裝' },
   locked: '已鎖',
   use: (materials: readonly string[]) => {
+    if (materials.length === 0) return '換一顆新的藍底';
     const used = materials.map((m) => `[${m}]`);
     const last = used.pop();
     return used.length ? `開 ${list(used)}，再用 ${last}` : `用一顆 ${last}`;
   },
+  useNewMagicBase: '換一顆新的藍底',
   essenceCaveat: '藍裝上的雜詞若是同一種詞的低階版，精髓點不下去，直接換底',
   done: '收工',
   nextBase: '換下一件白底',
+  nextMagicBase: '換下一顆藍底',
   again: '再來一手',
   then: (step: string, uses: string) => `接著「${step}」，平均再 ${uses} 手`,
 
@@ -377,7 +389,7 @@ export const zh = {
         ),
         blue: faq(
           '手上已經有藍裝，能接著做嗎？',
-          '可以。點開「這件現在有的詞」，填上藍裝的前綴和後綴，做法就會從這件開始算，並告訴你比白底省幾手。不值得留的話也會直說。'
+          '可以。點開「這件現在有的詞」，填上藍裝目前已有的詞綴（會依該底子的藍裝詞綴上限顯示對應格數，例如幽暗戒指為 2 前 0 後），做法就會從這件開始算，並告訴你比新底子省幾手。不值得留的話也會直說。'
         ),
         limits: faq(
           '不想用某些通貨怎麼辦？',
@@ -429,7 +441,7 @@ export const zh = {
         colours: faq('顏色代表什麼？', { show: 'colours' }),
         average: faq(
           '「平均 18 手」是什麼意思？',
-          '用一次通貨算一手，開一個或多個預兆再點通貨也都算一手，且未計算預兆與通貨市價。平均 18 手，是同樣的目標做很多次的平均，你這次可能更快，也可能更久。'
+          '用一次通貨算一手，開一個或多個預兆再點通貨也都算一手，沒有白底的珠寶換一顆新藍底也計為一手，且未計算預兆與通貨市價。平均 18 手，是同樣的目標做很多次的平均，你這次可能更快，也可能更久。'
         ),
         shopping: faq('平均備料要照著買嗎？', '那是平均會用掉的數量，不是保證夠用的數量。運氣差的時候會超過，建議多備一些。'),
         brick: faq('為什麼一直叫我換底？', '因為繼續補救這件，平均要花的手數比拿新底子重做還多。做法只看手數，所以會很果斷。'),

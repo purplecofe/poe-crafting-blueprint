@@ -49,6 +49,7 @@ function makeRng(seed: number) {
 const ACTION_CODES: Readonly<Record<StepId | 'RESTART' | 'GOAL', number>> = {
   RESTART: 0,
   NEW_BASE_TRANSMUTE: 1,
+  NEW_MAGIC_BASE: 36,
   AUGMENT: 2,
   REGAL: 3,
   ESSENCE_REGAL: 4,
@@ -200,11 +201,13 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
 
   const magicSpec = ctx.goal.magicStart;
   const hasMagicStart = Boolean(magicSpec);
-  const pStartIdx = magicSpec ? ctx.pool.prefixes.findIndex((m) => m.id === magicSpec.prefixModId) : -1;
-  const sStartIdx = magicSpec ? ctx.pool.suffixes.findIndex((m) => m.id === magicSpec.suffixModId) : -1;
-  if (magicSpec && (pStartIdx < 0 || sStartIdx < 0)) {
-    throw new Error(`Invalid magicStart mod IDs: ${magicSpec.prefixModId}, ${magicSpec.suffixModId}`);
-  }
+  const startMods = (magicSpec?.modIds ?? []).map((modId) => {
+    const pIdx = ctx.pool.prefixes.findIndex((m) => m.id === modId);
+    if (pIdx >= 0) return { pool: P, idx: pIdx };
+    const sIdx = ctx.pool.suffixes.findIndex((m) => m.id === modId);
+    if (sIdx >= 0) return { pool: S, idx: sIdx };
+    throw new Error(`Invalid magicStart mod ID: ${modId}`);
+  });
 
   interface TierSubPool {
     readonly n: number;
@@ -425,8 +428,7 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
 
   const seedMagicItem = () => {
     rarity = 1;
-    addMod(P, pStartIdx, 0);
-    addMod(S, sStartIdx, 0);
+    for (const sm of startMods) addMod(sm.pool, sm.idx, 0);
   };
 
   const removeSlot = (pos: number) => {
@@ -733,6 +735,12 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
           clearItem();
           rarity = 1;
           addRandom(-1, minLvl);
+          break;
+        case 36:
+          clearItem();
+          rarity = 1;
+          for (let i = 0; i < magicMaxP; i++) addRandom(0, 1);
+          for (let i = 0; i < magicMaxS; i++) addRandom(1, 1);
           break;
         case 2:
           addRandom(-1, minLvl);

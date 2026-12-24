@@ -63,8 +63,7 @@ function missAccumulator() {
 
 export interface ResolvedMagicStart {
   readonly state: LevelCState;
-  readonly prefixMod: ResolvedMod;
-  readonly suffixMod: ResolvedMod;
+  readonly mods: readonly ResolvedMod[];
 }
 
 export type MagicModClass =
@@ -103,7 +102,7 @@ export interface ResolvedGoalContext {
   /** Per target: whether junk blocking it counts as low-level for Omen of Whittling. */
   readonly blockerIsLow: readonly boolean[];
   readonly magicStart: ResolvedMagicStart | null;
-  /** Whether a new white base can be worked on. Without that, an item that goes wrong cannot be replaced. */
+  /** Whether a new base (white or fresh Magic) can be worked on. Without that, an item that goes wrong cannot be replaced. */
   readonly canRestart: boolean;
   /** What one random modifier can add to a Rare item, by state key, orb minimum level and thinned side. Many removals lead to the same item. */
   readonly rareRolls: Map<string, readonly RawOutcome[]>;
@@ -985,24 +984,39 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
 
   let magicStart: ResolvedMagicStart | null = null;
   if (goal.magicStart) {
-    if (!canStartFromMagic(profile)) {
-      const side = profile.magicLimits.P > 0 ? 'S' : 'P';
+    const requestedIds = goal.magicStart.modIds;
+    if (!canStartFromMagic(profile) || requestedIds.length === 0) {
+      const side = profile.magicLimits.P > 0 ? 'P' : 'S';
       throw new AppError({ code: 'magicModNotInPool', side, baseName: pool.base.name, ilvl: pool.ilvl });
     }
-    const prefixMod = pool.prefixes.find((m) => m.id === goal.magicStart!.prefixModId);
-    if (!prefixMod) {
-      throw new AppError({ code: 'magicModNotInPool', side: 'P', baseName: pool.base.name, ilvl: pool.ilvl });
-    }
-    const suffixMod = pool.suffixes.find((m) => m.id === goal.magicStart!.suffixModId);
-    if (!suffixMod) {
-      throw new AppError({ code: 'magicModNotInPool', side: 'S', baseName: pool.base.name, ilvl: pool.ilvl });
-    }
-    if (modsShareGroup(prefixMod, suffixMod)) {
-      throw new AppError({ code: 'magicModsClash' });
+    const missingSide: AffixSide = profile.magicLimits.S > 0 && profile.magicLimits.P === 0 ? 'S' : 'P';
+    const resolvedMods: ResolvedMod[] = [];
+    let pCnt = 0;
+    let sCnt = 0;
+    for (const modId of requestedIds) {
+      const mod = pool.prefixes.find((m) => m.id === modId) ?? pool.suffixes.find((m) => m.id === modId);
+      if (!mod) {
+        throw new AppError({ code: 'magicModNotInPool', side: missingSide, baseName: pool.base.name, ilvl: pool.ilvl });
+      }
+      if (mod.side === 'P') {
+        pCnt++;
+        if (pCnt > profile.magicLimits.P) {
+          throw new AppError({ code: 'magicModNotInPool', side: 'P', baseName: pool.base.name, ilvl: pool.ilvl });
+        }
+      } else {
+        sCnt++;
+        if (sCnt > profile.magicLimits.S) {
+          throw new AppError({ code: 'magicModNotInPool', side: 'S', baseName: pool.base.name, ilvl: pool.ilvl });
+        }
+      }
+      if (resolvedMods.some((existing) => modsShareGroup(existing, mod))) {
+        throw new AppError({ code: 'magicModsClash' });
+      }
+      resolvedMods.push(mod);
     }
     let state: LevelCState = { ...startStateC(), rarity: 1 };
     const clsCtx = { targets, blockerSide, blockerIsLow, whittleRefReq, trackLow };
-    for (const mod of [prefixMod, suffixMod] as const) {
+    for (const mod of resolvedMods) {
       const cls = classifyMagicMod(clsCtx, mod);
       if (cls.kind === 'target') {
         state = { ...state, mask: state.mask | (1 << cls.targetIdx) };
@@ -1015,7 +1029,7 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
         state = addJunk(state, mod.side, cls.kind === 'low', 1);
       }
     }
-    magicStart = { state, prefixMod, suffixMod };
+    magicStart = { state, mods: resolvedMods };
   }
 
   const getBloodmarkDist = (targetIdx: number, mask: number, occupied = 0): readonly RollOutcome[] => {
@@ -1063,7 +1077,7 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
     whittleRefReq,
     trackLow,
     trackCrafted,
-    canRestart: isCurrencyOn('transmute'),
+    canRestart: profile.minRarity === 1 || isCurrencyOn('transmute'),
     blockerSide,
     blockerIsLow,
     magicStart,
@@ -1423,7 +1437,22 @@ export function enumerateActionsC(
   };
 
   if (st.rarity === 0) {
-    if (ctx.canRestart) pushTieredAction('NEW_BASE_TRANSMUTE', (minLvl) => addAnyModOutcomes(st, 1, minLvl));
+    if (profile.minRarity === 1) {
+      let outcomes: RawOutcome[] = [{ state: { ...st, rarity: 1 }, prob: 1 }];
+      for (let i = 0; i < profile.magicLimits.P; i++) {
+        outcomes = chain(outcomes, (o) => rollSide(o.state, 'P', 1, 1));
+      }
+      for (let i = 0; i < profile.magicLimits.S; i++) {
+        outcomes = chain(outcomes, (o) => rollSide(o.state, 'S', 1, 1));
+      }
+      pushAction('NEW_MAGIC_BASE', outcomes);
+    } else if (ctx.canRestart) {
+      if (profile.magicLimits.P === 0 && profile.magicLimits.S === 0) {
+        pushAction('NEW_BASE_TRANSMUTE', [{ state: { ...st, rarity: 1 }, prob: 1 }]);
+      } else {
+        pushTieredAction('NEW_BASE_TRANSMUTE', (minLvl) => addAnyModOutcomes(st, 1, minLvl));
+      }
+    }
     return actions;
   }
 

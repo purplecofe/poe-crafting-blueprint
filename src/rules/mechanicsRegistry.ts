@@ -16,6 +16,7 @@ import {
 /** Every action a route can show: its name without the orb tier or target index. */
 export const STEP_IDS = [
   'NEW_BASE_TRANSMUTE',
+  'NEW_MAGIC_BASE',
   'AUGMENT',
   'REGAL',
   'EXALT',
@@ -268,6 +269,10 @@ const STATIC_ACTIONS: Readonly<Record<string, Omit<ActionMeta, 'key'>>> = {
   NEW_BASE_TRANSMUTE: {
     labelZh: '蛻變石（白底 → 魔法 1 詞）',
     ruleSummary: '對普通基底使用 [蛻變石]，升級為魔法裝備並隨機獲得 1 條前綴或後綴。',
+  },
+  NEW_MAGIC_BASE: {
+    labelZh: '換新藍底（取得隨機 2 詞藍裝）',
+    ruleSummary: '取得一顆新的隨機魔法基底（依藍裝詞綴上限生成），計為 1 手。',
   },
   AUGMENT: {
     labelZh: '增幅石（補上另一側）',

@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { resolveWeaponPool } from '../src/data/loader';
-import { ALL_MECHANISMS_ENABLED, profileOfBase, type CraftingTargetSpec, type LevelCState, type MagicStartSpec } from '../src/data/types';
+import { ALL_MECHANISMS_ENABLED, canStartFromMagic, profileOfBase, type CraftingTargetSpec, type LevelCState, type MagicStartSpec } from '../src/data/types';
 import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
 import { AppError } from '../src/errors';
 import { enumerateActionsC, resolveGoalContext, startStateC } from '../src/rules/transitionEngine';
+import { solveMdp } from '../src/solver/howardSolver';
+import { buildMdpGraph } from '../src/solver/mdpGraph';
 import { carryMagic, carryPicks, clashWith, defaultMinReq, kindsFor, type AffixKind, type MagicPlan } from '../src/ui/affixes';
 import { importItem } from '../src/ui/itemText';
 import { DEFAULT_PLAN, planFromHash, planToHash } from '../src/ui/planLink';
@@ -28,7 +30,7 @@ const GROUPS = {
 describe('Affix limits in the rules', () => {
   it('shifts the Magic and Rare limits by the implicit, and leaves every other base alone', () => {
     // Matched loosely, so an implicit worded in a way the parser misses shows up here.
-    const shifted = dataset.bases.filter((b) => /allowed/i.test(b.implicitEn ?? ''));
+    const shifted = dataset.bases.filter((b) => /allowed/i.test(b.implicitEn ?? '') || b.affixLimitShift);
     const limits = Object.fromEntries(
       shifted.map((b) => {
         const { magicLimits: m, rareLimits: r } = profileOfBase(b);
@@ -36,6 +38,7 @@ describe('Affix limits in the rules', () => {
       })
     );
     expect(limits).toEqual({
+      'Absent Amulet': '0/0 2/2', 'Lament Amulet': '0/1 2/3', 'Portent Amulet': '1/0 3/2', 'Distorted Amulet': '1/0 3/2',
       'Dusk Amulet': '2/0 4/2', 'Gloam Amulet': '0/2 2/4', 'Penumbra Amulet': '3/0 5/1', 'Tenebrous Amulet': '0/3 1/5',
       'Dusk Ring': '2/0 4/2', 'Gloam Ring': '0/2 2/4', 'Penumbra Ring': '3/0 5/1', 'Tenebrous Ring': '0/3 1/5',
       'Twisted Amulet': '0/1 2/3',
@@ -45,6 +48,29 @@ describe('Affix limits in the rules', () => {
       const rare = b.itemClass === 'Jewel' ? 2 : 3;
       expect(profileOfBase(b), b.name).toMatchObject({ magicLimits: { P: 1, S: 1 }, rareLimits: { P: rare, S: rare } });
     }
+  });
+
+  it('handles Absent Amulet as a 0/0 Magic base that upgrades via empty Magic to 2/2 Rare', () => {
+    const absent = baseNamed('Absent Amulet');
+    const profile = profileOfBase(absent);
+    expect(canStartFromMagic(profile)).toBe(false);
+    const ctx = ctxFor('Absent Amulet', [target('IncreasedLife', 'P'), target('ColdResistance', 'S')]);
+    const transmutes = enumerateActionsC(startStateC(), ctx).filter((a) => a.action.startsWith('NEW_BASE_TRANSMUTE'));
+    expect(transmutes.length).toBeGreaterThan(0);
+    for (const act of transmutes) {
+      expect(act.transitions).toHaveLength(1);
+      expect(act.transitions[0].prob).toBeCloseTo(1, 6);
+      const st = act.transitions[0].state;
+      expect(st).toMatchObject({ rarity: 1, mask: 0, lowP: 0, highP: 0, lowS: 0, highS: 0 });
+    }
+    const emptyMagic = transmutes[0].transitions[0].state;
+    const regals = enumerateActionsC(emptyMagic, ctx).filter((a) => a.action.startsWith('REGAL'));
+    expect(regals.length).toBeGreaterThan(0);
+    expect(regals.every((a) => a.transitions.every((t) => t.state.rarity === 2))).toBe(true);
+    const graph = buildMdpGraph(ctx);
+    const sol = solveMdp(graph);
+    expect(sol.converged).toBe(true);
+    expect(Number.isFinite(sol.expectedSteps)).toBe(true);
   });
 
   it('accepts as many targets as the base holds and no more', () => {
@@ -115,13 +141,23 @@ describe('Affix limits in the rules', () => {
     expect(penumbraAdds).not.toContain('OMEN_DEXTRAL_GREATER_EXALT');
   });
 
-  it('rejects a Magic start where a Magic item cannot hold both a prefix and a suffix', () => {
+  it('accepts valid shifted Magic starts and rejects disallowed or overflowing sides', () => {
     const life = [target('IncreasedLife', 'P')];
     const { prefixes, suffixes } = ctxFor('Dusk Ring', life).pool;
-    const start = { prefixModId: prefixes[0].id, suffixModId: suffixes[0].id };
-    expect(ctxFor('Iron Ring', life, start).magicStart).not.toBeNull();
-    expect(() => ctxFor('Dusk Ring', life, start)).toThrow(
+    const distinctPrefixes: (typeof prefixes)[number][] = [];
+    for (const p of prefixes) {
+      if (distinctPrefixes.every((x) => !x.groups.some((g) => p.groups.includes(g)))) distinctPrefixes.push(p);
+      if (distinctPrefixes.length === 3) break;
+    }
+    expect(ctxFor('Iron Ring', life, { modIds: [distinctPrefixes[0].id, suffixes[0].id] }).magicStart).not.toBeNull();
+    expect(ctxFor('Dusk Ring', life, { modIds: [distinctPrefixes[0].id, distinctPrefixes[1].id] }).magicStart).not.toBeNull();
+    expect(ctxFor('Penumbra Ring', life, { modIds: distinctPrefixes.map((p) => p.id) }).magicStart).not.toBeNull();
+    expect(ctxFor('Twisted Amulet', life, { modIds: [suffixes[0].id] }).magicStart).not.toBeNull();
+    expect(() => ctxFor('Dusk Ring', life, { modIds: [distinctPrefixes[0].id, suffixes[0].id] })).toThrow(
       new AppError({ code: 'magicModNotInPool', side: 'S', baseName: 'Dusk Ring', ilvl: 82 })
+    );
+    expect(() => ctxFor('Dusk Ring', life, { modIds: distinctPrefixes.map((p) => p.id) })).toThrow(
+      new AppError({ code: 'magicModNotInPool', side: 'P', baseName: 'Dusk Ring', ilvl: 82 })
     );
   });
 });
@@ -147,14 +183,16 @@ describe('Affix limits in the planner', () => {
     }
   });
 
-  it('drops a starting Magic item the base cannot be', () => {
+  it('keeps only the sides a starting Magic item can hold', () => {
     const [p, s] = [rolled('P')[0], rolled('S')[0]];
-    const magic: MagicPlan = { prefixId: p.tiers[0].id, suffixId: s.tiers[0].id };
+    const absent = baseNamed('Absent Amulet');
+    const magic: MagicPlan = { modIds: [p.tiers[0].id, s.tiers[0].id] };
     expect(carryMagic(magic, kinds, kinds, profileOfBase(iron))).toEqual({ magic, dropped: [] });
-    expect(carryMagic(magic, kinds, kinds, profileOfBase(dusk))).toEqual({ magic: { prefixId: null, suffixId: null }, dropped: [p, s] });
+    expect(carryMagic(magic, kinds, kinds, profileOfBase(dusk))).toEqual({ magic: { modIds: [p.tiers[0].id] }, dropped: [s] });
+    expect(carryMagic(magic, kinds, kinds, profileOfBase(absent))).toEqual({ magic: null, dropped: [p, s] });
     const read = planFromHash(dataset, planToHash({ ...DEFAULT_PLAN, base: dusk, magic }, kinds));
-    expect(read.plan.magic).toEqual({ prefixId: null, suffixId: null });
-    expect(read.note).toEqual({ code: 'affixesLost', count: 2 });
+    expect(read.plan.magic).toEqual({ modIds: [p.tiers[0].id] });
+    expect(read.note).toEqual({ code: 'affixesLost', count: 1 });
   });
 
   it('reads four prefixes off a pasted Dusk Ring', () => {

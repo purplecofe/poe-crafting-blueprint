@@ -34,12 +34,11 @@ export interface Pick {
 }
 
 export interface MagicPlan {
-  readonly prefixId: string | null;
-  readonly suffixId: string | null;
+  readonly modIds: readonly string[];
 }
 
-/** An item with no modifiers is a white base, not a Magic item waiting to be filled in. */
-export const heldMagic = (magic: MagicPlan | null) => (magic?.prefixId || magic?.suffixId ? magic : null);
+/** An item with no modifiers is a fresh base, not a Magic item waiting to be filled in. */
+export const heldMagic = (magic: MagicPlan | null) => (magic && magic.modIds.length > 0 ? magic : null);
 
 const NUM = String.raw`\(?[\d.]+(?:–[\d.]+)?\)?`;
 
@@ -146,6 +145,17 @@ export interface Held {
   readonly mod: ResolvedMod;
 }
 
+/** The modifier `modId` as something a Magic item can hold on either side, or null if these affixes do not have it. */
+export function findHeldById(kinds: readonly AffixKind[], modId: string | null | undefined): Held | null {
+  if (!modId) return null;
+  for (const kind of kinds) {
+    if (kind.source !== 'roll') continue;
+    const mod = kind.tiers.find((t) => t.id === modId);
+    if (mod) return { kind, mod };
+  }
+  return null;
+}
+
 /** The modifier `modId` as something a Magic item can hold on this side, or null if these affixes do not have it. */
 export function findHeld(kinds: readonly AffixKind[], side: AffixSide, modId: string | null | undefined): Held | null {
   if (!modId) return null;
@@ -206,18 +216,25 @@ export function carryMagic(
   profile: ItemCategoryProfile
 ): { magic: MagicPlan | null; dropped: AffixKind[] } {
   if (!magic) return { magic: null, dropped: [] };
+  const room = { ...profile.magicLimits };
+  const kept: Held[] = [];
   const dropped: AffixKind[] = [];
-  const fit = (side: AffixSide, modId: string | null) => {
-    const held = canStartFromMagic(profile) ? findHeld(to, side, modId) : null;
-    const lost = held ? null : findHeld(from, side, modId);
-    if (lost) dropped.push(lost.kind);
-    return held;
-  };
-  const prefix = fit('P', magic.prefixId);
-  let suffix = fit('S', magic.suffixId);
-  if (prefix && suffix && modsShareGroup(prefix.mod, suffix.mod)) {
-    dropped.push(suffix.kind);
-    suffix = null;
+  for (const modId of magic.modIds) {
+    const held = canStartFromMagic(profile) ? findHeldById(to, modId) : null;
+    if (
+      held &&
+      room[held.kind.side] > 0 &&
+      !kept.some((existing) => modsShareGroup(existing.mod, held.mod))
+    ) {
+      room[held.kind.side]--;
+      kept.push(held);
+    } else {
+      const lost = findHeldById(from, modId);
+      if (lost) dropped.push(lost.kind);
+    }
   }
-  return { magic: { prefixId: prefix?.mod.id ?? null, suffixId: suffix?.mod.id ?? null }, dropped };
+  return {
+    magic: kept.length > 0 ? { modIds: kept.map((h) => h.mod.id) } : null,
+    dropped,
+  };
 }

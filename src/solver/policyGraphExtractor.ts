@@ -164,7 +164,7 @@ function describeState(
     if ((st.mask & (1 << i)) !== 0) heldLabels.push(targetLabels[i]);
   }
   const c = getStateCountsC(st, targets);
-  const rarityLabel = st.rarity === 0 ? '普通白底' : st.rarity === 1 ? '魔法裝備' : '稀有裝備';
+  const rarityLabel = st.rarity === 0 ? (graph.ctx.profile.minRarity === 1 ? '新藍底' : '普通白底') : st.rarity === 1 ? '魔法裝備' : '稀有裝備';
   let fracturedLabel: string | null = null;
   if (st.fracId >= 0 && st.fracId < targets.length) fracturedLabel = targetLabels[st.fracId];
   else if (fracJunkOf(st.fracId)?.side === 'P') fracturedLabel = '雜詞前綴';
@@ -212,6 +212,9 @@ function buildWhyThisStep(
   }
   if (parsed.baseKey === 'NEW_BASE_TRANSMUTE') {
     return `從白底開始點 [${orbName}]${tierHint}，隨機獲得 1 條前綴或後綴。`;
+  }
+  if (parsed.baseKey === 'NEW_MAGIC_BASE') {
+    return '取得一顆新的隨機藍底（計為 1 手），依骰出的詞綴決定下一手。';
   }
   if (parsed.baseKey === 'AUGMENT') {
     return `只有 1 條詞綴時點 [${orbName}]${tierHint} 補齊另一側，準備進入精髓或富豪階段。`;

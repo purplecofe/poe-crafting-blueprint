@@ -105,6 +105,11 @@ describe('Route map built from the solved policy', () => {
         expect(map.shopping.some((m) => m.name === 'Ancient Jawbone')).toBe(true);
       }
       if (c.id === 'timelost_ruby_route') {
+        expect(map.baseRarity).toBe(1);
+        expect(map.steps[0].id).toBe('NEW_MAGIC_BASE');
+        expect(map.steps.some((s) => s.id === 'NEW_BASE_TRANSMUTE')).toBe(false);
+        expect(map.bases).toBeGreaterThan(0);
+        expect(map.bases).toBeCloseTo(map.steps.find((s) => s.id === 'NEW_MAGIC_BASE')!.uses, 4);
         expect(map.shopping.some((m) => m.name === 'Preserved Cranium')).toBe(true);
         const twoPrefixOneSuffixJewel = {
           rarity: 2 as const,
@@ -221,8 +226,7 @@ describe('Concrete items never get stuck on the solved policy', () => {
       name: 'magic start without Transmutation, so no new base',
       fixture: { ...TEST_GOALS[0], targets: TEST_GOALS[0].targets.slice(0, 2) },
       magicStart: {
-        prefixModId: 'LocalIncreasedPhysicalDamagePercent7',
-        suffixModId: 'LocalIncreasedCriticalStrikeChance1',
+        modIds: ['LocalIncreasedPhysicalDamagePercent7', 'LocalIncreasedCriticalStrikeChance1'],
       },
       off: ['transmute'],
     },
@@ -230,16 +234,14 @@ describe('Concrete items never get stuck on the solved policy', () => {
       name: 'magic start (white fallback): phys_bow_4 2T',
       fixture: TEST_GOALS[0],
       magicStart: {
-        prefixModId: 'LocalIncreasedPhysicalDamagePercent7',
-        suffixModId: 'GlobalProjectileSkillGemLevelWeapon5',
+        modIds: ['LocalIncreasedPhysicalDamagePercent7', 'GlobalProjectileSkillGemLevelWeapon5'],
       },
     },
     {
       name: 'magic start (discarded first): phys_bow_4 1T + low junk S',
       fixture: TEST_GOALS[0],
       magicStart: {
-        prefixModId: 'LocalIncreasedPhysicalDamagePercent7',
-        suffixModId: 'LocalIncreasedCriticalStrikeChance1',
+        modIds: ['LocalIncreasedPhysicalDamagePercent7', 'LocalIncreasedCriticalStrikeChance1'],
       },
     },
   ];
@@ -284,12 +286,12 @@ describe('Magic-item starting route maps', () => {
   };
 
   it('never sends a Magic item back to a white base when Transmutation is off', () => {
-    const magicStart = { prefixModId: 'LocalIncreasedPhysicalDamagePercent7', suffixModId: 'LocalIncreasedCriticalStrikeChance1' };
+    const magicStart = { modIds: ['LocalIncreasedPhysicalDamagePercent7', 'LocalIncreasedCriticalStrikeChance1'] };
     const fixture = { ...physBow4, targets: physBow4.targets.slice(0, 2), disabledCurrencies: ['transmute'] };
     const { graph, sol, map } = solveMagicRoute(fixture, magicStart);
     expect(sol.converged).toBe(true);
     expect(graph.actionsByState.flat().some((a) => a.isRestart)).toBe(false);
-    expect(map.magic).toEqual({ whiteSteps: Infinity, discardFirst: false });
+    expect(map.magic).toEqual({ freshSteps: Infinity, discardFirst: false });
     expect(map.bases).toBe(0);
     expect(map.steps.flatMap((s) => s.situations.flatMap((x) => x.outcomes)).some((o) => o.kind === 'restart')).toBe(false);
     assertBellmanAndUses(map);
@@ -304,11 +306,10 @@ describe('Magic-item starting route maps', () => {
 
   it('phys_bow_4 2T magic start (white fallback) starts from the magic item and beats white bases', () => {
     const { map } = solveMagicRoute(physBow4, {
-      prefixModId: 'LocalIncreasedPhysicalDamagePercent7',
-      suffixModId: 'GlobalProjectileSkillGemLevelWeapon5',
+      modIds: ['LocalIncreasedPhysicalDamagePercent7', 'GlobalProjectileSkillGemLevelWeapon5'],
     });
     expect(map.magic).not.toBeNull();
-    expect(map.expectedSteps).toBeLessThan(map.magic!.whiteSteps);
+    expect(map.expectedSteps).toBeLessThan(map.magic!.freshSteps);
     expect(map.magic!.discardFirst).toBe(false);
     expect(map.bases).toBeGreaterThanOrEqual(0);
     expect(map.steps[0].id).toBe('ESSENCE_REGAL');
@@ -320,19 +321,17 @@ describe('Magic-item starting route maps', () => {
     const noOmens = solveMagicRoute(
       physBow4,
       {
-        prefixModId: 'LocalIncreasedPhysicalDamagePercent7',
-        suffixModId: 'GlobalProjectileSkillGemLevelWeapon5',
+        modIds: ['LocalIncreasedPhysicalDamagePercent7', 'GlobalProjectileSkillGemLevelWeapon5'],
       },
       { ...ALL_MECHANISMS_ENABLED, omens: false }
     ).map;
     const endgame = solveMagicRoute(TEST_GOALS[2], {
-      prefixModId: 'LocalIncreasedPhysicalDamagePercent7',
-      suffixModId: 'GlobalProjectileSkillGemLevelWeapon5',
+      modIds: ['LocalIncreasedPhysicalDamagePercent7', 'GlobalProjectileSkillGemLevelWeapon5'],
     }).map;
 
     for (const map of [noOmens, endgame]) {
       expect(map.magic).not.toBeNull();
-      expect(map.expectedSteps).toBeLessThan(map.magic!.whiteSteps);
+      expect(map.expectedSteps).toBeLessThan(map.magic!.freshSteps);
       expect(map.magic!.discardFirst).toBe(false);
       expect(map.bases).toBeGreaterThan(0);
       expect(map.steps.some((s) => s.id === 'NEW_BASE_TRANSMUTE')).toBe(true);
@@ -345,20 +344,18 @@ describe('Magic-item starting route maps', () => {
 
   it('phys_bow_4 1T + low junk S (white fallback) keeps the rare T2 %Phys prefix under calibrated weights', () => {
     const { map } = solveMagicRoute(physBow4, {
-      prefixModId: 'LocalIncreasedPhysicalDamagePercent7',
-      suffixModId: 'LocalIncreasedCriticalStrikeChance1',
+      modIds: ['LocalIncreasedPhysicalDamagePercent7', 'LocalIncreasedCriticalStrikeChance1'],
     });
     expect(map.magic).not.toBeNull();
     expect(map.magic!.discardFirst).toBe(false);
-    expect(map.expectedSteps).toBeLessThan(map.magic!.whiteSteps);
+    expect(map.expectedSteps).toBeLessThan(map.magic!.freshSteps);
     expect(map.steps.length).toBeGreaterThan(0);
     assertBellmanAndUses(map);
   });
 
   it('boots_rib 1T + low-tier FireResistance blocker picks forgemark/annul on the suffix', () => {
     const withAll = solveMagicRoute(bootsRib, {
-      prefixModId: 'MovementVelocity6',
-      suffixModId: 'FireResist1',
+      modIds: ['MovementVelocity6', 'FireResist1'],
     });
     expect(withAll.map.steps[0].id).toBe('FORGEMARK_S');
     expect(withAll.map.bases).toBe(0);
@@ -367,8 +364,7 @@ describe('Magic-item starting route maps', () => {
     const withOmensNoFm = solveMagicRoute(
       bootsRib,
       {
-        prefixModId: 'MovementVelocity6',
-        suffixModId: 'FireResist1',
+        modIds: ['MovementVelocity6', 'FireResist1'],
       },
       { ...ALL_MECHANISMS_ENABLED, forgemark: false }
     );
@@ -379,8 +375,7 @@ describe('Magic-item starting route maps', () => {
     const withoutOmens = solveMagicRoute(
       bootsRib,
       {
-        prefixModId: 'MovementVelocity6',
-        suffixModId: 'FireResist1',
+        modIds: ['MovementVelocity6', 'FireResist1'],
       },
       { ...ALL_MECHANISMS_ENABLED, forgemark: false, omens: false }
     );

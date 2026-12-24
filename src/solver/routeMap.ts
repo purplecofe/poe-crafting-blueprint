@@ -56,6 +56,7 @@ export type OutcomeText =
   | { readonly type: 'swappedJunk'; readonly removed: AffixSide; readonly added: AffixSide }
   | { readonly type: 'addedTwoJunk'; readonly p: number; readonly s: number }
   | { readonly type: 'addedJunk'; readonly side: AffixSide }
+  | { readonly type: 'becameMagicEmpty' }
   | { readonly type: 'stillJunk' };
 
 /** How many unlocked junk modifiers are below the level that Omen of Whittling would remove first. */
@@ -107,8 +108,8 @@ export interface RouteStep {
 }
 
 export interface MagicRouteInfo {
-  /** Infinity when a white base cannot be used at all. */
-  readonly whiteSteps: number;
+  /** Infinity when a fresh base cannot be used at all. */
+  readonly freshSteps: number;
   readonly discardFirst: boolean;
 }
 
@@ -116,6 +117,8 @@ export interface RouteMap {
   readonly steps: readonly RouteStep[];
   readonly shopping: readonly (RouteMaterial & { readonly count: number })[];
   readonly bases: number;
+  /** Minimum non-unique rarity of the base item (0 = white base, 1 = Magic base). */
+  readonly baseRarity: 0 | 1;
   readonly expectedSteps: number;
   readonly startSituationId: string | null;
   readonly restartSituationId: string | null;
@@ -326,6 +329,7 @@ function outcomeOf(
   if (added && removed) return { text: { type: 'swappedJunk', removed, added }, tone: 'neutral' };
   if (plainP + plainS === 2) return { text: { type: 'addedTwoJunk', p: plainP, s: plainS }, tone: 'neutral' };
   if (added) return { text: { type: 'addedJunk', side: added }, tone: 'neutral' };
+  if (from.rarity === 0 && to.rarity === 1) return { text: { type: 'becameMagicEmpty' }, tone: 'neutral' };
   return { text: { type: 'stillJunk' }, tone: 'neutral' };
 }
 
@@ -486,7 +490,7 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = 
       totalTime[s] = occB.time[s] + whiteBases * (occW.time[s] + timeOffset * occW.visits[s]);
     }
     bases = whiteBases;
-    magic = { whiteSteps: sol.stepV[0], discardFirst };
+    magic = { freshSteps: sol.stepV[0], discardFirst };
   } else {
     const occ = occupancyFrom(graph, sol, 0);
     const ownItem = ctx.magicStart !== null;
@@ -496,7 +500,7 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = 
       totalVisits[s] = occ.visits[s] * items;
       totalTime[s] = occ.time[s] * items;
     }
-    magic = ownItem ? { whiteSteps: Infinity, discardFirst: false } : null;
+    magic = ownItem ? { freshSteps: Infinity, discardFirst: false } : null;
   }
 
   // One situation = items that look alike to the player and share the best action.
@@ -609,13 +613,14 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = 
         });
         return {
           id,
-          icons: situations[0].materials.map((m) => m.iconPath),
+          icons: situations[0].materials.length > 0 ? situations[0].materials.map((m) => m.iconPath) : [ctx.pool.base.iconPath],
           uses: s.uses,
           situations,
         };
       }),
     shopping: [...shopping.values()].sort((a, b) => b.count - a.count),
     bases,
+    baseRarity: ctx.profile.minRarity,
     expectedSteps: sol.stepV[startId],
     startSituationId,
     restartSituationId,
