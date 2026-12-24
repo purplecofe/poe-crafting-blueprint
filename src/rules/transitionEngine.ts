@@ -103,6 +103,8 @@ export interface ResolvedGoalContext {
   /** Per target: whether junk blocking it counts as low-level for Omen of Whittling. */
   readonly blockerIsLow: readonly boolean[];
   readonly magicStart: ResolvedMagicStart | null;
+  /** Whether a new white base can be worked on. Without that, an item that goes wrong cannot be replaced. */
+  readonly canRestart: boolean;
   /** What one random modifier can add to a Rare item, by state key, orb minimum level and thinned side. Many removals lead to the same item. */
   readonly rareRolls: Map<string, readonly RawOutcome[]>;
   /** Index of the target an abyss modifier blocks, or -1. */
@@ -1061,6 +1063,7 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
     whittleRefReq,
     trackLow,
     trackCrafted,
+    canRestart: isCurrencyOn('transmute'),
     blockerSide,
     blockerIsLow,
     magicStart,
@@ -1420,18 +1423,20 @@ export function enumerateActionsC(
   };
 
   if (st.rarity === 0) {
-    if (on('transmute')) pushTieredAction('NEW_BASE_TRANSMUTE', (minLvl) => addAnyModOutcomes(st, 1, minLvl));
+    if (ctx.canRestart) pushTieredAction('NEW_BASE_TRANSMUTE', (minLvl) => addAnyModOutcomes(st, 1, minLvl));
     return actions;
   }
 
   const c = getStateCountsC(st, targets);
   const full: Readonly<Record<AffixSide, boolean>> = { P: c.p >= maxP, S: c.s >= maxS };
-  const restartState = startStateC();
-  actions.push({
-    action: 'RESTART',
-    isRestart: true,
-    transitions: [{ state: restartState, key: stateKeyC(restartState), prob: 1 }],
-  });
+  if (ctx.canRestart) {
+    const restartState = startStateC();
+    actions.push({
+      action: 'RESTART',
+      isRestart: true,
+      transitions: [{ state: restartState, key: stateKeyC(restartState), prob: 1 }],
+    });
+  }
 
   // The junk locked in for good keeps a target out, so nothing but a new base helps.
   if (st.fracId === FRAC_DEAD) return actions;
@@ -1518,7 +1523,7 @@ export function enumerateActionsC(
 
   if (st.rarity === 1) {
     // An empty Magic item is worth no more than a new base, so only plan around ones that hold something.
-    if (c.total > 0 && on('augment')) pushTieredAction('AUGMENT', (minLvl) => addAnyModOutcomes(st, 1, minLvl));
+    if ((c.total > 0 || !ctx.canRestart) && on('augment')) pushTieredAction('AUGMENT', (minLvl) => addAnyModOutcomes(st, 1, minLvl));
     if (on('regal')) {
       pushTieredAction('REGAL', (minLvl) => addAnyModOutcomes(st, 2, minLvl));
       for (const [side, name, omen] of [

@@ -19,11 +19,12 @@ VARIABLES
   errorPlan,    \* ghost: plan that produced solve.error, or "none"
   workerState,  \* "none" | "debouncing" (250ms timer) | "running" (Worker)
   workerPlan,   \* plan captured in the active useEffect closure
+  deadline,     \* plan whose 30 s solve timer (SOLVE_TIMEOUT_MS) is pending, or "none"
   followPlan,   \* plan whose situation id is in active = trail[trail.length - 1]
   crashed       \* TRUE if onLocale looks up a missing #s-<active> node
 
 vars == <<plan, effectSynced, solveStatus, solvedPlan, errorPlan,
-          workerState, workerPlan, followPlan, crashed>>
+          workerState, workerPlan, deadline, followPlan, crashed>>
 
 TypeOK ==
   /\ plan \in OptPlans
@@ -33,6 +34,7 @@ TypeOK ==
   /\ errorPlan \in OptPlans
   /\ workerState \in {"none", "debouncing", "running"}
   /\ workerPlan \in OptPlans
+  /\ deadline \in OptPlans
   /\ followPlan \in OptPlans
   /\ crashed \in BOOLEAN
 
@@ -46,6 +48,7 @@ Init ==
   /\ errorPlan = "none"
   /\ workerState = "none"
   /\ workerPlan = "none"
+  /\ deadline = "none"
   /\ followPlan = "none"
   /\ crashed = FALSE
 
@@ -54,14 +57,14 @@ SelectPlanA ==
   /\ plan # "A"
   /\ plan' = "A"
   /\ effectSynced' = FALSE
-  /\ UNCHANGED <<solveStatus, solvedPlan, errorPlan, workerState, workerPlan, followPlan, crashed>>
+  /\ UNCHANGED <<solveStatus, solvedPlan, errorPlan, workerState, workerPlan, deadline, followPlan, crashed>>
 
 SelectPlanB ==
   /\ ~crashed
   /\ plan # "B"
   /\ plan' = "B"
   /\ effectSynced' = FALSE
-  /\ UNCHANGED <<solveStatus, solvedPlan, errorPlan, workerState, workerPlan, followPlan, crashed>>
+  /\ UNCHANGED <<solveStatus, solvedPlan, errorPlan, workerState, workerPlan, deadline, followPlan, crashed>>
 
 \* Removing the last affix, or any other change that leaves nothing to solve: clearing one of a Magic
 \* item's two modifiers (magicIncomplete), or wanting only what is already on it (nothingToMake).
@@ -70,15 +73,16 @@ ClearPlan ==
   /\ plan # "none"
   /\ plan' = "none"
   /\ effectSynced' = FALSE
-  /\ UNCHANGED <<solveStatus, solvedPlan, errorPlan, workerState, workerPlan, followPlan, crashed>>
+  /\ UNCHANGED <<solveStatus, solvedPlan, errorPlan, workerState, workerPlan, deadline, followPlan, crashed>>
 
-\* React cleanup clears the timer and terminates any live Worker (HTML DedicatedWorker.terminate),
+\* React cleanup clears the debounce timer and the deadline, and terminates any live Worker (HTML DedicatedWorker.terminate),
 \* then runs the solve effect body: setTrail([]), keeping solved (.stale) when busy.
 RunSolveEffect ==
   /\ ~crashed
   /\ ~effectSynced
   /\ effectSynced' = TRUE
   /\ followPlan' = "none"
+  /\ deadline' = "none"
   /\ IF plan = "none"
        THEN /\ solveStatus' = "idle"
             /\ solvedPlan' = "none"
@@ -92,14 +96,15 @@ RunSolveEffect ==
             /\ UNCHANGED solvedPlan
   /\ UNCHANGED <<plan, crashed>>
 
-\* 250ms debounce timer fires and spawns a Worker that receives SOLVE.
+\* 250ms debounce timer fires, spawns a Worker that receives SOLVE and starts the 30 s deadline.
 FireDebounceTimer ==
   /\ ~crashed
   /\ workerState = "debouncing"
   /\ workerState' = "running"
+  /\ deadline' = workerPlan
   /\ UNCHANGED <<plan, effectSynced, solveStatus, solvedPlan, errorPlan, workerPlan, followPlan, crashed>>
 
-\* Worker posts SOLVED; onmessage clears trail, then updates solved and solve.
+\* Worker posts SOLVED; onmessage clears the deadline and trail, then updates solved and solve.
 WorkerSolved ==
   /\ ~crashed
   /\ workerState = "running"
@@ -108,10 +113,11 @@ WorkerSolved ==
   /\ errorPlan' = "none"
   /\ workerState' = "none"
   /\ workerPlan' = "none"
+  /\ deadline' = "none"
   /\ followPlan' = "none"
   /\ UNCHANGED <<plan, effectSynced, crashed>>
 
-\* Worker posts ERROR or crashes; fail clears trail and solved and sets error.
+\* Worker posts ERROR or crashes; fail clears the deadline, trail and solved, and sets error.
 WorkerError ==
   /\ ~crashed
   /\ workerState = "running"
@@ -120,6 +126,21 @@ WorkerError ==
   /\ errorPlan' = workerPlan
   /\ workerState' = "none"
   /\ workerPlan' = "none"
+  /\ deadline' = "none"
+  /\ followPlan' = "none"
+  /\ UNCHANGED <<plan, effectSynced, crashed>>
+
+\* The 30 s deadline fires and calls fail, which terminates the Worker. Its guard is only the pending timer,
+\* not a running Worker, so a path that forgets clearTimeout(deadline) fails the plan on screen.
+SolveTimesOut ==
+  /\ ~crashed
+  /\ deadline # "none"
+  /\ solvedPlan' = "none"
+  /\ solveStatus' = "error"
+  /\ errorPlan' = deadline
+  /\ workerState' = "none"
+  /\ workerPlan' = "none"
+  /\ deadline' = "none"
   /\ followPlan' = "none"
   /\ UNCHANGED <<plan, effectSynced, crashed>>
 
@@ -130,14 +151,14 @@ StartFollow ==
   /\ solvedPlan # "none"
   /\ followPlan = "none"
   /\ followPlan' = solvedPlan
-  /\ UNCHANGED <<plan, effectSynced, solveStatus, solvedPlan, errorPlan, workerState, workerPlan, crashed>>
+  /\ UNCHANGED <<plan, effectSynced, solveStatus, solvedPlan, errorPlan, workerState, workerPlan, deadline, crashed>>
 
 \* Clicking "Step back" (to empty trail) or "Stop following", or picking a step in #bar.
 StopFollow ==
   /\ ~crashed
   /\ followPlan # "none"
   /\ followPlan' = "none"
-  /\ UNCHANGED <<plan, effectSynced, solveStatus, solvedPlan, errorPlan, workerState, workerPlan, crashed>>
+  /\ UNCHANGED <<plan, effectSynced, solveStatus, solvedPlan, errorPlan, workerState, workerPlan, deadline, crashed>>
 
 \* Clicking the language toggle calls hold(active ? (document.getElementById('s-' + active)?.querySelector('.n') ?? null) : null)
 \* (onLocale). The optional chain no longer throws, but a missing #s-<active> would still lose the
@@ -145,10 +166,10 @@ StopFollow ==
 SwitchLocale ==
   /\ ~crashed
   /\ crashed' = (followPlan # "none" /\ followPlan # solvedPlan)
-  /\ UNCHANGED <<plan, effectSynced, solveStatus, solvedPlan, errorPlan, workerState, workerPlan, followPlan>>
+  /\ UNCHANGED <<plan, effectSynced, solveStatus, solvedPlan, errorPlan, workerState, workerPlan, deadline, followPlan>>
 
-\* App changes session.id, the key of Planner, so React unmounts it (its cleanup clears the timer and
-\* terminates the Worker) and mounts a new one in the same step. Causes: "Start over" and a pasted item
+\* App changes session.id, the key of Planner, so React unmounts it (its cleanup clears both timers
+\* and terminates the Worker) and mounts a new one in the same step. Causes: "Start over" and a pasted item
 \* (onGo), and popstate, which covers Undo, back/forward and a link opened in this tab.
 RemountPlanner ==
   /\ ~crashed
@@ -159,6 +180,7 @@ RemountPlanner ==
   /\ errorPlan' = "none"
   /\ workerState' = "none"
   /\ workerPlan' = "none"
+  /\ deadline' = "none"
   /\ followPlan' = "none"
   /\ UNCHANGED crashed
 
@@ -175,6 +197,7 @@ Next ==
   \/ FireDebounceTimer
   \/ WorkerSolved
   \/ WorkerError
+  \/ SolveTimesOut
   \/ StartFollow
   \/ StopFollow
   \/ SwitchLocale
@@ -198,5 +221,9 @@ FollowAlongMatchesRoute ==
   (followPlan # "none") => (solvedPlan = followPlan)
 
 LocaleSwitchSafe == ~crashed
+
+\* A finished or cancelled solve leaves no timer behind that could later replace its route with an error.
+DeadlineBelongsToSolve ==
+  (deadline # "none") => (workerState = "running" /\ deadline = workerPlan)
 
 ====
