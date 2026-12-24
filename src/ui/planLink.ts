@@ -64,7 +64,7 @@ export function planToHash(plan: Plan, kinds: readonly AffixKind[]): string {
   if (mods.length) q.set('mods', mods.join(','));
   const offSet = offSetOfPlan(plan);
   const offTokens: string[] = [];
-  for (const g of ['essences', 'omens', 'desecration', 'orbs'] as const) {
+  for (const g of ['essences', 'omens', 'desecration', 'forgemark', 'bloodmark', 'orbs'] as const) {
     const items = CURRENCY_ITEMS_BY_GROUP[g];
     const offItems = items.filter((i) => offSet.has(i.id));
     if (offItems.length === 0) continue;

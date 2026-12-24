@@ -3,7 +3,7 @@ import path from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { WEAPON_ESSENCES } from '../src/data/essences';
-import { ABYSS_BONES, getItemProfile, type LevelCState, type MacroCategory } from '../src/data/types';
+import { ABYSS_BONES, BLOODVIALS, FORGEMARK_FAMILIES, getItemProfile, type LevelCState, type MacroCategory } from '../src/data/types';
 import { errorDetail, type ErrorDetail } from '../src/errors';
 import { WORDS } from '../src/i18n';
 import { faqPathFor, pathFor, pickLocale, type Locale } from '../src/i18n/locale';
@@ -26,7 +26,7 @@ const kindsOf = (baseId: string) => kindsFor(dataset, baseId, 82);
 const goals = (['weapon', 'armour', 'offhand', 'accessory', 'jewel'] satisfies MacroCategory[]).map((macro) => {
   const base = basesByClass.find((b) => getItemProfile(b.itemClass).macro === macro)!;
   const chosen: AffixKind[] = [];
-  for (const source of ['roll', 'abyss', 'essence'] as const) {
+  for (const source of ['roll', 'abyss', 'essence', 'bloodmark'] as const) {
     const next = kindsOf(base.id).find((k) => k.source === source && !clashWith(k, chosen, getItemProfile(base.itemClass)));
     if (next) chosen.push(next);
   }
@@ -74,8 +74,27 @@ describe('both languages describe the same route', () => {
   it('names materials as the game data does', () => {
     const official = new Map(Object.values(dataset.currencies).flat().map((c) => [c.name, c.nameZh]));
     expect(materials.size).toBeGreaterThan(5);
-    expect(CURRENCY_TOGGLES).toHaveLength(29);
-    for (const x of [...materials.values(), ...Object.values(ABYSS_BONES), ...WEAPON_ESSENCES, ...CURRENCY_TOGGLES.filter((t) => !t.essenceTier)]) {
+    expect(CURRENCY_TOGGLES).toHaveLength(48);
+    expect(new Set(CURRENCY_TOGGLES.map((t) => t.id)).size).toBe(48);
+    const { ctx } = solveGoal({
+      id: '', title: '', description: '', baseId: goals[0].base.id, ilvl: 82,
+      targets: goals[0].chosen.map((k) => toTarget(k, defaultMinReq(k))),
+    });
+    const st = { rarity: 2 as const, mask: 0, lowP: 0, highP: 0, lowS: 0, highS: 0, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 };
+    const greaterMats = [
+      ...actionMaterials('OMEN_GREATER_EXALT', st, ctx),
+      ...actionMaterials('OMEN_SINISTRAL_GREATER_EXALT', st, ctx),
+      ...actionMaterials('OMEN_DEXTRAL_GREATER_EXALT', st, ctx),
+    ];
+    for (const x of [
+      ...materials.values(),
+      ...greaterMats,
+      ...Object.values(ABYSS_BONES),
+      ...WEAPON_ESSENCES,
+      ...Object.values(FORGEMARK_FAMILIES).flatMap((f) => Object.values(f).filter((s) => s !== undefined)),
+      ...Object.values(BLOODVIALS),
+      ...CURRENCY_TOGGLES.filter((t) => !t.essenceTier),
+    ]) {
       expect(official.get(x.name), x.name).toBe(x.nameZh);
     }
     for (const t of CURRENCY_TOGGLES.filter((t) => t.essenceTier)) {
@@ -90,26 +109,26 @@ describe('both languages describe the same route', () => {
       { type: 'lockedBlocker' },
       { type: 'lockedTarget', target: 0 },
       { type: 'gainedAndLost', gained: [0, 1], lost: [2] },
-      ...(['roll', 'essence', 'abyss'] as const).flatMap((via) =>
+      { type: 'gainedAndBlocked', gained: [0], blocked: [1] },
+      { type: 'gained', via: 'roll', gained: [0, 1], replaced: null },
+      ...sides.map((junk) => ({ type: 'gained' as const, via: 'roll' as const, gained: [0], replaced: null, junk })),
+      ...(['roll', 'essence', 'abyss', 'forgemark', 'bloodmark'] as const).flatMap((via) =>
         [null, ...sides].map((replaced) => ({ type: 'gained' as const, via, gained: [0], replaced }))
       ),
-      { type: 'gained', via: 'roll', gained: [0], replaced: null, also: { kind: 'junk', side: 'P' } },
-      { type: 'gained', via: 'roll', gained: [0], replaced: null, also: { kind: 'junk', side: 'S' } },
-      { type: 'gained', via: 'roll', gained: [0], replaced: null, also: { kind: 'blocked', target: 1 } },
       { type: 'lostToBlocker', lost: [0] },
       { type: 'blocked', targets: [0] },
-      { type: 'blocked', targets: [0], alsoJunk: 'P' },
-      { type: 'blocked', targets: [0], alsoJunk: 'S' },
+      { type: 'blocked', targets: [0, 1] },
+      ...sides.map((junk) => ({ type: 'blocked' as const, targets: [0], junk })),
       { type: 'unblocked', targets: [0] },
       ...[null, ...sides].map((added) => ({ type: 'lost' as const, lost: [0], added })),
       { type: 'abyssMissed', blocks: null },
       { type: 'abyssMissed', blocks: 0 },
       ...[null, ...sides].map((side) => ({ type: 'removedJunk' as const, side })),
       { type: 'swappedJunk', removed: 'P', added: 'S' },
+      { type: 'addedTwoJunk', p: 2, s: 0 },
+      { type: 'addedTwoJunk', p: 0, s: 2 },
+      { type: 'addedTwoJunk', p: 1, s: 1 },
       ...sides.flatMap((side) => [{ type: 'addedJunk' as const, side }, { type: 'lockedJunk' as const, side }]),
-      { type: 'addedJunk', side: 'P', second: 'P' },
-      { type: 'addedJunk', side: 'S', second: 'S' },
-      { type: 'addedJunk', side: 'P', second: 'S' },
       { type: 'stillJunk' },
     ];
     const slots: RouteSlot[] = [
@@ -143,6 +162,8 @@ describe('both languages describe the same route', () => {
     expect(WORDS.zh.m.error(errors[5], String)).toContain('前綴 3/2');
     expect(WORDS.en.m.outcome(outcomes[2], (i) => `T${i}`)).toBe('Hit {T0} and {T1}, but lost {T2}');
     expect(Object.keys(WORDS.en.m.steps).sort()).toEqual([...STEP_IDS].sort());
+    expect(WORDS.zh.m.faq.missing.rows.otherCurrency.why).not.toContain('大幅提升之兆');
+    expect(WORDS.en.m.faq.missing.rows.otherCurrency.why).not.toContain('Omen of Greater Exaltation');
     expect(errorDetail(new Error('x'))).toEqual({ code: 'unexpected', message: 'x' });
   });
 
@@ -244,18 +265,28 @@ describe('choosing a language', () => {
   it('lists every currency a route can use in the FAQ', () => {
     // Two open sides and a target on each, so desecration needs both Necromancy omens.
     const ctx = {
-      targets: [{ side: 'P' }, { side: 'S' }], maxP: 3, maxS: 3, profile: getItemProfile('Bow'),
+      targets: [
+        { side: 'P', lich: 'ulaman' },
+        { side: 'S', lich: 'amanamu' },
+        { side: 'P', lich: 'kurgal' },
+      ],
+      maxP: 3,
+      maxS: 3,
+      profile: getItemProfile('Bow'),
     } as unknown as ResolvedGoalContext;
     const st = { mask: 0, lowP: 0, highP: 0, lowS: 0, highS: 0 } as LevelCState;
     const used = STEP_IDS
-      .flatMap((id) => [0, 1].flatMap((t) => actionMaterials(`${id}:${t}`, st, ctx)))
+      .flatMap((id) => [0, 1, 2].flatMap((t) => actionMaterials(`${id}:${t}`, st, ctx)))
       .filter((x) => x.name !== 'Essence');
     const essences = WEAPON_ESSENCES.map((e) => ({
       name: e.name.replace(/^.*Essence of /, ''),
       nameZh: e.nameZh.replace(/^(低階|高階|完美)|精髓$/g, ''),
     }));
+    const forgemarks = Object.values(FORGEMARK_FAMILIES).flatMap((f) =>
+      Object.values(f).filter((s) => s !== undefined)
+    );
     const [zh, en] = LOCALES.map((l) => JSON.stringify(WORDS[l].m.faq.start.items.currencies.a));
-    for (const x of [...used, ...essences, ...Object.values(ABYSS_BONES)]) {
+    for (const x of [...used, ...essences, ...Object.values(ABYSS_BONES), ...forgemarks, ...Object.values(BLOODVIALS)]) {
       expect(zh).toContain(x.nameZh);
       expect(en).toContain(x.name);
     }

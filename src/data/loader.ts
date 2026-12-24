@@ -72,6 +72,8 @@ export function parseWeaponDataset(raw: unknown): WeaponDataset {
       omens: (Array.isArray(cur.omens) ? cur.omens : []) as WeaponDataset['currencies']['omens'],
       fracture: (Array.isArray(cur.fracture) ? cur.fracture : []) as WeaponDataset['currencies']['fracture'],
       desecrate: (Array.isArray(cur.desecrate) ? cur.desecrate : []) as WeaponDataset['currencies']['desecrate'],
+      forgemark: (Array.isArray(cur.forgemark) ? cur.forgemark : []) as WeaponDataset['currencies']['forgemark'],
+      bloodmark: (Array.isArray(cur.bloodmark) ? cur.bloodmark : []) as WeaponDataset['currencies']['bloodmark'],
     },
   };
 }
@@ -119,9 +121,16 @@ function resolveSideWeights(
     let weight: number;
     let provenance: WeightProvenance;
 
-    if (exactOverride) {
+    if (
+      exactOverride &&
+      (exactOverride.provenance === 'manual_override' || groupOverride?.provenance !== 'manual_override')
+    ) {
       weight = Math.max(1, exactOverride.weight);
       provenance = exactOverride.provenance;
+    } else if (mod.domain !== 'item') {
+      // Desecrated and bloodmarked pools have unknown real weights and use flat weights.
+      weight = overlay.mode === 'repoe_uniform' ? 1 : 100;
+      provenance = overlay.mode === 'repoe_uniform' ? 'repoe_exact' : overlay.defaultProvenance;
     } else if (overlay.mode === 'repoe_uniform') {
       if (groupOverride) {
         weight = Math.max(1, groupOverride.weight);
@@ -157,16 +166,17 @@ function perfectEssenceMods(itemClass: string, ilvl: number): ResolvedMod[] {
     const grant = essenceGrantFor(e, itemClass);
     if (!grant?.text) return [];
     const id = perfectEssenceModId(e);
+    const groups = grant.groups ?? [id];
     return [{
       id,
       name: e.name,
       nameZh: e.nameZh,
       side: e.side,
       domain: 'item' as const,
-      groups: [id],
-      primaryGroup: id,
+      groups,
+      primaryGroup: groups[0],
       requiredLevel: PERFECT_ESSENCE_MOD_LEVEL,
-      stats: [],
+      stats: [id],
       text: grant.text,
       textZh: grant.textZh,
       weight: 0,
@@ -195,13 +205,16 @@ export function resolveWeaponPool(
   const itemS: RawWeaponMod[] = [];
   const desP: RawWeaponMod[] = [];
   const desS: RawWeaponMod[] = [];
+  const bmS: RawWeaponMod[] = [];
 
   for (const mod of dataset.mods) {
     if (mod.requiredLevel > ilvl || !canSpawnOn(mod, baseTags)) continue;
     if (mod.domain === 'item') {
       (mod.side === 'P' ? itemP : itemS).push(mod);
-    } else {
+    } else if (mod.domain === 'desecrated') {
       (mod.side === 'P' ? desP : desS).push(mod);
+    } else if (mod.domain === 'bloodmarked' && mod.side === 'S') {
+      bmS.push(mod);
     }
   }
 
@@ -213,6 +226,7 @@ export function resolveWeaponPool(
     suffixes: resolveSideWeights(itemS, overlay),
     desecratedPrefixes: resolveSideWeights(desP, overlay),
     desecratedSuffixes: resolveSideWeights(desS, overlay),
+    bloodmarkedSuffixes: resolveSideWeights(bmS, overlay),
     essenceMods: perfectEssenceMods(base.itemClass, ilvl),
   };
 }

@@ -110,7 +110,7 @@ function Tiers({ kind, label, isOn, isPressed, onPick }: {
   );
 }
 
-const SOURCES = ['roll', 'essence', 'abyss'] as const;
+const SOURCES = ['roll', 'essence', 'abyss', 'bloodmark'] as const;
 
 export function AffixPicker({ kinds, side, chosen, blocked, itemClass, disabledEssenceTiers, onAdd }: {
   kinds: readonly AffixKind[];

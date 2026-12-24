@@ -69,6 +69,14 @@ describe('plan links', () => {
     const allOrbsHash = planToHash(allOrbsOff, kinds);
     expect(allOrbsHash).toContain('off=orbs');
     expect(planFromHash(data, allOrbsHash)).toEqual({ plan: allOrbsOff, note: null });
+
+    // Links made before single currencies could be turned off name whole groups.
+    const marksOff = planFromHash(data, `#base=Items/${BOW}&ilvl=82&off=forgemark,bloodmark`);
+    expect(marksOff.plan.mechs).toEqual({ ...ALL_MECHANISMS_ENABLED, forgemark: false, bloodmark: false });
+    expect(marksOff.plan.disabled).toBeUndefined();
+    expect(planToHash(marksOff.plan, kinds)).toContain('off=forgemark,bloodmark');
+    const oneVialOff: Plan = { ...DEFAULT_PLAN, base, disabled: ['crimson_iron', 'bloodvial_of_eldra'] };
+    expect(planFromHash(data, planToHash(oneVialOff, kinds))).toEqual({ plan: oneVialOff, note: null });
   });
 
   it('decodes legacy hashes without blue to magic: null and re-encodes identically', () => {

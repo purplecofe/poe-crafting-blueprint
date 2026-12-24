@@ -196,8 +196,24 @@ function buildGeneratedGoals(): CraftingGoal[] {
       baseId: bowBaseId,
       ilvl: 75,
       targetCount: 1,
-      mechs: { essences: true, omens: false, fracture: false, desecration: false },
+      mechs: { essences: true, omens: false, fracture: false, desecration: false, forgemark: false, bloodmark: false },
       tier: 'normal',
+    },
+    {
+      id: 'bow_ilvl60_forgemark_normal',
+      baseId: bowBaseId,
+      ilvl: 60,
+      targetCount: 2,
+      mechs: { essences: false, omens: false, fracture: false, desecration: false, forgemark: true, bloodmark: false },
+      tier: 'normal',
+    },
+    {
+      id: 'bow_ilvl82_forgemark_perfect',
+      baseId: bowBaseId,
+      ilvl: 82,
+      targetCount: 2,
+      mechs: { essences: false, omens: true, fracture: false, desecration: false, forgemark: true, bloodmark: false },
+      tier: 'perfect',
     },
     {
       id: 'sword_ilvl82_all_perfect_1p1s',
@@ -323,6 +339,22 @@ function buildGeneratedGoals(): CraftingGoal[] {
         return acc;
       }, []),
     },
+    {
+      id: 'bow_ilvl82_bloodmark_komaki',
+      targets: [
+        targetOf(lowP),
+        {
+          id: 'ConquerorsBowPoisonOnHit1',
+          label: 'ConquerorsBowPoisonOnHit1',
+          side: 'S',
+          group: 'PoisonOnHit',
+          modId: 'ConquerorsBowPoisonOnHit1',
+          minReq: 65,
+          isDesecrated: false,
+          isBloodmarked: true,
+        },
+      ],
+    },
   ];
   for (const goal of extra) {
     goals.push({
@@ -342,7 +374,7 @@ function buildGeneratedGoals(): CraftingGoal[] {
 describe('MDP graph and solver invariants', () => {
   const goals = buildGeneratedGoals();
   it('generates every goal configuration', () => {
-    expect(goals.length).toBe(13);
+    expect(goals.length).toBe(16);
   });
 
   it('starts from every kind of Magic item', () => {

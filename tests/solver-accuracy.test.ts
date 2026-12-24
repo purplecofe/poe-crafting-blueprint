@@ -18,7 +18,7 @@ const HARD_GOALS: Readonly<Record<string, string>> = {
   'stopped far from the best route':
     '#base=Items/Armours/Shields/FourShieldDemigod&ilvl=86&mods=FireResist8,MaximumChaosResist3,LocalIncreasedEvasionAndEnergyShield8,MaximumFireResist3,LocalBlockChance3,IncreasedLife11&off=essences,omens,fracture&orb=greater',
   'misjudged its own route':
-    '#base=Items/Armours/Gloves/FourGlovesInt6Endgame&ilvl=86&mods=essence:Perfect+Essence+of+Opulence,essence:Perfect+Essence+of+Grounding,FireResist8,AddedLightningDamage9,IncreasedLife9,IncreasedMana9&off=omens,fracture&orb=normal',
+    '#base=Items/Armours/Gloves/FourGlovesInt6Endgame&ilvl=86&mods=essence:Perfect+Essence+of+Opulence,ChaosResist6,FireResist8,AddedLightningDamage9,IncreasedLife9,IncreasedMana9&off=omens,fracture&orb=normal',
 };
 
 function solveLink(hash: string) {
@@ -48,6 +48,15 @@ describe('Solver accuracy', () => {
     const { steps, winBeforeRestart } = evaluate(rareWin(), Int32Array.from([0, 0, -1, 0]));
     expect(winBeforeRestart / 1e-6).toBeCloseTo(1, 12);
     expect(steps / 6e6).toBeCloseTo(1, 12);
+  });
+
+  it('drops a second Perfect Essence from a shared link', () => {
+    const { note, plan } = planFromHash(
+      dataset,
+      '#base=Items/Armours/Gloves/FourGlovesInt6Endgame&ilvl=86&mods=essence:Perfect+Essence+of+Opulence,essence:Perfect+Essence+of+Grounding,FireResist8'
+    );
+    expect(note).toEqual({ code: 'affixesLost', count: 1 });
+    expect(plan.picks).toHaveLength(2);
   });
 
   it.each(Object.entries(HARD_GOALS))('reports what its route costs and proves it is near the best: %s', (_, hash) => {

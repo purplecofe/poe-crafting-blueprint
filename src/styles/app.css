@@ -256,7 +256,8 @@ button.out:hover { filter: brightness(1.15); }
 .dim .situation.active .more { opacity: 1; }
 .dim #wire { opacity: .35; }
 
-#bar { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; gap: 2px; background: #050505; border-radius: 16px; padding: 6px; box-shadow: 0 10px 30px #000a; max-width: calc(100vw - 16px); overflow-x: auto; scrollbar-width: none; }
+/* Long routes wrap, so that every step stays in reach. The margins keep clear of `.data-ver`. */
+#bar { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; background: #050505; border-radius: 16px; padding: 6px; box-shadow: 0 10px 30px #000a; width: max-content; max-width: calc(100vw - 340px); }
 #bar button { font-size: 15px; padding: 6px 12px; border-radius: 10px; display: flex; align-items: center; gap: 6px; white-space: nowrap; min-height: 44px; flex: none; }
 #bar > span { align-self: center; padding: 0 12px; color: #f5b91e; white-space: nowrap; flex: none; }
 #bar button:hover { background: #2a2a2c; }
@@ -346,7 +347,7 @@ html:has(#faq) { scroll-padding-top: 72px; }
   .out .pct { min-width: 66px; font-size: 20px; }
   .out .to { width: 30px; height: 30px; }
   .situation, .step { scroll-margin-top: 12px; }
-  #bar { left: 8px; right: 8px; transform: none; }
+  #bar { left: 8px; right: 8px; transform: none; width: auto; max-width: none; flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; }
   #faq { grid-template-columns: minmax(0, 1fr); gap: 40px; padding: 28px 16px 64px; }
   #faq nav { position: static; max-height: none; }
   #faq nav > ul { gap: 0; }

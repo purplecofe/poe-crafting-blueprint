@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { isoDateOf, parseWeaponDataset } from './data/loader';
 import {
+  BLOODVIALS,
   canStartFromMagic,
   CURRENCY_TIER_ORDER,
   getItemProfile,
   MAX_ITEM_LEVEL,
+  OPTIONAL_MECHANISMS,
   profileOfBase,
   requiredLevelOf,
   type AffixSide,
@@ -28,6 +30,7 @@ import {
   CURRENCY_TOGGLE_BY_ID,
   disabledEssenceTiersFromOffSet,
   essenceTierToggleId,
+  markToggleId,
   normalizeOffSet,
   type CurrencyToggleItem,
 } from './rules/mechanicsRegistry';
@@ -177,6 +180,8 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     if (clash?.code === 'sideFull') return m.sideFull(clash.side);
     if (clash?.code === 'sameGroup') return m.sameGroup(clash.other.label[locale]);
     if (clash?.code === 'oneAbyss') return m.oneAbyss;
+    if (clash?.code === 'oneEssence') return m.oneEssence;
+    if (clash?.code === 'oneBloodmark') return m.oneBloodmark;
     if (k.source === 'abyss') {
       if (!mechs.desecration) return m.methodOff('desecration');
       if (offCurrencies.has(abyssBoneToggleId(profile.abyssBone.id))) return m.currencyOff(nameOf(profile.abyssBone));
@@ -184,6 +189,11 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     if (k.source === 'essence') {
       if (!mechs.essences) return m.methodOff('essences');
       if (offCurrencies.has(essenceTierToggleId('perfect'))) return m.currencyOff(m.essenceTiers.perfect);
+    }
+    if (k.source === 'bloodmark') {
+      if (!mechs.bloodmark) return m.methodOff('bloodmark');
+      const vials = [...new Set(k.tiers.flatMap((t) => t.bloodvials ?? []))].map((v) => BLOODVIALS[v]);
+      if (vials.every((v) => offCurrencies.has(markToggleId(v)))) return m.currencyOff(vials.map(nameOf).join(' / '));
     }
     return null;
   };
@@ -346,8 +356,12 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   const macroClasses = data.weaponClasses.filter(
     (c) => getItemProfile(c).macro === macro && data.bases.some((b) => b.itemClass === c)
   );
-  const canUse = (method: MechanismId) => method !== 'essences' || profile.allowEssences;
-  const off = (['essences', 'omens', 'fracture', 'desecration'] as const).filter((k) => !mechs[k] && canUse(k));
+  /** Why the item class cannot use a method. */
+  const unusable: Partial<Record<MechanismId, string>> = {
+    ...(!profile.allowEssences && { essences: m.noEssenceOnJewels }),
+    ...(!profile.allowBloodmark && { bloodmark: m.noBloodmarkOnJewels }),
+  };
+  const off = OPTIONAL_MECHANISMS.filter((k) => !mechs[k] && !unusable[k]);
   const toggleOneCurrency = (id: string) => {
     const next = new Set(offCurrencies);
     if (next.has(id)) next.delete(id);
@@ -370,39 +384,39 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     if (!disabled) return off.length ? m.without(off) : m.everythingAllowed;
     const names = [...offCurrencies]
       .map((id) => CURRENCY_TOGGLE_BY_ID.get(id))
-      .filter((item): item is CurrencyToggleItem => !!item && (item.group !== 'essences' || profile.allowEssences));
+      .filter((item): item is CurrencyToggleItem => !!item && (item.group === 'orbs' || !unusable[item.group]));
     if (names.length === 0) return m.everythingAllowed;
     if (names.length <= 2) return m.withoutItems(names.map(toggleLabel));
     return m.disabledCount(names.length);
   })();
-  const renderChip = (item: CurrencyToggleItem, locked = false) => (
+  const renderChip = (item: CurrencyToggleItem, whyLocked?: string) => (
     <button
       key={item.id}
       type="button"
       className="cur-chip"
-      disabled={locked}
-      title={locked ? m.noEssenceOnJewels : toggleLabel(item)}
-      aria-pressed={locked ? false : !offCurrencies.has(item.id)}
+      disabled={!!whyLocked}
+      title={whyLocked ?? toggleLabel(item)}
+      aria-pressed={whyLocked ? false : !offCurrencies.has(item.id)}
       onClick={() => toggleOneCurrency(item.id)}
     >
       <Img path={item.iconPath} />
       <span>{toggleLabel(item)}</span>
     </button>
   );
-  const renderGroupHead = (title: string, items: readonly CurrencyToggleItem[], locked = false, note?: string) => {
-    const on = locked ? 0 : countOn(items);
+  const renderGroupHead = (title: string, items: readonly CurrencyToggleItem[], whyLocked?: string) => {
+    const on = whyLocked ? 0 : countOn(items);
     const partial = on > 0 && on < items.length;
     return (
       <div className="lim-head">
         <span className="lim-title">
           {title}
           <span className={`lim-count ${partial ? 'partial' : ''}`}>{on}/{items.length}</span>
-          {note && <small>{note}</small>}
+          {whyLocked && <small>{whyLocked}</small>}
         </span>
         <button
           type="button"
           className="lim-all"
-          disabled={locked}
+          disabled={!!whyLocked}
           onClick={() => toggleManyCurrencies(items)}
         >
           {on === items.length ? m.turnAllOff : m.turnAllOn}
@@ -652,12 +666,12 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                     <div className="n panel limits">
                       {CURRENCY_GROUP_ORDER.map((group) => {
                         const items = CURRENCY_ITEMS_BY_GROUP[group];
-                        const locked = group === 'essences' && !profile.allowEssences;
+                        const whyLocked = group === 'orbs' ? undefined : unusable[group];
                         return (
                           <div key={group} className="lim-sec">
-                            {renderGroupHead(m.currencyGroups[group], items, locked, locked ? m.noEssenceOnJewels : undefined)}
+                            {renderGroupHead(m.currencyGroups[group], items, whyLocked)}
                             <div className="cur-grid">
-                              {items.map((item) => renderChip(item, locked))}
+                              {items.map((item) => renderChip(item, whyLocked))}
                             </div>
                           </div>
                         );
