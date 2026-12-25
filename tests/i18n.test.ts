@@ -52,7 +52,7 @@ describe('both languages describe the same route', () => {
             ...m.steps[s.id],
             ...s.situations.flatMap((x) => [
               m.use(x.materials.map(nameOf)),
-              ...[...x.board.prefixes, ...x.board.suffixes].map((q) => m.slot(q, name)),
+              ...[...x.board.prefixes, ...x.board.suffixes].map((q) => m.slot(q, name, String)),
               ...(x.hint ? [m.lowJunk(x.hint)] : []),
               ...x.outcomes.flatMap((o) => [m.outcome(o.text, name), ...(o.note ? [m.lowJunk(o.note)] : [])]),
             ]),
@@ -148,6 +148,8 @@ describe('both languages describe the same route', () => {
       { code: 'magicModNotInPool', side: 'P', baseName: 'x', ilvl: 1 },
       { code: 'magicModNotInPool', side: 'S', baseName: 'x', ilvl: 1 },
       { code: 'magicModsClash' },
+      { code: 'rareModNotOnBase', mod: 0, baseName: 'Bow', ilvl: 1 }, { code: 'rareModsOverfull', used: { P: 4, S: 1 }, maxP: 3, maxS: 3 },
+      { code: 'rareSourcesClash' }, { code: 'noSafeRoute' },
       { code: 'tooManyStates', max: 1 }, { code: 'unreachable' }, { code: 'badProbabilities', sum: 2 }, { code: 'notSolvedYet' }, { code: 'solveTimedOut', seconds: 30 }, { code: 'workerCrashed' },
     ];
     for (const locale of LOCALES) {
@@ -155,7 +157,7 @@ describe('both languages describe the same route', () => {
       const name = (i: number) => `T${i}`;
       const said = [
         ...outcomes.map((o) => m.outcome(o, name)),
-        ...slots.map((s) => m.slot(s, name)),
+        ...slots.map((s) => m.slot(s, name, (id) => `[${id}]`)),
         ...errors.map((e) => m.error(e, name)),
       ];
       expect(new Set(said).size, 'two situations read the same').toBe(said.length);

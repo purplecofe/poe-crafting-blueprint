@@ -14,6 +14,13 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 const PROTO_CACHE_DIR =
   'C:\\Users\\user\\.gemini\\antigravity\\brain\\a55fcd91-9f78-4c57-8632-cd9665ff0e59\\scratch\\proto-poe2-craft\\cache';
 
+/** Rings, belts and amulets made at the Genesis Tree can hold modifiers that currency never rolls on them. */
+const GENESIS_TAG = /^genesis_tree_/;
+/** An Altered Collarbone adds this to a ring, belt or amulet, for its Otherworldly modifiers. */
+const OTHERWORLDLY_TAG = 'breach_desecration';
+/** Tags no base has, whose modifiers an item can still hold. */
+const isAddedTag = (tag) => GENESIS_TAG.test(tag) || tag === OTHERWORLDLY_TAG;
+
 const ARMOUR_ATTR_SUFFIXES = ['str', 'dex', 'int', 'str_dex', 'str_int', 'dex_int', 'str_dex_int'];
 const armourModSlugs = (prefix) => ARMOUR_ATTR_SUFFIXES.map((s) => `${prefix}_${s}`);
 
@@ -623,7 +630,11 @@ function parsePoE2DBWeaponPage(html, enHtml, slug) {
   const enMv = parseModsView(enHtml);
   for (const [list, enList, domain] of [
     [mv?.normal, enMv?.normal, 'item'],
+    // Genesis Tree modifiers, which RePoE keeps in the ordinary domain.
+    [mv?.breach_minion, enMv?.breach_minion, 'item'],
+    [mv?.breach_caster, enMv?.breach_caster, 'item'],
     [mv?.desecrated, enMv?.desecrated, 'desecrated'],
+    [mv?.breach_otherworldly, enMv?.breach_otherworldly, 'desecrated'],
     [mv?.bloodmark, enMv?.bloodmark, 'bloodmarked'],
   ]) {
     if (!Array.isArray(list)) continue;
@@ -851,7 +862,10 @@ async function main() {
     if (!b.name || /\[DNT\]/i.test(b.name)) continue;
     if (MACRO_BY_CLASS.get(b.item_class) === 'weapon' && b.properties?.physical_damage_max === 0) continue;
 
-    const tags = Array.isArray(b.tags) ? b.tags : [];
+    const ownTags = Array.isArray(b.tags) ? b.tags : [];
+    // An implicit such as Grasping Mail's "can roll Ring Modifiers" works by adding tags to the item.
+    const addedTags = (b.implicits ?? []).flatMap((i) => rawMods[i]?.adds_tags ?? []);
+    const tags = [...new Set([...ownTags, ...addedTags])];
     if (/Demigod/i.test(id) || tags.includes('demigods')) continue;
     // Runeforged bases are left out on purpose. The name check catches ones RePoE does not tag.
     if (tags.includes('runeforged') || /^Rune(forged|mastered) /.test(b.name)) {
@@ -1024,7 +1038,7 @@ async function main() {
     if (!Array.isArray(m.spawn_weights) || m.spawn_weights.length === 0) continue;
 
     const canSpawnOnWeapon = m.spawn_weights.some(
-      (sw) => sw.weight > 0 && allWeaponTags.has(sw.tag)
+      (sw) => sw.weight > 0 && (allWeaponTags.has(sw.tag) || isAddedTag(sw.tag))
     );
     if (!canSpawnOnWeapon) continue;
 
@@ -1038,7 +1052,7 @@ async function main() {
         ? (m.implicit_tags ?? []).map((t) => BLOODVIAL_TAG_MAP[t]).filter(Boolean)
         : [];
     const relevantWeights = m.spawn_weights
-      .filter((sw) => allWeaponTags.has(sw.tag) || sw.tag === 'default')
+      .filter((sw) => allWeaponTags.has(sw.tag) || isAddedTag(sw.tag) || sw.tag === 'default')
       .map((sw) => [sw.tag, sw.weight > 0 ? 1 : 0]);
 
     if (domain === 'item') itemModCount++;

@@ -1,6 +1,14 @@
 import { ALL_MIN_MOD_LEVELS, DESECRATED_SLOT_SHARE, lichOfModId, type BloodvialId, type LichId, type ResolvedMod } from '../data/types';
 import { parseAction, type StepId } from '../rules/mechanicsRegistry';
-import { desJunkCode, FRAC_DEAD, fracJunkCode, type ResolvedGoalContext } from '../rules/transitionEngine';
+import {
+  CRAFTED_JUNK,
+  DES_PLAIN_TARGET,
+  desJunkCode,
+  FRAC_DEAD,
+  fracJunkCode,
+  rememberKnown,
+  type ResolvedGoalContext,
+} from '../rules/transitionEngine';
 import type { MdpGraph } from './mdpGraph';
 
 export interface MonteCarloReport {
@@ -17,6 +25,8 @@ export interface MonteCarloReport {
   readonly gapPct: number;
   readonly missingPolicyHits: number;
   readonly timeoutCount: number;
+  /** Unrounded mean and variance of one trial, for pooling batches. */
+  readonly sample: { readonly mean: number; readonly variance: number };
 }
 
 interface CompiledPoolSide {
@@ -118,6 +128,14 @@ export function runConcreteMonteCarlo(
     seed?: number;
     maxStepsPerTrial?: number;
     onProgress?: (done: number, total: number) => void;
+    /** Start from a fresh base even when the goal starts from the player's own item. */
+    fresh?: boolean;
+    /**
+     * Values of the graph's states. Each trial then scores V(start) plus, for every step taken, what the step
+     * really costs on the concrete item minus what V promised. The mean is still the expected number of actions,
+     * whatever V is, but trials differ far less because V already explains most of the luck.
+     */
+    values?: ArrayLike<number>;
   } = {}
 ): MonteCarloReport {
   const trials = opts.trials ?? 50000;
@@ -187,20 +205,51 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
     return { n, total, cdf, weights, reqs, isLow, targetIdx, blocks, groupIds, sideNum, lichCode };
   };
 
-  // Essence-only modifiers carry weight 0 and sit last, so random rolls never reach them.
-  const essenceMods = (side: 'P' | 'S') => ctx.pool.essenceMods.filter((m) => m.side === side);
-  const P = compileSide([...ctx.pool.prefixes, ...essenceMods('P')], 0);
-  const S = compileSide([...ctx.pool.suffixes, ...essenceMods('S')], 1);
-  const desP = compileSide(ctx.pool.desecratedPrefixes, 0);
-  const desS = compileSide(ctx.pool.desecratedSuffixes, 1);
+  // What no roll adds carries weight 0 and sits last, here and in the desecrated lists: an item can only come with it.
+  const heldOnly = (isDes: boolean, side: 'P' | 'S') =>
+    ctx.pool.heldOnlyMods.filter((m) => (m.domain === 'desecrated') === isDes && m.side === side);
+  const sideList = (side: 'P' | 'S'): readonly ResolvedMod[] => [
+    ...(side === 'P' ? ctx.pool.prefixes : ctx.pool.suffixes),
+    ...ctx.pool.essenceMods.filter((m) => m.side === side),
+    ...heldOnly(false, side),
+  ];
+  const listP = sideList('P');
+  const listS = sideList('S');
+  const P = compileSide(listP, 0);
+  const S = compileSide(listS, 1);
+  const listDesP = [...ctx.pool.desecratedPrefixes, ...heldOnly(true, 'P')];
+  const listDesS = [...ctx.pool.desecratedSuffixes, ...heldOnly(true, 'S')];
+  const desP = compileSide(listDesP, 0);
+  const desS = compileSide(listDesS, 1);
   const VIAL_ORDER: readonly BloodvialId[] = ['komaki', 'eldra', 'rithva', 'sevira'];
   const vialMods: readonly (readonly ResolvedMod[])[] = VIAL_ORDER.map((v) =>
     ctx.pool.bloodmarkedSuffixes.filter((m) => m.bloodvials?.includes(v))
   );
   const vialPools: CompiledPoolSide[] = vialMods.map((list) => compileSide(list, 1));
 
-  const magicSpec = ctx.goal.magicStart;
-  const hasMagicStart = Boolean(magicSpec);
+  const magicSpec = opts.fresh ? undefined : ctx.goal.magicStart;
+  const rareSpec = opts.fresh ? undefined : ctx.goal.rareStart;
+  /** The concrete modifiers of the player's Rare item, with what the state remembers of each. */
+  const rareSlots = (rareSpec?.modIds ?? []).map((id) => {
+    const lists: readonly (readonly [CompiledPoolSide, readonly ResolvedMod[]])[] = [
+      [P, listP], [S, listS], [desP, listDesP], [desS, listDesS],
+      ...vialPools.map((pool, v) => [pool, vialMods[v]] as const),
+    ];
+    for (const [pool, list] of lists) {
+      const idx = list.findIndex((m) => m.id === id);
+      if (idx < 0) continue;
+      return {
+        mod: list[idx],
+        pool,
+        idx,
+        isDes: pool === desP || pool === desS || id === rareSpec!.desecrated,
+        isLocked: vialPools.includes(pool) || id === rareSpec!.fractured,
+        isCrafted: id === rareSpec!.crafted,
+        known: ctx.known.findIndex((k) => k.mod.id === id) + 1,
+      };
+    }
+    throw new Error(`Invalid rareStart mod ID: ${id}`);
+  });
   const startMods = (magicSpec?.modIds ?? []).map((modId) => {
     const pIdx = ctx.pool.prefixes.findIndex((m) => m.id === modId);
     if (pIdx >= 0) return { pool: P, idx: pIdx };
@@ -251,11 +300,7 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
   const essPools = ctx.targets.map((t) => {
     if (!t.essence || t.isDesecrated) return null;
     const { modId } = t.essence;
-    const list =
-      t.side === 'P'
-        ? [...ctx.pool.prefixes, ...essenceMods('P')]
-        : [...ctx.pool.suffixes, ...essenceMods('S')];
-    return { pool: t.side === 'P' ? P : S, modIdx: list.findIndex((m) => m.id === modId) };
+    return { pool: t.side === 'P' ? P : S, modIdx: (t.side === 'P' ? listP : listS).findIndex((m) => m.id === modId) };
   });
 
   // Track raw explicit-mod blocking index for Desecration unveils (any non-desecrated target whose group is overlapped).
@@ -282,8 +327,10 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
     fC: number,
     dS: number,
     b: number,
-    cC: number
-  ) => ((((((((r * 64 + m) * 8 + lP) * 8 + hP) * 8 + lS) * 8 + hS) * 16 + fC) * 32 + dS) * 64 + b) * 7 + cC;
+    cC: number,
+    kn: number,
+    kf: number
+  ) => (((((((((kn * 8 + kf) * 3 + r) * 64 + m) * 8 + lP) * 8 + hP) * 8 + lS) * 8 + hS) * 16 + fC) * 32 + dS) * 64 * 8 + b * 8 + cC;
 
   const slotOf = new Map<number, number>();
   const actCode = new Int8Array(graph.numStates);
@@ -304,7 +351,9 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
             encodeFrac(st.fracId),
             st.desSlot,
             st.blk,
-            st.craftedId + 1
+            st.craftedId + 1,
+            st.known ?? 0,
+            st.known ? st.kfrac ?? 0 : 0
           );
     const enc = encodeActionCode(policyNames[s]);
     slotOf.set(idx, s);
@@ -324,6 +373,8 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
   const slotTIdx = new Int8Array(maxMods);
   const slotIsLow = new Uint8Array(maxMods);
   const slotBlocks = new Int8Array(maxMods);
+  /** Index + 1 in `ctx.known`, 0 for anything else. */
+  const slotKnown = new Int8Array(maxMods);
   const candBuf = new Int8Array(maxMods);
   const lowPicked = new Int16Array(maxMods);
   const desAvail = new Int16Array(64);
@@ -353,6 +404,7 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
   let fracCode = 0;
   let desSlot = 0;
   let craftedCode = 0;
+  let known = 0;
 
   /** Only modifiers that roll naturally count as blockers in `blk`. */
   const isNatural = (pool: CompiledPoolSide) => pool === P || pool === S;
@@ -378,7 +430,17 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
     fracCode = 0;
     desSlot = 0;
     craftedCode = 0;
+    known = 0;
   };
+
+  const knownFrac = () => (known && fracSlot >= 0 ? slotKnown[fracSlot] : 0);
+  /** Graph state of the current item, or -1. */
+  const stateNow = (): number =>
+    slotOf.get(
+      rarity === 0
+        ? 0
+        : packC(rarity, mask, lowP, highP, lowS, highS, fracCode, desSlot, blk, craftedCode, known, knownFrac())
+    ) ?? -1;
 
   const addMod = (
     pool: CompiledPoolSide,
@@ -398,6 +460,7 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
     slotTIdx[pos] = ti;
     slotIsLow[pos] = lo;
     slotBlocks[pos] = miss ? miss.jams : pool.blocks[modIdx];
+    slotKnown[pos] = 0;
     if (!isDesFlag && isNatural(pool) && slotBlocks[pos] >= 0) blk |= 1 << slotBlocks[pos];
 
     const gs = pool.groupIds[modIdx];
@@ -409,7 +472,7 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
       mask |= 1 << ti;
       if (isDesFlag) {
         desSlotIdx = pos;
-        desSlot = side === 0 ? 1 : 2;
+        desSlot = isNatural(pool) ? DES_PLAIN_TARGET : side === 0 ? 1 : 2;
       }
     } else {
       if (side === 0) {
@@ -429,6 +492,34 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
   const seedMagicItem = () => {
     rarity = 1;
     for (const sm of startMods) addMod(sm.pool, sm.idx, 0);
+  };
+
+  const seedRareItem = () => {
+    rarity = 2;
+    for (const s of rareSlots) {
+      const isTarget = s.pool.targetIdx[s.idx] >= 0;
+      // A desecrated modifier counts as abyss junk even when it could also have rolled.
+      const abyssJunk = s.isDes && !isTarget
+        ? { jams: ctx.desJams(s.mod), isLow: ctx.trackLow && s.mod.requiredLevel < ctx.whittleRefReq ? 1 : 0 }
+        : undefined;
+      addMod(s.pool, s.idx, s.isDes ? 1 : 0, abyssJunk);
+      const pos = len - 1;
+      if (s.known > 0) {
+        slotKnown[pos] = s.known;
+        known |= 1 << (s.known - 1);
+      }
+      if (s.isLocked) {
+        lockSlot(pos);
+        if (!isTarget && !isNatural(s.pool) && ctx.targets.some((t) => s.mod.groups.some((g) => t.blockedGroups.has(g)))) {
+          fracCode = encodeFrac(FRAC_DEAD);
+        }
+      }
+      if (s.isCrafted && ctx.trackCrafted) {
+        craftedSlot = pos;
+        craftedCode = isTarget ? slotTIdx[pos] + 1 : slotBlocks[pos] >= 0 || s.known > 0 ? CRAFTED_JUNK + 1 : 0;
+      }
+    }
+    known = rememberKnown(known, knownFrac(), ctx.known, ctx.forgetAfter);
   };
 
   const removeSlot = (pos: number) => {
@@ -460,6 +551,8 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
       craftedCode = 0;
     }
 
+    if (slotKnown[pos]) known = rememberKnown(known & ~(1 << (slotKnown[pos] - 1)), knownFrac(), ctx.known, ctx.forgetAfter);
+
     const last = --len;
     if (pos !== last) {
       slotPool[pos] = slotPool[last];
@@ -470,6 +563,7 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
       slotTIdx[pos] = slotTIdx[last];
       slotIsLow[pos] = slotIsLow[last];
       slotBlocks[pos] = slotBlocks[last];
+      slotKnown[pos] = slotKnown[last];
       if (fracSlot === last) fracSlot = pos;
       if (desSlotIdx === last) desSlotIdx = pos;
       if (craftedSlot === last) craftedSlot = pos;
@@ -553,19 +647,25 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
     if (c > 0) removeSlot(candBuf[Math.floor(rng() * c)]);
   };
 
-  /** Slot of the junk a mark replaces: smallest blocker, abyss junk, high junk, low junk. -1 if there is none. */
+  /** Which junk a mark replaces first: smallest blocker, abyss junk, high junk, low junk. */
+  const sacrificeRank = (i: number) =>
+    slotIsDes[i] ? 100 : slotBlocks[i] >= 0 ? slotBlocks[i] : slotIsLow[i] ? 102 : 101;
+
+  /**
+   * Slots a mark may replace. The player may pick any junk of the same rank, and the count depends on the pick by a
+   * percent or two. By convention it is the first in slot order. The junk the player's Rare item came with has no
+   * order of its own, so among that each piece is as likely.
+   */
+  const sacrifices = (side: 0 | 1): number[] => {
+    const junk = slotsWhere((i) => slotSide[i] === side && slotTIdx[i] < 0);
+    const least = Math.min(...junk.map(sacrificeRank));
+    const equal = junk.filter((i) => sacrificeRank(i) === least);
+    return equal.length > 1 && slotKnown[equal[0]] ? equal.filter((i) => slotKnown[i]) : equal.slice(0, 1);
+  };
+  /** Slot of the junk a mark replaces, or -1 if there is none. */
   const findSacrifice = (side: 0 | 1): number => {
-    let best = -1;
-    let bestRank = Infinity;
-    for (let i = 0; i < len; i++) {
-      if (slotSide[i] !== side || slotTIdx[i] >= 0) continue;
-      const rank = slotIsDes[i] ? 100 : slotBlocks[i] >= 0 ? slotBlocks[i] : slotIsLow[i] ? 102 : 101;
-      if (rank < bestRank) {
-        bestRank = rank;
-        best = i;
-      }
-    }
-    return best;
+    const from = sacrifices(side);
+    return from.length > 1 ? from[Math.floor(rng() * from.length)] : from.length ? from[0] : -1;
   };
 
   const lockSlot = (pos: number) => {
@@ -700,12 +800,166 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
   };
 
   const fullMask = ctx.fullMask;
+  const V = opts.values;
+
+  /* Exact mean value after a step, for `opts.values`. Desecration and Bloodvials are sampled instead. */
+
+  const valueNow = (): number => {
+    if (rarity === 2 && mask === fullMask) return 0;
+    const id = stateNow();
+    if (id < 0) throw new Error('Simulated item is not in the graph');
+    return V![id];
+  };
+
+  /** Run `body` on the item, then put the item back exactly as it was. */
+  const undoable = (body: () => number): number => {
+    const n = len;
+    const slots = Array.from({ length: n }, (_, i) =>
+      [slotPool[i], slotKnown[i], slotSide[i], slotSrc[i], slotIsDes[i], slotReq[i], slotTIdx[i], slotIsLow[i], slotBlocks[i]] as const
+    );
+    const old = [known, rarity, fracSlot, desSlotIdx, craftedSlot, mask, blk, lowP, highP, lowS, highS, fracCode, desSlot, craftedCode, pCnt, sCnt];
+    const out = body();
+    for (let i = 0; i < len; i++) for (const g of slotSrc[i].groupIds[slotPool[i]]) groupCnt[g]--;
+    len = n;
+    slots.forEach((slot, i) => {
+      [slotPool[i], slotKnown[i], slotSide[i], slotSrc[i], slotIsDes[i], slotReq[i], slotTIdx[i], slotIsLow[i], slotBlocks[i]] = slot;
+      for (const g of slotSrc[i].groupIds[slotPool[i]]) groupCnt[g]++;
+    });
+    [known, rarity, fracSlot, desSlotIdx, craftedSlot, mask, blk, lowP, highP, lowS, highS, fracCode, desSlot, craftedCode, pCnt, sCnt] = old;
+    return out;
+  };
+
+  /** `undoable` for a body that only adds modifiers, so those already there need no copy. */
+  const undoAdded = (body: () => number): number => {
+    const n = len;
+    const k = known, r = rarity, f = fracSlot, d = desSlotIdx, c = craftedSlot, m = mask, b = blk, lp = lowP, hp = highP,
+      ls = lowS, hs = highS, fc = fracCode, ds = desSlot, cc = craftedCode, p = pCnt, q = sCnt;
+    const out = body();
+    while (len > n) {
+      len--;
+      for (const g of slotSrc[len].groupIds[slotPool[len]]) groupCnt[g]--;
+    }
+    known = k; rarity = r; fracSlot = f; desSlotIdx = d; craftedSlot = c; mask = m; blk = b; lowP = lp; highP = hp;
+    lowS = ls; highS = hs; fracCode = fc; desSlot = ds; craftedCode = cc; pCnt = p; sCnt = q;
+    return out;
+  };
+
+  /** Numbers for the modifiers of both sides, the same for those that `keyOf` cannot tell apart. */
+  const kindIds = (keyOf: (pool: CompiledPoolSide, idx: number) => string | number) => {
+    const ids = new Map<string | number, number>();
+    const numbered = (pool: CompiledPoolSide) => Int16Array.from({ length: pool.n }, (_, idx) => {
+      const key = keyOf(pool, idx);
+      if (!ids.has(key)) ids.set(key, ids.size);
+      return ids.get(key)!;
+    });
+    return { p: numbered(P), s: numbered(S), count: ids.size };
+  };
+  const stateKind = (pool: CompiledPoolSide, idx: number) =>
+    ((pool.targetIdx[idx] + 1) * 16 + pool.blocks[idx] + 1) * 4 + pool.isLow[idx] * 2 + pool.sideNum;
+  const byState = kindIds(stateKind);
+  const byStateAndGroups = kindIds((pool, idx) => `${stateKind(pool, idx)}|${pool.groupIds[idx].join()}`);
+
+  /** Everything one random modifier can be, with those of the same kind added up. */
+  const rollKinds = (forceSide: -1 | 0 | 1, minLvl: number, ids: typeof byState) => {
+    const canP = forceSide !== 1 && (forceSide === 0 || pCnt < (rarity === 1 ? magicMaxP : maxP));
+    const canS = forceSide !== 0 && (forceSide === 1 || sCnt < (rarity === 1 ? magicMaxS : maxS));
+    const kinds: { pool: CompiledPoolSide; idx: number; weight: number }[] = [];
+    /** Where each kind is in `kinds`, plus 1. */
+    const placeOf = new Int16Array(ids.count);
+    let total = 0;
+    for (const [ok, pool, sub, kindOf] of [[canP, P, subPoolP[minLvl], ids.p], [canS, S, subPoolS[minLvl], ids.s]] as const) {
+      if (!ok) continue;
+      for (let i = 0; i < sub.n; i++) {
+        const idx = sub.masterIdx[i];
+        if (groupTaken(pool, idx)) continue;
+        const weight = sub.weights[i];
+        total += weight;
+        const place = placeOf[kindOf[idx]];
+        if (place) kinds[place - 1].weight += weight;
+        else placeOf[kindOf[idx]] = kinds.push({ pool, idx, weight });
+      }
+    }
+    return { kinds, total };
+  };
+
+  const meanAfterAdd = (forceSide: -1 | 0 | 1, minLvl: number, lock = false): number => {
+    const { kinds, total } = rollKinds(forceSide, minLvl, byState);
+    if (total <= 0) return valueNow();
+    return kinds.reduce((sum, { pool, idx, weight }) => sum + weight * undoAdded(() => {
+      addMod(pool, idx, 0);
+      if (lock) lockSlot(len - 1);
+      return valueNow();
+    }), 0) / total;
+  };
+  /** The first modifier is also told apart by its groups, because they are no longer open to the second. */
+  const meanAfterTwo = (forceSide: -1 | 0 | 1, minLvl: number): number => {
+    const { kinds, total } = rollKinds(forceSide, minLvl, byStateAndGroups);
+    if (total <= 0) return valueNow();
+    return kinds.reduce((sum, { pool, idx, weight }) => sum + weight * undoAdded(() => {
+      addMod(pool, idx, 0);
+      return meanAfterAdd(forceSide, minLvl);
+    }), 0) / total;
+  };
+  const meanOver = (slots: readonly number[], next: (pos: number) => number): number =>
+    slots.reduce((sum, pos) => sum + undoable(() => next(pos)), 0) / slots.length;
+  const meanAfterRemoval = (slots: readonly number[], then: () => number): number =>
+    slots.length === 0 ? then() : meanOver(slots, (pos) => { removeSlot(pos); return then(); });
+  const removable = (side: -1 | 0 | 1) => Array.from(candBuf.slice(0, collectRemovable(side)));
+  const slotsWhere = (test: (i: number) => boolean) => Array.from({ length: len }, (_, i) => i).filter(test);
+
+  /** Mean value after an action, or null where it has to be sampled. */
+  const meanAfter = (code: number, arg: number, minLvl: number): number | null => {
+    const add = () => meanAfterAdd(-1, minLvl);
+    const essence = () => undoAdded(() => { addEssence(arg); return valueNow(); });
+    switch (code) {
+      case 0: return V![slotOf.get(0)!];
+      case 1: return undoable(() => { clearItem(); rarity = 1; return add(); });
+      case 2: case 5: return add();
+      case 3: return undoAdded(() => { rarity = 2; return add(); });
+      case 4: return undoAdded(() => { rarity = 2; addEssence(arg); return valueNow(); });
+      case 6: return meanAfterAdd(0, minLvl);
+      case 7: return meanAfterAdd(1, minLvl);
+      case 33: return meanAfterTwo(-1, minLvl);
+      case 34: return meanAfterTwo(0, minLvl);
+      case 35: return meanAfterTwo(1, minLvl);
+      case 8: return meanAfterRemoval(removable(-1), add);
+      case 9: return meanAfterRemoval(removable(0), add);
+      case 10: return meanAfterRemoval(removable(1), add);
+      case 11: {
+        const all = removable(-1);
+        const least = Math.min(...all.map((i) => slotReq[i]));
+        return meanAfterRemoval(all.filter((i) => slotReq[i] === least), add);
+      }
+      case 12: return meanAfterRemoval(removable(-1), valueNow);
+      case 13: return meanAfterRemoval(removable(0), valueNow);
+      case 14: return meanAfterRemoval(removable(1), valueNow);
+      case 16: return meanAfterRemoval(removable(0), essence);
+      case 17: return meanAfterRemoval(removable(1), essence);
+      case 23: {
+        const side = essPools[arg]!.pool.sideNum;
+        const full = side === 0 ? pCnt >= maxP : sCnt >= maxS;
+        return meanAfterRemoval(removable(full ? side : -1), essence);
+      }
+      case 18: {
+        const open = slotsWhere((i) => !slotIsDes[i]);
+        return open.length < 4 ? valueNow() : meanOver(open, (pos) => { lockSlot(pos); return valueNow(); });
+      }
+      case 30: case 31: {
+        const side = code === 30 ? 0 : 1;
+        return meanAfterRemoval(sacrifices(side), () => meanAfterAdd(side, minLvl, true));
+      }
+      default: return null;
+    }
+  };
+
   const progressStep = Math.max(1000, Math.floor(trials / 10));
 
   for (let tr = 0; tr < trials; tr++) {
     clearItem();
-    if (hasMagicStart) seedMagicItem();
+    if (rareSpec) seedRareItem();
+    else if (magicSpec) seedMagicItem();
     let steps = 0;
+    let score = V ? valueNow() : 0;
     let restarts = 0;
 
     while (!(rarity === 2 && mask === fullMask)) {
@@ -713,11 +967,7 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
         timeoutCount++;
         break;
       }
-      const pIdx =
-        rarity === 0
-          ? 0
-          : packC(rarity, mask, lowP, highP, lowS, highS, fracCode, desSlot, blk, craftedCode);
-      const slot = slotOf.get(pIdx) ?? -1;
+      const slot = stateNow();
       let code = slot >= 0 ? actCode[slot] : 0;
       const arg = slot >= 0 ? actArg[slot] : 0;
       const minLvl = slot >= 0 ? actMinLvl[slot] : 1;
@@ -725,6 +975,13 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
         missingPolicyHits++;
         code = 0;
       }
+
+      if ((code === 16 || code === 17 || code === 23) && craftedSlot >= 0) {
+        throw new Error('Perfect essence on an item that already has a crafted modifier');
+      }
+      if (V && slot < 0) throw new Error('Simulated item is not in the graph');
+      const before = V ? V[slot] : 0;
+      const mean = V ? meanAfter(code, arg, minLvl) : null;
 
       switch (code) {
         case 0:
@@ -882,15 +1139,17 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
           throw new Error(`Unhandled MC code ${code}`);
       }
       if (code !== 0) steps++;
+      if (V) score += (code !== 0 ? 1 : 0) + (mean ?? valueNow()) - before;
 
       if (pCnt > (rarity === 1 ? magicMaxP : maxP) || sCnt > (rarity === 1 ? magicMaxS : maxS)) {
         throw new Error(`非法詞綴槽位數: P=${pCnt}, S=${sCnt}`);
       }
     }
 
+    if (!V) score = steps;
     stepsArr[tr] = steps;
-    sumSteps += steps;
-    sumSq += steps * steps;
+    sumSteps += score;
+    sumSq += score * score;
     sumRestarts += restarts;
 
     if (onProgress && (tr + 1) % progressStep === 0) {
@@ -918,5 +1177,6 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
     gapPct: +gapPct.toFixed(2),
     missingPolicyHits,
     timeoutCount,
+    sample: { mean: meanSteps, variance },
   };
 }

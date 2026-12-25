@@ -195,6 +195,13 @@ function perfectEssenceMods(itemClass: string, ilvl: number): ResolvedMod[] {
 }
 
 /**
+ * Tags an item only has while a Genesis Tree makes it, or an Altered Collarbone desecrates it. Only accessories come
+ * out with modifiers they cannot roll.
+ */
+const HELD_ONLY_TAGS = ['genesis_tree_caster', 'genesis_tree_minion', 'breach_desecration'];
+const ACCESSORY_CLASSES: ReadonlySet<string> = new Set(['Ring', 'Amulet', 'Belt']);
+
+/**
  * Resolve exact spawnable prefix/suffix pools (item + desecrated) for a weapon base and ilvl.
  * Preserves RePoE ordered spawn_weights matching (honoring `no_*_spell_mods` exclusions).
  */
@@ -215,9 +222,18 @@ export function resolveWeaponPool(
   const desP: RawWeaponMod[] = [];
   const desS: RawWeaponMod[] = [];
   const bmS: RawWeaponMod[] = [];
+  const heldOnly: ResolvedMod[] = [];
+  const heldTags = ACCESSORY_CLASSES.has(base.itemClass) ? new Set([...baseTags, ...HELD_ONLY_TAGS]) : null;
 
   for (const mod of dataset.mods) {
-    if (mod.requiredLevel > ilvl || !canSpawnOn(mod, baseTags)) continue;
+    if (mod.requiredLevel > ilvl) continue;
+    if (!canSpawnOn(mod, baseTags)) {
+      if (heldTags && canSpawnOn(mod, heldTags)) {
+        const { spawnWeights: _spawnWeights, ...rest } = mod;
+        heldOnly.push({ ...rest, weight: 0, provenance: 'repoe_exact' });
+      }
+      continue;
+    }
     if (mod.domain === 'item') {
       (mod.side === 'P' ? itemP : itemS).push(mod);
     } else if (mod.domain === 'desecrated') {
@@ -237,5 +253,6 @@ export function resolveWeaponPool(
     desecratedSuffixes: resolveSideWeights(desS, overlay, base.itemClass),
     bloodmarkedSuffixes: resolveSideWeights(bmS, overlay, base.itemClass),
     essenceMods: perfectEssenceMods(base.itemClass, ilvl),
+    heldOnlyMods: heldOnly,
   };
 }

@@ -20,8 +20,8 @@ import {
   offSetFromGoal,
   type CurrencyGroupId,
 } from '../rules/mechanicsRegistry';
-import { accepted, buildKinds, clashWith, findHeldById, type AffixKind, type MagicPlan, type Pick } from './affixes';
-import type { ItemRejection } from './itemText';
+import { accepted, buildKinds, canTarget, clashWith, findHeldById, fitRare, type AffixKind, type MagicPlan, type ModSource, type Pick, type RarePlan } from './affixes';
+import type { ItemLock, ItemRejection } from './itemText';
 
 /** Everything the player chose; enough to solve the same route again. */
 export interface Plan {
@@ -33,6 +33,8 @@ export interface Plan {
   readonly disabled?: readonly string[];
   readonly orbTier: CurrencyTier;
   readonly magic: MagicPlan | null;
+  /** Set while the plan starts from a Rare item; `magic` is null then. */
+  readonly rare?: RarePlan | null;
 }
 
 export const offSetOfPlan = (plan: { readonly mechs: Plan['mechs']; readonly disabled?: Plan['disabled'] }) =>
@@ -48,6 +50,9 @@ export const DEFAULT_PLAN: Plan = {
 };
 
 const ID_PREFIX = 'Metadata/';
+/** One letter after the modifier id; none for `plain`. An unread modifier is a bare `-`. */
+const SOURCE_CODE: Readonly<Record<ModSource, string>> = { plain: '', fractured: ':f', desecrated: ':d', crafted: ':c' };
+const UNREAD = '-';
 const isOrbTier = (s: string | null): s is CurrencyTier => CURRENCY_TIER_ORDER.some((t) => t === s);
 
 /**
@@ -89,6 +94,9 @@ export function planToHash(plan: Plan, kinds: readonly AffixKind[]): string {
     ];
     if (ordered.length > 0) q.set('blue', ordered.map((h) => h.mod.id).join(','));
   }
+  if (plan.rare) {
+    q.set('rare', [...plan.rare.mods.map((x) => x.modId + SOURCE_CODE[x.source]), ...plan.rare.unread.map(() => UNREAD)].join(','));
+  }
   return `#${q.toString().replace(/%2F/g, '/').replace(/%2C/g, ',').replace(/%3A/g, ':').replace(/%2B/g, '+')}`;
 }
 
@@ -114,8 +122,9 @@ export type PlanNote =
   | { readonly code: 'baseGone' }
   | { readonly code: 'affixesLost'; readonly count: number }
   | { readonly code: 'affixesDropped'; readonly kinds: readonly AffixKind[] }
-  | { readonly code: 'itemImported'; readonly count: number; readonly skipped: readonly string[] }
-  | { readonly code: 'itemRejected'; readonly reason: ItemRejection };
+  | { readonly code: 'itemImported'; readonly count: number; readonly skipped: readonly string[]; readonly unread?: readonly string[] }
+  | { readonly code: 'itemRejected'; readonly reason: ItemRejection }
+  | { readonly code: 'itemLocked'; readonly reason: ItemLock };
 
 /** Links are hand-editable and outlive data syncs, so anything that no longer fits is dropped with a note. */
 export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; note: PlanNote | null } {
@@ -130,12 +139,26 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
   const pool = resolveWeaponPool(data, base.id, ilvl, DEFAULT_COMMUNITY_OVERLAY);
   const kinds = buildKinds(pool);
   const profile = profileOfBase(base);
+  let rare: RarePlan | null = null;
+  let rareLost = 0;
+  const rawRare = q.get('rare')?.split(',').filter(Boolean);
+  if (rawRare) {
+    const mods = rawRare.filter((s) => s !== UNREAD).map((s) => {
+      const source = (Object.keys(SOURCE_CODE) as ModSource[]).find((k) => SOURCE_CODE[k] && s.endsWith(SOURCE_CODE[k])) ?? 'plain';
+      return { modId: s.slice(0, s.length - SOURCE_CODE[source].length), source };
+    });
+    const { kept, lost } = fitRare(mods, kinds, profile);
+    rare = { mods: kept, unread: rawRare.filter((s) => s === UNREAD).map(() => '') };
+    rareLost = lost.length;
+  }
+
   const ids = q.get('mods')?.split(',').filter(Boolean) ?? [];
   const chosen: AffixKind[] = [];
   const picks: Pick[] = [];
   for (const id of ids) {
     const kind = kinds.find((k) => k.tiers.some((m) => m.id === id));
     if (!kind || clashWith(kind, chosen, profile)) continue;
+    if (!canTarget(kind, rare)) continue;
     chosen.push(kind);
     picks.push({ key: kind.key, minReq: kind.tiers.find((m) => m.id === id)!.requiredLevel });
   }
@@ -143,7 +166,7 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
   let magic: MagicPlan | null = null;
   let magicLost = 0;
   const rawBlue = q.get('blue');
-  if (rawBlue !== null) {
+  if (rawBlue !== null && !rare) {
     const rawIds = rawBlue.split(',').filter(Boolean);
     const canHold = canStartFromMagic(profile);
     const room = { ...profile.magicLimits };
@@ -173,7 +196,7 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
   }
   const { mechs, disabled } = normalizeOffSet(offSet);
   const orb = q.get('orb');
-  const lost = ids.length - picks.length + magicLost;
+  const lost = ids.length - picks.length + magicLost + rareLost;
   return {
     plan: {
       base,
@@ -183,6 +206,7 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
       ...(disabled ? { disabled } : {}),
       orbTier: isOrbTier(orb) ? orb : DEFAULT_PLAN.orbTier,
       magic,
+      ...(rare ? { rare } : {}),
     },
     note: lost ? { code: 'affixesLost', count: lost } : null,
   };
