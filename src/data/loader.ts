@@ -194,10 +194,11 @@ function perfectEssenceMods(itemClass: string, ilvl: number): ResolvedMod[] {
   });
 }
 
-/** Tags a Genesis Tree adds while it makes an item. Only accessories come out of it with modifiers they cannot roll. */
-const GENESIS_TAGS = ['genesis_tree_caster', 'genesis_tree_minion'];
-/** Tag an Altered Collarbone adds while it desecrates an accessory. */
-const OTHERWORLDLY_TAG = 'breach_desecration';
+/**
+ * Tags an item only has while a Genesis Tree makes it, or an Altered Collarbone desecrates it. Only accessories come
+ * out with modifiers they cannot roll.
+ */
+const HELD_ONLY_TAGS = ['genesis_tree_caster', 'genesis_tree_minion', 'breach_desecration'];
 const ACCESSORY_CLASSES: ReadonlySet<string> = new Set(['Ring', 'Amulet', 'Belt']);
 
 /**
@@ -221,23 +222,15 @@ export function resolveWeaponPool(
   const desP: RawWeaponMod[] = [];
   const desS: RawWeaponMod[] = [];
   const bmS: RawWeaponMod[] = [];
-  const genesis: ResolvedMod[] = [];
-  const otherworldly: ResolvedMod[] = [];
-  /** Modifiers an accessory can hold but not roll, by the tags that let them onto it. */
-  const heldOnly = ACCESSORY_CLASSES.has(base.itemClass)
-    ? [
-        { list: genesis, tags: new Set([...baseTags, ...GENESIS_TAGS]) },
-        { list: otherworldly, tags: new Set([...baseTags, OTHERWORLDLY_TAG]) },
-      ]
-    : [];
+  const heldOnly: ResolvedMod[] = [];
+  const heldTags = ACCESSORY_CLASSES.has(base.itemClass) ? new Set([...baseTags, ...HELD_ONLY_TAGS]) : null;
 
   for (const mod of dataset.mods) {
     if (mod.requiredLevel > ilvl) continue;
     if (!canSpawnOn(mod, baseTags)) {
-      const held = heldOnly.find(({ tags }) => canSpawnOn(mod, tags));
-      if (held) {
+      if (heldTags && canSpawnOn(mod, heldTags)) {
         const { spawnWeights: _spawnWeights, ...rest } = mod;
-        held.list.push({ ...rest, weight: 0, provenance: 'repoe_exact' });
+        heldOnly.push({ ...rest, weight: 0, provenance: 'repoe_exact' });
       }
       continue;
     }
@@ -260,7 +253,6 @@ export function resolveWeaponPool(
     desecratedSuffixes: resolveSideWeights(desS, overlay, base.itemClass),
     bloodmarkedSuffixes: resolveSideWeights(bmS, overlay, base.itemClass),
     essenceMods: perfectEssenceMods(base.itemClass, ilvl),
-    genesisMods: genesis,
-    otherworldlyMods: otherworldly,
+    heldOnlyMods: heldOnly,
   };
 }

@@ -139,7 +139,7 @@ export const RARE_GOALS: readonly { readonly name: string; readonly goal: GoalFi
   const RING = 'Metadata/Items/Rings/FourRing5';
   const FIRE_BREATHER = 'GenesisTreeRingSpellDamageAsExtraFire';
   const otherworldly: CraftingTargetSpec = {
-    id: FIRE_BREATHER, label: FIRE_BREATHER, side: 'P', isDesecrated: true, isOtherworldly: true, group: 'FireDamage', modIds: [FIRE_BREATHER], minReq: 1,
+    id: FIRE_BREATHER, label: FIRE_BREATHER, side: 'P', isDesecrated: true, isHeldOnly: true, group: 'FireDamage', modIds: [FIRE_BREATHER], minReq: 1,
   };
   const ring = [rolled('IncreasedMana', 'P', 54), rolled('FireResistance', 'S', 60)];
   const c = rareItem(RING, ring, 1, { P: 0, S: 2 });

@@ -115,16 +115,13 @@ export interface RouteStep {
 }
 
 export interface MagicRouteInfo {
-  /** Infinity when a fresh base cannot be used at all. */
-  readonly freshSteps: number;
-  readonly discardFirst: boolean;
-}
-
-export interface RareRouteInfo {
   /** Infinity when there is no fresh base to start over with. */
   readonly freshSteps: number;
   /** Whether a fresh base takes fewer uses, so the item is not worth working on. */
   readonly discardFirst: boolean;
+}
+
+export interface RareRouteInfo extends MagicRouteInfo {
   /** Uses when the item is worked on for at least one more step, whatever `discardFirst` says. */
   readonly keepSteps: number;
 }
@@ -248,8 +245,7 @@ function boardOf(st: LevelCState, ctx: ResolvedGoalContext): RouteBoard {
       out.push({ kind: st.kfrac === i + 1 ? 'lockedOwnJunk' : 'ownJunk', modId: mod.id });
       junk--;
     });
-    const lockedIsOwn = Boolean(st.kfrac && ((st.known ?? 0) >> (st.kfrac - 1)) & 1);
-    if (!lockedIsOwn && fracJunkOf(st.fracId)?.side === s) {
+    if (!st.kfrac && fracJunkOf(st.fracId)?.side === s) {
       out.push({ kind: 'lockedJunk', side: s });
       junk--;
     }
@@ -631,7 +627,7 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = 
 
   const keepSteps = () => Math.min(
     ...graph.actionsByState[startId].filter((a) => !a.isRestart).map((a) =>
-      a.targets.reduce((sum, t, i) => sum + a.probs[i] * (graph.isGoal[t] ? 0 : sol.stepV[t]), 1)
+      a.targets.reduce((sum, t, i) => sum + a.probs[i] * sol.stepV[t], 1)
     )
   );
   const startSituationId = situationOf.get(startId) ?? situationOf.get(0) ?? null;

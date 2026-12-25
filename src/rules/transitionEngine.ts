@@ -70,6 +70,7 @@ export interface ResolvedMagicStart {
 /** Plain junk on the Rare item the player starts from. Unlike junk rolled later, it is known exactly. */
 export interface KnownJunk {
   readonly mod: ResolvedMod;
+  readonly isLow: boolean;
   readonly crafted: boolean;
 }
 
@@ -91,8 +92,8 @@ export function rememberKnown(known: number, kfrac: number, list: readonly Known
 export const FORGET_AFTER = 2;
 /** desSlot code: the starting item's ordinary target was put there by a desecration. */
 export const DES_PLAIN_TARGET = 31;
-/** craftedId code: the starting item's crafted modifier blocks a target. */
-export const CRAFTED_BLOCKER = 6;
+/** craftedId code: the starting item's crafted modifier is not a target, and is still on it. */
+export const CRAFTED_JUNK = 6;
 
 export type MagicModClass =
   | { readonly kind: 'target' | 'blocker'; readonly targetIdx: number }
@@ -136,7 +137,7 @@ export interface ResolvedGoalContext {
   readonly forgetAfter: number;
   /** Target that `DES_PLAIN_TARGET` stands for, or -1. */
   readonly desPlainTarget: number;
-  /** Target that the `CRAFTED_BLOCKER` keeps out, or -1. */
+  /** Target that the starting item's crafted modifier keeps out, or -1. */
   readonly craftedBlocks: number;
   /** Whether a new base (white or fresh Magic) can be worked on. Without that, an item that goes wrong cannot be replaced. */
   readonly canRestart: boolean;
@@ -334,10 +335,8 @@ export function resolveGoalContext(
       ? pool.bloodmarkedSuffixes
       : spec.isEssenceOnly
       ? pool.essenceMods.filter((m) => m.side === spec.side)
-      : spec.isGenesis
-      ? pool.genesisMods.filter((m) => m.side === spec.side)
-      : spec.isOtherworldly
-      ? pool.otherworldlyMods.filter((m) => m.side === spec.side)
+      : spec.isHeldOnly
+      ? pool.heldOnlyMods.filter((m) => m.side === spec.side && (m.domain === 'desecrated') === spec.isDesecrated)
       : spec.isDesecrated
       ? (spec.side === 'P' ? pool.desecratedPrefixes : pool.desecratedSuffixes)
       : (spec.side === 'P' ? pool.prefixes : pool.suffixes);
@@ -1100,8 +1099,9 @@ export function resolveGoalContext(
   let craftedBlocks = -1;
   if (goal.rareStart) {
     const spec = goal.rareStart;
+    const possible = rareStartMods(pool);
     const mods = spec.modIds.map((id, mod) => {
-      const found = rareStartMods(pool).find((m) => m.id === id);
+      const found = possible.find((m) => m.id === id);
       if (!found) throw new AppError({ code: 'rareModNotOnBase', mod, baseName: pool.base.name, ilvl: pool.ilvl });
       return found;
     });
@@ -1148,11 +1148,16 @@ export function resolveGoalContext(
         };
         if (isCrafted && trackCrafted) {
           craftedBlocks = cls.targetIdx;
-          state = { ...state, craftedId: CRAFTED_BLOCKER };
+          state = { ...state, craftedId: CRAFTED_JUNK };
         }
       } else {
-        junk.push({ mod, crafted: isCrafted && trackCrafted });
-        state = { ...addJunk(state, mod.side, isLow, 1), fracId: isLocked ? fracJunkCode(mod.side, isLow) : state.fracId };
+        const crafted = isCrafted && trackCrafted;
+        junk.push({ mod, isLow, crafted });
+        state = {
+          ...addJunk(state, mod.side, isLow, 1),
+          fracId: isLocked ? fracJunkCode(mod.side, isLow) : state.fracId,
+          craftedId: crafted ? CRAFTED_JUNK : state.craftedId,
+        };
         if (isLocked) kfrac = junk.length;
       }
     }
@@ -1163,8 +1168,8 @@ export function resolveGoalContext(
     }
     rareStart = { state, mods };
   }
-  // A Rare-only base has no fresh one to go back to, and nothing brings back a Genesis Tree or Otherworldly modifier.
-  const replaceable = !goal.rareStart || !(isRareOnlyBase(pool.base.id) || goal.targets.some((t) => t.isGenesis || t.isOtherworldly));
+  // A Rare-only base has no fresh one to go back to, and nothing brings back a modifier it can only hold.
+  const replaceable = !goal.rareStart || !(isRareOnlyBase(pool.base.id) || goal.targets.some((t) => t.isHeldOnly));
 
   const getBloodmarkDist = (targetIdx: number, mask: number, occupied = 0): readonly RollOutcome[] => {
     const target = targets[targetIdx];
@@ -1234,15 +1239,14 @@ export function resolveGoalContext(
 }
 
 /** Every modifier a Rare item of this base can have. */
-export const rareStartMods = (pool: ResolvedWeaponPool): readonly ResolvedMod[] => [
+const rareStartMods = (pool: ResolvedWeaponPool): readonly ResolvedMod[] => [
   ...pool.prefixes,
   ...pool.suffixes,
   ...pool.desecratedPrefixes,
   ...pool.desecratedSuffixes,
   ...pool.bloodmarkedSuffixes,
   ...pool.essenceMods,
-  ...pool.genesisMods,
-  ...pool.otherworldlyMods,
+  ...pool.heldOnlyMods,
 ];
 
 export function startStateC(): LevelCState {
@@ -1526,19 +1530,30 @@ export function enumerateActionsC(
   /** Known junk of one kind that can still be removed, by index in `ctx.known`. */
   const knownIn = (base: LevelCState, side: AffixSide, isLow: boolean): readonly number[] => {
     if (!base.known) return [];
-    return ctx.known.flatMap(({ mod }, i) =>
-      (base.known! >> i) & 1 && base.kfrac !== i + 1 && mod.side === side &&
-      (ctx.trackLow && mod.requiredLevel < ctx.whittleRefReq) === isLow ? [i] : []
+    return ctx.known.flatMap((k, i) =>
+      (base.known! >> i) & 1 && base.kfrac !== i + 1 && k.mod.side === side && k.isLow === isLow ? [i] : []
     );
   };
   const dropKnown = (base: LevelCState, i: number, side: AffixSide, isLow: boolean): LevelCState => ({
     ...addJunk(base, side, isLow, -1),
     known: rememberKnown((base.known ?? 0) & ~(1 << i), base.kfrac ?? 0, ctx.known, ctx.forgetAfter),
+    craftedId: ctx.known[i].crafted ? -1 : base.craftedId,
   });
+  /** Every way to lose one of `n` plain junk of a kind: each known piece on its own, then the rest together. */
+  const losePlain = (base: LevelCState, side: AffixSide, isLow: boolean, n: number) => {
+    const own = knownIn(base, side, isLow);
+    const ways: { state: LevelCState; count: number; exact?: number; thinned?: AffixSide }[] = own.map((i) => ({
+      state: dropKnown(base, i, side, isLow),
+      count: 1,
+      exact: ctx.known[i].mod.requiredLevel,
+    }));
+    if (n > own.length) ways.push({ state: addJunk(base, side, isLow, -1), count: n - own.length, thinned: side });
+    return ways;
+  };
   const dropBlocker = (base: LevelCState, t: ResolvedTarget): LevelCState => ({
     ...addJunk(base, ctx.blockerSide[t.idx], ctx.blockerIsLow[t.idx], -1),
     blk: base.blk & ~(1 << t.idx),
-    craftedId: base.craftedId === CRAFTED_BLOCKER && ctx.craftedBlocks === t.idx ? -1 : base.craftedId,
+    craftedId: base.craftedId === CRAFTED_JUNK && ctx.craftedBlocks === t.idx ? -1 : base.craftedId,
   });
   /** Whether a desecration put target `i` on the item. */
   const isFromDes = (base: LevelCState, i: number) =>
@@ -1590,14 +1605,8 @@ export function enumerateActionsC(
       for (const side of ['P', 'S'] as const) {
         if (skipsSide(side)) continue;
         for (const isLow of [true, false]) {
-          const own = knownIn(base, side, isLow);
-          for (const i of own) {
-            const exact = ctx.known[i].mod.requiredLevel;
-            buckets.push({ state: dropKnown(base, i, side, isLow), count: 1, req: junkReq(isLow), min: exact, exact });
-          }
-          const count = plain[junkField(side, isLow)] - own.length;
-          if (count > 0) {
-            buckets.push({ state: addJunk(base, side, isLow, -1), count, req: junkReq(isLow), min: lowest(isLow), thinned: side });
+          for (const way of losePlain(base, side, isLow, plain[junkField(side, isLow)])) {
+            buckets.push({ ...way, req: junkReq(isLow), min: way.exact ?? lowest(isLow) });
           }
         }
       }
@@ -1683,10 +1692,7 @@ export function enumerateActionsC(
     for (const isLow of [false, true]) {
       const n = plain[junkField(side, isLow)];
       if (n <= 0) continue;
-      const own = knownIn(base, side, isLow);
-      const out: Removal[] = own.map((i) => ({ state: dropKnown(base, i, side, isLow), prob: 1 / n }));
-      if (n > own.length) out.push({ state: addJunk(base, side, isLow, -1), thinned: side, prob: (n - own.length) / n });
-      return out;
+      return losePlain(base, side, isLow, n).map(({ state, thinned, count }) => ({ state, thinned, prob: count / n }));
     }
     return [];
   };
@@ -1817,9 +1823,7 @@ export function enumerateActionsC(
     if (st.desSlot !== 0 && on('omen_light')) pushAction('OMEN_LIGHT_ANNUL', getRemovals(st, 'DES_ONLY'));
   }
 
-  // Crafted junk that came with the item uses up the only crafted slot too.
-  const craftedJunk = ctx.known.some((k, i) => k.crafted && ((st.known ?? 0) >> i) & 1);
-  if (profile.allowEssences && st.craftedId === -1 && !craftedJunk) {
+  if (profile.allowEssences && st.craftedId === -1) {
     for (const t of targets) {
       if (t.essence?.tier !== 'perfect' || !on('essence_perfect')) continue;
       if ((st.mask & (1 << t.idx)) !== 0) continue;

@@ -22,23 +22,23 @@ const Z99 = 2.576;
 const PILOT_TRIALS = 1000;
 const MIN_TRIALS = 2000;
 const MAX_STEPS = 1e7;
+const SEED = 20261225;
 
-export interface RefineOptions {
+interface RefineOptions {
   /** Count from a fresh base instead of the player's own item. */
   readonly fresh?: boolean;
-  readonly seed?: number;
   readonly budgetMs?: number;
 }
 
 /** Null when the simulation leaves the graph or a trial never ends, so that nothing misleading is shown. */
 export function refineSteps(graph: MdpGraph, sol: SolverSolution, opts: RefineOptions = {}): RefinedCount | null {
-  const { fresh = false, seed = 20261225, budgetMs = Infinity } = opts;
+  const { fresh = false, budgetMs = Infinity } = opts;
   const until = performance.now() + budgetMs;
   let batch = 0;
   const run = (trials: number) =>
     runConcreteMonteCarlo(graph.ctx, graph, sol.policyNames, sol.stepV[fresh ? 0 : graph.startId], {
       trials,
-      seed: seed + 7919 * batch++,
+      seed: SEED + 7919 * batch++,
       maxStepsPerTrial: MAX_STEPS,
       fresh,
       values: sol.stepV,

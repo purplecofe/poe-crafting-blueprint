@@ -55,8 +55,8 @@ Action names are strings: `CHAOS`, `CHAOS_PERFECT` (orb tier suffix), `ESSENCE_R
 - `public/data/poe2-weapons.json` is generated and committed. Never edit it by hand; change `scripts/sync-repoe-weapons.mjs`.
 - The sync script prefers a hard-coded local RePoE cache (`PROTO_CACHE_DIR`) over the network when it exists, so a re-sync can silently reuse old game data. Check the `Source:` line it prints.
 - RePoE only exposes 0/1 spawn weights. Real weights are **community estimates** in `data/weightOverlay.ts`; don't present the resulting odds as exact.
-- Genesis Tree modifiers (`pool.genesisMods`) can be on a ring, amulet or belt but have weight 0: nothing adds them, so they are only a target while the item has one. That they cannot roll is inferred from the spawn tags.
-- Otherworldly desecrated modifiers (`pool.otherworldlyMods`, RePoE tag `breach_desecration`) work the same way: only an Altered Collarbone adds them, and routes do not support it yet. They fill the item's one desecrated slot.
+- Genesis Tree modifiers (domain `item` in `pool.heldOnlyMods`) can be on a ring, amulet or belt but have weight 0: nothing adds them, so they are only a target while the item has one. That they cannot roll is inferred from the spawn tags.
+- Otherworldly desecrated modifiers (domain `desecrated` in the same list, RePoE tag `breach_desecration`) work the same way: only an Altered Collarbone adds them, and routes do not support it yet. They fill the item's one desecrated slot.
 - `RARE_ONLY_BASES` in `data/baseRules.ts` is hand-maintained.
 - `data/essences.ts` is hand-maintained from poe2db.tw. Lesser, normal and greater essences turn Magic items Rare; perfect ones replace a mod on Rare items and grant mods that never roll.
 - Verify game mechanics against poe2db.tw instead of memory. PoE1 rules often differ.

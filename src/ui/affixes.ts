@@ -54,7 +54,11 @@ export interface RarePlan {
   readonly unread: readonly string[];
 }
 
-export const EMPTY_RARE: RarePlan = { mods: [], unread: [] };
+/** A Rare item with these modifiers, before the player says where any came from. */
+export const plainRare = (modIds: readonly string[]): RarePlan => ({
+  mods: modIds.map((modId) => ({ modId, source: 'plain' })),
+  unread: [],
+});
 
 /** An item with no modifiers is a fresh base, not a Magic item waiting to be filled in. */
 export const heldMagic = (magic: MagicPlan | null) => (magic && magic.modIds.length > 0 ? magic : null);
@@ -100,8 +104,8 @@ export function buildKinds(pool: ResolvedWeaponPool): AffixKind[] {
   add(pool.essenceMods, 'essence');
   add([...pool.desecratedPrefixes, ...pool.desecratedSuffixes], 'abyss');
   add(pool.bloodmarkedSuffixes, 'bloodmark');
-  add(pool.genesisMods, 'genesis');
-  add(pool.otherworldlyMods, 'otherworldly');
+  add(pool.heldOnlyMods.filter((m) => m.domain === 'item'), 'genesis');
+  add(pool.heldOnlyMods.filter((m) => m.domain === 'desecrated'), 'otherworldly');
   return [...kinds.values()].map((k) => {
     const tiers = k.tiers.sort((a, b) => b.requiredLevel - a.requiredLevel);
     const { text, textZh = text } = tiers[0];
@@ -117,6 +121,9 @@ export const kindsFor = (data: WeaponDataset, baseId: string, ilvl: number) =>
 
 /** An item can have one of these, but nothing the planner knows can add it, so it is only a target while the item has it. */
 export const isHeldOnly = (kind: AffixKind) => kind.source === 'genesis' || kind.source === 'otherworldly';
+/** Whether `kind` can be a target, given the Rare item it may have to be on already. */
+export const canTarget = (kind: AffixKind, item: RarePlan | null) =>
+  !isHeldOnly(kind) || Boolean(item?.mods.some((x) => kind.tiers.some((t) => t.id === x.modId)));
 const isDesecrated = (kind: AffixKind) => kind.source === 'abyss' || kind.source === 'otherworldly';
 
 export const accepted = (kind: AffixKind, minReq: number) => kind.tiers.filter((m) => m.requiredLevel >= minReq);
@@ -170,17 +177,6 @@ export interface Held {
   readonly mod: ResolvedMod;
 }
 
-/** The modifier `modId` as something a Magic item can hold on either side, or null if these affixes do not have it. */
-export function findHeldById(kinds: readonly AffixKind[], modId: string | null | undefined): Held | null {
-  if (!modId) return null;
-  for (const kind of kinds) {
-    if (kind.source !== 'roll') continue;
-    const mod = kind.tiers.find((t) => t.id === modId);
-    if (mod) return { kind, mod };
-  }
-  return null;
-}
-
 /** The modifier `modId` wherever it comes from, as a Rare item can hold it. */
 export function findOnRare(kinds: readonly AffixKind[], modId: string): Held | null {
   for (const kind of kinds) {
@@ -189,6 +185,10 @@ export function findOnRare(kinds: readonly AffixKind[], modId: string): Held | n
   }
   return null;
 }
+
+/** The modifier `modId` as something a Magic item can hold on either side, or null if these affixes do not have it. */
+export const findHeldById = (kinds: readonly AffixKind[], modId: string | null | undefined): Held | null =>
+  modId ? findOnRare(kinds.filter((k) => k.source === 'roll'), modId) : null;
 
 /** Sources a modifier can have, the usual one first. */
 export const SOURCES_OF: Readonly<Record<AffixSource, readonly ModSource[]>> = {
@@ -276,8 +276,7 @@ export function toTarget(kind: AffixKind, minReq: number): CraftingTargetSpec {
     isDesecrated: isDesecrated(kind),
     isEssenceOnly: kind.source === 'essence',
     isBloodmarked: kind.source === 'bloodmark',
-    ...(kind.source === 'genesis' ? { isGenesis: true } : {}),
-    ...(kind.source === 'otherworldly' ? { isOtherworldly: true } : {}),
+    ...(isHeldOnly(kind) ? { isHeldOnly: true } : {}),
     group: kind.tiers[0].primaryGroup,
     modIds: accepted(kind, minReq).map((m) => m.id),
     minReq,

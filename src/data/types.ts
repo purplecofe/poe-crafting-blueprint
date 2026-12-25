@@ -530,10 +530,11 @@ export interface ResolvedWeaponPool {
   readonly bloodmarkedSuffixes: readonly ResolvedMod[];
   /** Added by Perfect essences only; weight 0 because they never roll. */
   readonly essenceMods: readonly ResolvedMod[];
-  /** Only on accessories made in the Genesis Tree; weight 0 because no currency adds them. */
-  readonly genesisMods: readonly ResolvedMod[];
-  /** Desecrated modifiers only an Altered Collarbone reveals; weight 0 because no currency modelled here adds them. */
-  readonly otherworldlyMods: readonly ResolvedMod[];
+  /**
+   * What an accessory can hold though no currency modelled here adds it, hence weight 0: Genesis Tree modifiers
+   * (domain 'item') and the Otherworldly ones an Altered Collarbone reveals (domain 'desecrated').
+   */
+  readonly heldOnlyMods: readonly ResolvedMod[];
 }
 
 export interface EssenceOption {
@@ -559,10 +560,8 @@ export interface CraftingTargetSpec {
   readonly isEssenceOnly?: boolean;
   /** Modifier that only a Bloodvial can add (domain === 'bloodmarked'). */
   readonly isBloodmarked?: boolean;
-  /** Modifier from the Genesis Tree: the starting item must already have it. */
-  readonly isGenesis?: boolean;
-  /** Otherworldly desecrated modifier (`isDesecrated` too): the starting item must already have it. */
-  readonly isOtherworldly?: boolean;
+  /** One of the pool's `heldOnlyMods`: the starting item must already have it. */
+  readonly isHeldOnly?: boolean;
   /** null disables essences for this target; otherwise the best one is derived. */
   readonly essenceName?: string | null;
 }
@@ -645,7 +644,7 @@ export interface LevelCState {
    * target that a desecration put there
    */
   readonly desSlot: number;
-  /** -1 = none, 0..n-1 = target idx added via Essence (crafted modifier cap = 1), 6 = the starting item's crafted blocker */
+  /** -1 = none, 0..n-1 = target idx added via Essence (crafted modifier cap = 1), 6 = the starting item's crafted modifier, when not a target */
   readonly craftedId: number;
   /** Which of the starting item's own junk is still on it, by index in `ctx.known`. Also counted in lowP..highS. */
   readonly known?: number;

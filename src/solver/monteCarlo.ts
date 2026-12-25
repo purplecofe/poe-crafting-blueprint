@@ -1,7 +1,7 @@
 import { ALL_MIN_MOD_LEVELS, DESECRATED_SLOT_SHARE, lichOfModId, type BloodvialId, type LichId, type ResolvedMod } from '../data/types';
 import { parseAction, type StepId } from '../rules/mechanicsRegistry';
 import {
-  CRAFTED_BLOCKER,
+  CRAFTED_JUNK,
   DES_PLAIN_TARGET,
   desJunkCode,
   FRAC_DEAD,
@@ -205,18 +205,20 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
     return { n, total, cdf, weights, reqs, isLow, targetIdx, blocks, groupIds, sideNum, lichCode };
   };
 
-  // Essence and Genesis Tree modifiers carry weight 0 and sit last, so random rolls never reach them.
+  // What no roll adds carries weight 0 and sits last, here and in the desecrated lists: an item can only come with it.
+  const heldOnly = (isDes: boolean, side: 'P' | 'S') =>
+    ctx.pool.heldOnlyMods.filter((m) => (m.domain === 'desecrated') === isDes && m.side === side);
   const sideList = (side: 'P' | 'S'): readonly ResolvedMod[] => [
     ...(side === 'P' ? ctx.pool.prefixes : ctx.pool.suffixes),
-    ...[...ctx.pool.essenceMods, ...ctx.pool.genesisMods].filter((m) => m.side === side),
+    ...ctx.pool.essenceMods.filter((m) => m.side === side),
+    ...heldOnly(false, side),
   ];
   const listP = sideList('P');
   const listS = sideList('S');
   const P = compileSide(listP, 0);
   const S = compileSide(listS, 1);
-  // Otherworldly ones are last with weight 0: an item can come with one, but no reveal shows it.
-  const listDesP = [...ctx.pool.desecratedPrefixes, ...ctx.pool.otherworldlyMods.filter((m) => m.side === 'P')];
-  const listDesS = [...ctx.pool.desecratedSuffixes, ...ctx.pool.otherworldlyMods.filter((m) => m.side === 'S')];
+  const listDesP = [...ctx.pool.desecratedPrefixes, ...heldOnly(true, 'P')];
+  const listDesS = [...ctx.pool.desecratedSuffixes, ...heldOnly(true, 'S')];
   const desP = compileSide(listDesP, 0);
   const desS = compileSide(listDesS, 1);
   const VIAL_ORDER: readonly BloodvialId[] = ['komaki', 'eldra', 'rithva', 'sevira'];
@@ -514,7 +516,7 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
       }
       if (s.isCrafted && ctx.trackCrafted) {
         craftedSlot = pos;
-        craftedCode = isTarget ? slotTIdx[pos] + 1 : slotBlocks[pos] >= 0 ? CRAFTED_BLOCKER + 1 : 0;
+        craftedCode = isTarget ? slotTIdx[pos] + 1 : slotBlocks[pos] >= 0 || s.known > 0 ? CRAFTED_JUNK + 1 : 0;
       }
     }
     known = rememberKnown(known, knownFrac(), ctx.known, ctx.forgetAfter);
@@ -827,38 +829,63 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
     return out;
   };
 
-  /** Everything one random modifier can be, with those that `keyOf` cannot tell apart added up. */
-  const rollKinds = (
-    forceSide: -1 | 0 | 1,
-    minLvl: number,
-    keyOf: (pool: CompiledPoolSide, idx: number) => string | number
-  ) => {
+  /** `undoable` for a body that only adds modifiers, so those already there need no copy. */
+  const undoAdded = (body: () => number): number => {
+    const n = len;
+    const k = known, r = rarity, f = fracSlot, d = desSlotIdx, c = craftedSlot, m = mask, b = blk, lp = lowP, hp = highP,
+      ls = lowS, hs = highS, fc = fracCode, ds = desSlot, cc = craftedCode, p = pCnt, q = sCnt;
+    const out = body();
+    while (len > n) {
+      len--;
+      for (const g of slotSrc[len].groupIds[slotPool[len]]) groupCnt[g]--;
+    }
+    known = k; rarity = r; fracSlot = f; desSlotIdx = d; craftedSlot = c; mask = m; blk = b; lowP = lp; highP = hp;
+    lowS = ls; highS = hs; fracCode = fc; desSlot = ds; craftedCode = cc; pCnt = p; sCnt = q;
+    return out;
+  };
+
+  /** Numbers for the modifiers of both sides, the same for those that `keyOf` cannot tell apart. */
+  const kindIds = (keyOf: (pool: CompiledPoolSide, idx: number) => string | number) => {
+    const ids = new Map<string | number, number>();
+    const numbered = (pool: CompiledPoolSide) => Int16Array.from({ length: pool.n }, (_, idx) => {
+      const key = keyOf(pool, idx);
+      if (!ids.has(key)) ids.set(key, ids.size);
+      return ids.get(key)!;
+    });
+    return { p: numbered(P), s: numbered(S), count: ids.size };
+  };
+  const stateKind = (pool: CompiledPoolSide, idx: number) =>
+    ((pool.targetIdx[idx] + 1) * 16 + pool.blocks[idx] + 1) * 4 + pool.isLow[idx] * 2 + pool.sideNum;
+  const byState = kindIds(stateKind);
+  const byStateAndGroups = kindIds((pool, idx) => `${stateKind(pool, idx)}|${pool.groupIds[idx].join()}`);
+
+  /** Everything one random modifier can be, with those of the same kind added up. */
+  const rollKinds = (forceSide: -1 | 0 | 1, minLvl: number, ids: typeof byState) => {
     const canP = forceSide !== 1 && (forceSide === 0 || pCnt < (rarity === 1 ? magicMaxP : maxP));
     const canS = forceSide !== 0 && (forceSide === 1 || sCnt < (rarity === 1 ? magicMaxS : maxS));
-    const kinds = new Map<string | number, { pool: CompiledPoolSide; idx: number; weight: number }>();
+    const kinds: { pool: CompiledPoolSide; idx: number; weight: number }[] = [];
+    /** Where each kind is in `kinds`, plus 1. */
+    const placeOf = new Int16Array(ids.count);
     let total = 0;
-    for (const [ok, pool, sub] of [[canP, P, subPoolP[minLvl]], [canS, S, subPoolS[minLvl]]] as const) {
+    for (const [ok, pool, sub, kindOf] of [[canP, P, subPoolP[minLvl], ids.p], [canS, S, subPoolS[minLvl], ids.s]] as const) {
       if (!ok) continue;
       for (let i = 0; i < sub.n; i++) {
         const idx = sub.masterIdx[i];
         if (groupTaken(pool, idx)) continue;
         const weight = sub.weights[i];
         total += weight;
-        const key = keyOf(pool, idx);
-        const kind = kinds.get(key);
-        if (kind) kind.weight += weight;
-        else kinds.set(key, { pool, idx, weight });
+        const place = placeOf[kindOf[idx]];
+        if (place) kinds[place - 1].weight += weight;
+        else placeOf[kindOf[idx]] = kinds.push({ pool, idx, weight });
       }
     }
-    return { kinds: [...kinds.values()], total };
+    return { kinds, total };
   };
-  const stateKind = (pool: CompiledPoolSide, idx: number) =>
-    ((pool.targetIdx[idx] + 1) * 16 + pool.blocks[idx] + 1) * 4 + pool.isLow[idx] * 2 + pool.sideNum;
 
   const meanAfterAdd = (forceSide: -1 | 0 | 1, minLvl: number, lock = false): number => {
-    const { kinds, total } = rollKinds(forceSide, minLvl, stateKind);
+    const { kinds, total } = rollKinds(forceSide, minLvl, byState);
     if (total <= 0) return valueNow();
-    return kinds.reduce((sum, { pool, idx, weight }) => sum + weight * undoable(() => {
+    return kinds.reduce((sum, { pool, idx, weight }) => sum + weight * undoAdded(() => {
       addMod(pool, idx, 0);
       if (lock) lockSlot(len - 1);
       return valueNow();
@@ -866,9 +893,9 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
   };
   /** The first modifier is also told apart by its groups, because they are no longer open to the second. */
   const meanAfterTwo = (forceSide: -1 | 0 | 1, minLvl: number): number => {
-    const { kinds, total } = rollKinds(forceSide, minLvl, (pool, idx) => `${stateKind(pool, idx)}|${pool.groupIds[idx].join()}`);
+    const { kinds, total } = rollKinds(forceSide, minLvl, byStateAndGroups);
     if (total <= 0) return valueNow();
-    return kinds.reduce((sum, { pool, idx, weight }) => sum + weight * undoable(() => {
+    return kinds.reduce((sum, { pool, idx, weight }) => sum + weight * undoAdded(() => {
       addMod(pool, idx, 0);
       return meanAfterAdd(forceSide, minLvl);
     }), 0) / total;
@@ -883,13 +910,13 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
   /** Mean value after an action, or null where it has to be sampled. */
   const meanAfter = (code: number, arg: number, minLvl: number): number | null => {
     const add = () => meanAfterAdd(-1, minLvl);
-    const essence = () => undoable(() => { addEssence(arg); return valueNow(); });
+    const essence = () => undoAdded(() => { addEssence(arg); return valueNow(); });
     switch (code) {
       case 0: return V![slotOf.get(0)!];
       case 1: return undoable(() => { clearItem(); rarity = 1; return add(); });
       case 2: case 5: return add();
-      case 3: return undoable(() => { rarity = 2; return add(); });
-      case 4: return undoable(() => { rarity = 2; addEssence(arg); return valueNow(); });
+      case 3: return undoAdded(() => { rarity = 2; return add(); });
+      case 4: return undoAdded(() => { rarity = 2; addEssence(arg); return valueNow(); });
       case 6: return meanAfterAdd(0, minLvl);
       case 7: return meanAfterAdd(1, minLvl);
       case 33: return meanAfterTwo(-1, minLvl);
@@ -952,7 +979,8 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
       if ((code === 16 || code === 17 || code === 23) && craftedSlot >= 0) {
         throw new Error('Perfect essence on an item that already has a crafted modifier');
       }
-      const before = V ? valueNow() : 0;
+      if (V && slot < 0) throw new Error('Simulated item is not in the graph');
+      const before = V ? V[slot] : 0;
       const mean = V ? meanAfter(code, arg, minLvl) : null;
 
       switch (code) {

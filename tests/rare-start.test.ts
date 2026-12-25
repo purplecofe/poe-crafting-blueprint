@@ -22,6 +22,9 @@ const BREACH_RING = dataset.bases.find((b) => b.name === 'Breach Ring')!;
 const PORTENT = 'Metadata/Items/Amulets/FourAmuletB1b';
 const poolOf = (id: string, ilvl = 82) => resolveWeaponPool(dataset, id, ilvl, DEFAULT_COMMUNITY_OVERLAY);
 
+const genesisMods = (pool: ReturnType<typeof poolOf>) => pool.heldOnlyMods.filter((m) => m.domain === 'item');
+const otherworldlyMods = (pool: ReturnType<typeof poolOf>) => pool.heldOnlyMods.filter((m) => m.domain === 'desecrated');
+
 describe('data for Rare items', () => {
   it('gives Grasping Mail the modifiers its implicit adds', () => {
     const pool = poolOf(GRASPING_MAIL, MAX_ITEM_LEVEL);
@@ -31,19 +34,19 @@ describe('data for Rare items', () => {
   it('knows Genesis Tree modifiers on jewellery without letting them roll', () => {
     for (const itemClass of ['Ring', 'Amulet', 'Belt']) {
       const pool = poolOf(dataset.bases.find((b) => b.itemClass === itemClass)!.id);
-      expect(pool.genesisMods.length, itemClass).toBeGreaterThan(0);
+      expect(genesisMods(pool).length, itemClass).toBeGreaterThan(0);
       const rollable = new Set([...pool.prefixes, ...pool.suffixes].map((m) => m.id));
-      expect(pool.genesisMods.filter((m) => rollable.has(m.id))).toEqual([]);
+      expect(genesisMods(pool).filter((m) => rollable.has(m.id))).toEqual([]);
     }
-    expect(poolOf(PORTENT.replace('FourAmuletB1b', 'FourAmulet1')).genesisMods.every((m) => m.weight === 0)).toBe(true);
+    expect(genesisMods(poolOf(PORTENT.replace('FourAmuletB1b', 'FourAmulet1'))).every((m) => m.weight === 0)).toBe(true);
   });
 
   it('knows Otherworldly modifiers on jewellery without letting them roll or be revealed', () => {
     const found = Object.fromEntries(dataset.weaponClasses.map((c) => {
       const pool = poolOf(dataset.bases.find((b) => b.itemClass === c)!.id);
       const addable = new Set([...pool.prefixes, ...pool.suffixes, ...pool.desecratedPrefixes, ...pool.desecratedSuffixes].map((m) => m.id));
-      expect(pool.otherworldlyMods.filter((m) => m.weight !== 0 || addable.has(m.id)), c).toEqual([]);
-      return [c, pool.otherworldlyMods.length] as const;
+      expect(otherworldlyMods(pool).filter((m) => m.weight !== 0 || addable.has(m.id)), c).toEqual([]);
+      return [c, otherworldlyMods(pool).length] as const;
     }).filter(([, n]) => n > 0));
     expect(found).toEqual({ Ring: 16, Amulet: 4, Belt: 16 });
   });
@@ -109,7 +112,7 @@ describe('pasted Rare items', () => {
     for (const itemClass of ['Ring', 'Amulet', 'Belt']) {
       const base = dataset.bases.find((b) => b.itemClass === itemClass)!;
       const cls = dataset.weaponClassMeta[itemClass];
-      for (const mod of poolOf(base.id).otherworldlyMods) {
+      for (const mod of otherworldlyMods(poolOf(base.id))) {
         const en = `Item Class: ${cls.name}\nRarity: Rare\nDoom Loop\n${base.name}\n--------\nItem Level: 82\n--------\n`;
         const zh = `物品種類: ${cls.nameZh}\n稀有度: 稀有\n末日之環\n${base.nameZh}\n--------\n物品等級: 82\n--------\n`;
         for (const text of [

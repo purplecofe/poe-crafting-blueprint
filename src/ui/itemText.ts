@@ -177,12 +177,8 @@ function readMods(sections: readonly string[][], implicits: Set<string>): Line[]
 }
 
 const ALLOWED: Readonly<Record<AffixKind['source'], readonly Source[]>> = {
-  roll: ['plain', 'fractured', 'desecrated', 'crafted'],
-  abyss: ['desecrated'],
-  essence: ['crafted'],
+  ...SOURCES_OF,
   bloodmark: ['fractured', 'plain'],
-  genesis: SOURCES_OF.genesis,
-  otherworldly: SOURCES_OF.otherworldly,
 };
 
 /** Whether Ctrl+Alt+C lines show just these ranges, as in "29(26-29)% increased Spell Damage". */
@@ -312,16 +308,20 @@ export function importItem(data: WeaponDataset, text: string): ItemImport | null
     lines[i].blockSide !== null && (lines[i].blockSide !== u.mod.side || chosen.some((o) => o !== u && o.lines.includes(i)))
   ));
   const unread = [...new Set([...skipped, ...doubted.flatMap((u) => u.lines)])].sort((a, b) => a - b);
+  // Lines under one header are one modifier.
+  const unreadMods = new Map<string, string[]>();
+  for (const i of unread) {
+    const { block, raw } = lines[i];
+    const key = block === null ? `line ${i}` : `block ${block}`;
+    unreadMods.set(key, [...(unreadMods.get(key) ?? []), raw]);
+  }
   const rare = isRare && !locked
     ? {
         mods: chosen.filter((u) => !doubted.includes(u)).map((u) => {
           const { source } = lines[u.lines[0]];
           return { modId: u.mod.id, source: SOURCES_OF[u.kind.source].includes(source) ? source : SOURCES_OF[u.kind.source][0] };
         }),
-        // Lines under one header are one modifier.
-        unread: unread
-          .filter((i, n) => lines[i].block === null || !unread.slice(0, n).some((j) => lines[j].block === lines[i].block))
-          .map((i) => unread.filter((j) => j === i || (lines[i].block !== null && lines[j].block === lines[i].block)).map((j) => lines[j].raw).join(' / ')),
+        unread: [...unreadMods.values()].map((raws) => raws.join(' / ')),
       }
     : null;
   return { plan: { ...DEFAULT_PLAN, base, ilvl, picks }, skipped: skipped.map((i) => lines[i].raw), rare, locked };

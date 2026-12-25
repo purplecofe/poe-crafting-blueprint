@@ -39,7 +39,7 @@ import type { RefinedCount } from './solver/refine';
 import type { RouteMap } from './solver/routeMap';
 import type { WorkerRequest, WorkerResponse } from './solver/solver.worker';
 import {
-  accepted, addRareMod, canKeep, carryMagic, carryPicks, clashWith, defaultMinReq, EMPTY_RARE, findHeldById, findOnRare, fitRare, heldMagic, isHeldOnly,
+  accepted, addRareMod, canKeep, canTarget, carryMagic, carryPicks, clashWith, defaultMinReq, findHeldById, findOnRare, fitRare, heldMagic, isHeldOnly, plainRare,
   kindsFor, sourceTaken, toRareStart, toTarget, withSource, type AffixKind, type Clash, type Held, type MagicPlan, type Pick, type RarePlan,
 } from './ui/affixes';
 import { useCanvas, useNarrow } from './ui/canvas';
@@ -115,7 +115,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     // Links do not carry the text of lines that could not be read; a paste still has it.
     if (initial.rare) return importNote?.code === 'itemImported' && importNote.unread ? { ...initial.rare, unread: importNote.unread } : initial.rare;
     // Links from before Rare starts could put a Magic item on a base that is always Rare.
-    return rareOnlyStart ? { ...EMPTY_RARE, mods: (initial.magic?.modIds ?? []).map((modId) => ({ modId, source: 'plain' })) } : null;
+    return rareOnlyStart ? plainRare(initial.magic?.modIds ?? []) : null;
   });
   /** Index of the unread line that the next picked modifier explains. */
   const [resolving, setResolving] = useState<number | null>(null);
@@ -194,7 +194,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   const withoutLost = (list: readonly Pick[], of: readonly AffixKind[], item: RarePlan | null) =>
     list.filter((p) => {
       const kind = of.find((k) => k.key === p.key);
-      return !kind || !isHeldOnly(kind) || item?.mods.some((x) => kind.tiers.some((t) => t.id === x.modId));
+      return !kind || canTarget(kind, item);
     });
 
   const moveTo = (id: string, lvl: number) => {
@@ -202,7 +202,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     const nextProfile = profileOfBase(data.bases.find((b) => b.id === id)!);
     const { kept, dropped } = carryPicks(picks, kinds, nextKinds, nextProfile);
     // On a Rare-only base, whatever the player filled in can only be on a Rare item.
-    const toRare = rare ?? (isRareOnlyBase(id) ? { mods: heldMods.map((h) => ({ modId: h.mod.id, source: 'plain' as const })), unread: [] } : null);
+    const toRare = rare ?? (isRareOnlyBase(id) ? plainRare(heldMods.map((h) => h.mod.id)) : null);
     const fit = toRare && fitRare(toRare.mods, nextKinds, nextProfile);
     const nextRare = fit && { mods: fit.kept, unread: toRare.unread };
     const { magic: nextMagic, dropped: magicDropped } = toRare
@@ -595,7 +595,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     return rare || clash?.code === 'sameGroup' ? clashText(clash) : null;
   };
   const startRare = () => {
-    setRare({ mods: heldMods.map((h) => ({ modId: h.mod.id, source: 'plain' })), unread: [] });
+    setRare(plainRare(heldMods.map((h) => h.mod.id)));
     setMagic(null);
     closePicker();
   };
@@ -658,6 +658,8 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     const ids = magic?.modIds ?? [];
     setMagic(heldMagic({ modIds: ids.filter((id) => id !== modId) }));
   };
+  /** The player's own Magic or Rare item, when the route has one. */
+  const ownStart = route?.rare ?? route?.magic ?? null;
   const startSit = route?.startSituationId ?? route?.steps[0]?.situations[0]?.id ?? null;
 
   const rareIsClose = (r: RouteMap) => {
@@ -1049,13 +1051,10 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
               <div className={`shop ${solve.status === 'busy' ? 'stale' : ''}`}>
                 <h2>{m.shopping}</h2>
                 <div>
-                  {route.rare && !route.rare.discardFirst && (
-                    <p><Img path={base.iconPath} />{m.rareBase}<b>1</b></p>
+                  {ownStart && !ownStart.discardFirst && (
+                    <p><Img path={base.iconPath} />{route.rare ? m.rareBase : m.magicBase}<b>1</b></p>
                   )}
-                  {route.magic && !route.magic.discardFirst && (
-                    <p><Img path={base.iconPath} />{m.magicBase}<b>1</b></p>
-                  )}
-                  {(!(route.rare ?? route.magic) || (route.rare ?? route.magic)!.discardFirst || route.bases >= 0.05) && (
+                  {(!ownStart || ownStart.discardFirst || route.bases >= 0.05) && (
                     <p><Img path={base.iconPath} />{route.baseRarity === 1 ? m.blueBase : m.whiteBase}<b>{times(route.bases, m)}</b></p>
                   )}
                   {route.shopping.filter((x) => x.count >= 0.05).map((x) => (
