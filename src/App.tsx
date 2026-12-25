@@ -612,7 +612,12 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     setNote(null);
     closePicker();
   };
-  const skipUnread = (index: number) => rare && setRare({ ...rare, unread: rare.unread.filter((_, i) => i !== index) });
+  const skipUnread = (index: number) => {
+    if (!rare) return;
+    setRare({ ...rare, unread: rare.unread.filter((_, i) => i !== index) });
+    // The lines after it move up, so an open picker would answer for the wrong one.
+    closePicker();
+  };
   const rareControls = ({ kind, mod }: Held) => {
     const x = rare?.mods.find((y) => y.modId === mod.id);
     if (!rare || !x) return undefined;
