@@ -1,3 +1,4 @@
+import { isRareOnlyBase } from '../data/baseRules';
 import { AppError } from '../errors';
 import {
   ALL_MIN_MOD_LEVELS,
@@ -66,6 +67,34 @@ export interface ResolvedMagicStart {
   readonly mods: readonly ResolvedMod[];
 }
 
+/** Plain junk on the Rare item the player starts from. Unlike junk rolled later, it is known exactly. */
+export interface KnownJunk {
+  readonly mod: ResolvedMod;
+  readonly isLow: boolean;
+  readonly crafted: boolean;
+}
+
+/**
+ * What is still worth remembering of the known junk once some of it is gone. Remembering all of it multiplies the
+ * states for little gain, so after `forgetAfter` pieces only what is locked or takes up the crafted slot stays.
+ */
+export function rememberKnown(known: number, kfrac: number, list: readonly KnownJunk[], forgetAfter: number): number {
+  let gone = 0;
+  let keep = 0;
+  list.forEach((k, i) => {
+    if (!((known >> i) & 1)) gone++;
+    else if (k.crafted || kfrac === i + 1) keep |= 1 << i;
+  });
+  return gone >= forgetAfter ? keep : known;
+}
+
+/** Pieces of known junk that may go before the rest is forgotten, unless the state cap asks for less. */
+export const FORGET_AFTER = 2;
+/** desSlot code: the starting item's ordinary target was put there by a desecration. */
+export const DES_PLAIN_TARGET = 31;
+/** craftedId code: the starting item's crafted modifier is not a target, and is still on it. */
+export const CRAFTED_JUNK = 6;
+
 export type MagicModClass =
   | { readonly kind: 'target' | 'blocker'; readonly targetIdx: number }
   | { readonly kind: 'low' | 'high' };
@@ -102,6 +131,14 @@ export interface ResolvedGoalContext {
   /** Per target: whether junk blocking it counts as low-level for Omen of Whittling. */
   readonly blockerIsLow: readonly boolean[];
   readonly magicStart: ResolvedMagicStart | null;
+  readonly rareStart: ResolvedMagicStart | null;
+  /** Plain junk of `rareStart`, which `LevelCState.known` refers to. */
+  readonly known: readonly KnownJunk[];
+  readonly forgetAfter: number;
+  /** Target that `DES_PLAIN_TARGET` stands for, or -1. */
+  readonly desPlainTarget: number;
+  /** Target that the starting item's crafted modifier keeps out, or -1. */
+  readonly craftedBlocks: number;
   /** Whether a new base (white or fresh Magic) can be worked on. Without that, an item that goes wrong cannot be replaced. */
   readonly canRestart: boolean;
   /** What one random modifier can add to a Rare item, by state key, orb minimum level and thinned side. Many removals lead to the same item. */
@@ -118,7 +155,8 @@ export interface ResolvedGoalContext {
     side: AffixSide,
     minModLevel?: number,
     blk?: number,
-    history?: JunkHistory
+    history?: JunkHistory,
+    known?: number
   ): readonly RollOutcome[];
   getExpectedOpenWeight(
     mask: number,
@@ -127,7 +165,8 @@ export interface ResolvedGoalContext {
     side: AffixSide,
     minModLevel?: number,
     blk?: number,
-    history?: JunkHistory
+    history?: JunkHistory,
+    known?: number
   ): number;
   getDesUnveilDist(
     side: AffixSide,
@@ -156,7 +195,7 @@ export function desJunkCode(side: AffixSide, jams: number, isLow: boolean): numb
 }
 
 export function desJunkOf(desSlot: number): { side: AffixSide; jams: number; isLow: boolean } | null {
-  if (desSlot < 3) return null;
+  if (desSlot < 3 || desSlot === DES_PLAIN_TARGET) return null;
   const idx = desSlot - 3;
   const isLow = (idx & 1) === 1;
   const half = idx >> 1;
@@ -267,7 +306,11 @@ function junkRemainingStats(
     : { meanInv: inverse(total), meanRem: remW(total) };
 }
 
-export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal): ResolvedGoalContext {
+export function resolveGoalContext(
+  pool: ResolvedWeaponPool,
+  goal: CraftingGoal,
+  forgetAfter = FORGET_AFTER
+): ResolvedGoalContext {
   const profile = profileOfBase(pool.base);
   const { P: maxP, S: maxS } = profile.rareLimits;
   const maxTotal = maxP + maxS;
@@ -292,6 +335,8 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
       ? pool.bloodmarkedSuffixes
       : spec.isEssenceOnly
       ? pool.essenceMods.filter((m) => m.side === spec.side)
+      : spec.isHeldOnly
+      ? pool.heldOnlyMods.filter((m) => m.side === spec.side && (m.domain === 'desecrated') === spec.isDesecrated)
       : spec.isDesecrated
       ? (spec.side === 'P' ? pool.desecratedPrefixes : pool.desecratedSuffixes)
       : (spec.side === 'P' ? pool.prefixes : pool.suffixes);
@@ -438,6 +483,9 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
     return getTierPool(minModLevel).sides[side].totalWeight > 0;
   }
 
+  // Filled in once the starting item is resolved; rolls only happen after that.
+  let known: readonly KnownJunk[] = [];
+
   const rollDistCache = new Map<string, { readonly dist: readonly RollOutcome[]; readonly openWeight: number }>();
 
   function computeRollEntry(
@@ -447,21 +495,32 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
     side: AffixSide,
     minModLevel = 1,
     blk = 0,
-    history: JunkHistory = 'drawn'
+    history: JunkHistory = 'drawn',
+    knownBits = 0
   ): { readonly dist: readonly RollOutcome[]; readonly openWeight: number } {
     const isP = side === 'P';
     const tp = getTierPool(minModLevel);
-    const { totalWeight, lowJunkFrac, groupWeights } = tp.sides[side];
+    const { totalWeight, groupWeights } = tp.sides[side];
+    const held = known.filter((_, i) => knownBits & (1 << i));
     const onSide = targets.filter((t) => t.side === side || blockerSide[t.idx] === side);
     const targetW = (t: ResolvedTarget) => (t.side === side ? tp.targetWeight[t.idx] : 0);
     const blockerW = (t: ResolvedTarget) => (blockerSide[t.idx] === side ? tp.blockerWeight[t.idx] : 0);
     const sideBits = onSide.reduce((a, t) => a | (1 << t.idx), 0);
     const taken = (mask | blk) & sideBits;
     const blockers = onSide.filter((t) => blockerSide[t.idx] === side && blk & (1 << t.idx)).length;
-    const plainJunk = Math.max(0, Math.min(isP ? maxP : maxS, isP ? otherP : otherS) - blockers);
-    const cacheKey = `${tp.minModLevel}:${side}:${mask & sideBits}:${blk & sideBits}:${plainJunk}:${history}`;
+    const plainJunk = Math.max(0, Math.min(isP ? maxP : maxS, isP ? otherP : otherS) - blockers - held.filter((k) => k.mod.side === side).length);
+    const cacheKey = `${tp.minModLevel}:${side}:${mask & sideBits}:${blk & sideBits}:${plainJunk}:${history}:${knownBits}`;
     const hit = rollDistCache.get(cacheKey);
     if (hit) return hit;
+
+    // Known junk shuts out exactly its own groups, on either side.
+    let lowJunkFrac = tp.sides[side].lowJunkFrac;
+    const shut = new Set<string>();
+    if (held.length > 0) {
+      const mods = sideMods(side).filter((m) => m.requiredLevel >= tp.minModLevel);
+      for (const m of mods) if (held.some((k) => modsShareGroup(k.mod, m))) shut.add(m.primaryGroup);
+      if (trackLow) lowJunkFrac = lowLevelShare(mods.filter((m) => isPlainJunk(m) && !shut.has(m.primaryGroup)), whittleRefReq);
+    }
 
     const targetGroups = new Set<string>();
     let remaining = totalWeight;
@@ -477,8 +536,9 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
         open += own;
       }
     }
+    for (const g of shut) if (!targetGroups.has(g)) remaining -= groupWeights.get(g) ?? 0;
     const junkGroups = [...groupWeights]
-      .filter(([g]) => !targetGroups.has(g))
+      .filter(([g]) => !targetGroups.has(g) && !shut.has(g))
       .map(([, w]) => w);
     // A perfect orb can only pick from a few groups; when junk may fill them all, it might do nothing.
     if (open === 0 && junkGroups.length <= plainJunk) {
@@ -517,9 +577,10 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
     side: AffixSide,
     minModLevel = 1,
     blk = 0,
-    history: JunkHistory = 'drawn'
+    history: JunkHistory = 'drawn',
+    knownBits = 0
   ): readonly RollOutcome[] {
-    return computeRollEntry(mask, otherP, otherS, side, minModLevel, blk, history).dist;
+    return computeRollEntry(mask, otherP, otherS, side, minModLevel, blk, history, knownBits).dist;
   }
 
   function getExpectedOpenWeight(
@@ -529,9 +590,10 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
     side: AffixSide,
     minModLevel = 1,
     blk = 0,
-    history: JunkHistory = 'drawn'
+    history: JunkHistory = 'drawn',
+    knownBits = 0
   ): number {
-    return computeRollEntry(mask, otherP, otherS, side, minModLevel, blk, history).openWeight;
+    return computeRollEntry(mask, otherP, otherS, side, minModLevel, blk, history, knownBits).openWeight;
   }
 
   const itemGroupSet = new Set<string>();
@@ -1032,6 +1094,83 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
     magicStart = { state, mods: resolvedMods };
   }
 
+  let rareStart: ResolvedMagicStart | null = null;
+  let desPlainTarget = -1;
+  let craftedBlocks = -1;
+  if (goal.rareStart) {
+    const spec = goal.rareStart;
+    const possible = rareStartMods(pool);
+    const mods = spec.modIds.map((id, mod) => {
+      const found = possible.find((m) => m.id === id);
+      if (!found) throw new AppError({ code: 'rareModNotOnBase', mod, baseName: pool.base.name, ilvl: pool.ilvl });
+      return found;
+    });
+    const count = (side: AffixSide) => mods.filter((m) => m.side === side).length;
+    if (mods.length === 0 || count('P') > maxP || count('S') > maxS) {
+      throw new AppError({ code: 'rareModsOverfull', used: { P: count('P'), S: count('S') }, maxP, maxS });
+    }
+    if (mods.some((m, i) => mods.slice(i + 1).some((other) => modsShareGroup(m, other)))) {
+      throw new AppError({ code: 'magicModsClash' });
+    }
+    const abyss = mods.filter((m) => m.domain === 'desecrated' || m.id === spec.desecrated);
+    // Bloodvials always leave their modifier fractured, and an item holds one fractured modifier at most.
+    const locked = mods.filter((m) => m.domain === 'bloodmarked' || m.id === spec.fractured);
+    if (abyss.length > 1 || locked.length > 1 || abyss.some((m) => locked.includes(m))) {
+      throw new AppError({ code: 'rareSourcesClash' });
+    }
+
+    let state: LevelCState = { ...startStateC(), rarity: 2 };
+    const junk: KnownJunk[] = [];
+    let kfrac = 0;
+    for (const mod of mods) {
+      const cls = classifyMagicMod({ targets, blockerSide, blockerIsLow, whittleRefReq, trackLow }, mod);
+      const isLow = isLowLevel(mod.requiredLevel);
+      const isLocked = locked.includes(mod);
+      const isCrafted = mod.id === spec.crafted;
+      if (cls.kind === 'target') {
+        state = { ...state, mask: state.mask | (1 << cls.targetIdx) };
+        if (isLocked) state = { ...state, fracId: cls.targetIdx };
+        if (isCrafted && trackCrafted) state = { ...state, craftedId: cls.targetIdx };
+        if (abyss.includes(mod)) {
+          const plain = mod.domain !== 'desecrated';
+          if (plain) desPlainTarget = cls.targetIdx;
+          state = { ...state, desSlot: plain ? DES_PLAIN_TARGET : mod.side === 'P' ? 1 : 2 };
+        }
+      } else if (abyss.includes(mod)) {
+        state = { ...addJunk(state, mod.side, isLow, 1), desSlot: desJunkCode(mod.side, desJams(mod), isLow) };
+      } else if (isLocked && mod.domain === 'bloodmarked' && targets.some((t) => sharesGroup(mod, t))) {
+        state = { ...addJunk(state, mod.side, isLow, 1), fracId: FRAC_DEAD };
+      } else if (cls.kind === 'blocker') {
+        state = {
+          ...addJunk(state, mod.side, blockerIsLow[cls.targetIdx], 1),
+          blk: state.blk | (1 << cls.targetIdx),
+          fracId: isLocked ? FRAC_DEAD : state.fracId,
+        };
+        if (isCrafted && trackCrafted) {
+          craftedBlocks = cls.targetIdx;
+          state = { ...state, craftedId: CRAFTED_JUNK };
+        }
+      } else {
+        const crafted = isCrafted && trackCrafted;
+        junk.push({ mod, isLow, crafted });
+        state = {
+          ...addJunk(state, mod.side, isLow, 1),
+          fracId: isLocked ? fracJunkCode(mod.side, isLow) : state.fracId,
+          craftedId: crafted ? CRAFTED_JUNK : state.craftedId,
+        };
+        if (isLocked) kfrac = junk.length;
+      }
+    }
+    known = junk;
+    if (junk.length > 0) {
+      const all = rememberKnown((1 << junk.length) - 1, kfrac, junk, forgetAfter);
+      state = { ...state, known: all, kfrac };
+    }
+    rareStart = { state, mods };
+  }
+  // A Rare-only base has no fresh one to go back to, and nothing brings back a modifier it can only hold.
+  const replaceable = !goal.rareStart || !(isRareOnlyBase(pool.base.id) || goal.targets.some((t) => t.isHeldOnly));
+
   const getBloodmarkDist = (targetIdx: number, mask: number, occupied = 0): readonly RollOutcome[] => {
     const target = targets[targetIdx];
     const vialId = target?.bloodvialId;
@@ -1077,10 +1216,15 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
     whittleRefReq,
     trackLow,
     trackCrafted,
-    canRestart: profile.minRarity === 1 || isCurrencyOn('transmute'),
+    canRestart: replaceable && (profile.minRarity === 1 || isCurrencyOn('transmute')),
     blockerSide,
     blockerIsLow,
     magicStart,
+    rareStart,
+    known,
+    forgetAfter,
+    desPlainTarget,
+    craftedBlocks,
     rareRolls: new Map(),
     isCurrencyOn,
     canRollWithMinLevel,
@@ -1094,13 +1238,25 @@ export function resolveGoalContext(pool: ResolvedWeaponPool, goal: CraftingGoal)
   };
 }
 
+/** Every modifier a Rare item of this base can have. */
+const rareStartMods = (pool: ResolvedWeaponPool): readonly ResolvedMod[] => [
+  ...pool.prefixes,
+  ...pool.suffixes,
+  ...pool.desecratedPrefixes,
+  ...pool.desecratedSuffixes,
+  ...pool.bloodmarkedSuffixes,
+  ...pool.essenceMods,
+  ...pool.heldOnlyMods,
+];
+
 export function startStateC(): LevelCState {
   return { rarity: 0, mask: 0, lowP: 0, highP: 0, lowS: 0, highS: 0, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 };
 }
 
 export function stateKeyC(st: LevelCState): string {
   if (st.rarity === 0) return 'S';
-  return `${st.rarity}|${st.mask}|${st.lowP}|${st.highP}|${st.lowS}|${st.highS}|${st.blk}|${st.fracId}|${st.desSlot}|${st.craftedId}`;
+  const own = st.known ? `|k${st.known},${st.kfrac ?? 0}` : '';
+  return `${st.rarity}|${st.mask}|${st.lowP}|${st.highP}|${st.lowS}|${st.highS}|${st.blk}|${st.fracId}|${st.desSlot}|${st.craftedId}${own}`;
 }
 
 export function isGoalStateC(st: LevelCState, fullMask: number): boolean {
@@ -1261,7 +1417,9 @@ export function enumerateActionsC(
       side,
       minModLevel,
       from.blk,
-      from.rarity !== 2 ? 'drawn' : thinned === side ? 'thinned' : 'settled',
+      // While the start item's own junk is remembered, little has been replaced yet.
+      from.rarity !== 2 ? 'drawn' : thinned === side ? 'thinned' : from.known ? 'drawn' : 'settled',
+      from.known ?? 0,
     ] as const;
 
   /** Roll one random modifier on one side. `thinned` is the side a piece of plain junk was just removed from. */
@@ -1369,29 +1527,65 @@ export function enumerateActionsC(
     return { plain, removableAbyss };
   };
 
+  /** Known junk of one kind that can still be removed, by index in `ctx.known`. */
+  const knownIn = (base: LevelCState, side: AffixSide, isLow: boolean): readonly number[] => {
+    if (!base.known) return [];
+    return ctx.known.flatMap((k, i) =>
+      (base.known! >> i) & 1 && base.kfrac !== i + 1 && k.mod.side === side && k.isLow === isLow ? [i] : []
+    );
+  };
+  const dropKnown = (base: LevelCState, i: number, side: AffixSide, isLow: boolean): LevelCState => ({
+    ...addJunk(base, side, isLow, -1),
+    known: rememberKnown((base.known ?? 0) & ~(1 << i), base.kfrac ?? 0, ctx.known, ctx.forgetAfter),
+    craftedId: ctx.known[i].crafted ? -1 : base.craftedId,
+  });
+  /** Every way to lose one of `n` plain junk of a kind: each known piece on its own, then the rest together. */
+  const losePlain = (base: LevelCState, side: AffixSide, isLow: boolean, n: number) => {
+    const own = knownIn(base, side, isLow);
+    const ways: { state: LevelCState; count: number; exact?: number; thinned?: AffixSide }[] = own.map((i) => ({
+      state: dropKnown(base, i, side, isLow),
+      count: 1,
+      exact: ctx.known[i].mod.requiredLevel,
+    }));
+    if (n > own.length) ways.push({ state: addJunk(base, side, isLow, -1), count: n - own.length, thinned: side });
+    return ways;
+  };
+  const dropBlocker = (base: LevelCState, t: ResolvedTarget): LevelCState => ({
+    ...addJunk(base, ctx.blockerSide[t.idx], ctx.blockerIsLow[t.idx], -1),
+    blk: base.blk & ~(1 << t.idx),
+    craftedId: base.craftedId === CRAFTED_JUNK && ctx.craftedBlocks === t.idx ? -1 : base.craftedId,
+  });
+  /** Whether a desecration put target `i` on the item. */
+  const isFromDes = (base: LevelCState, i: number) =>
+    targets[i].isDesecrated || (base.desSlot === DES_PLAIN_TARGET && ctx.desPlainTarget === i);
+
   const getRemovals = (
     base: LevelCState,
     filter: 'ALL' | 'P' | 'S' | 'DES_ONLY' | 'WHITTLING'
   ): Removal[] => {
     const junkReq = (isLow: boolean) => (isLow ? Math.max(1, ctx.whittleRefReq - 20) : 85);
     const skipsSide = (side: AffixSide) => (filter === 'P' || filter === 'S') && filter !== side;
-    const buckets: { state: LevelCState; count: number; req: number; thinned?: AffixSide }[] = [];
+    const lowest = (isLow: boolean) => (isLow ? 1 : ctx.whittleRefReq);
+    /** `exact` is the level where it is known; otherwise it is at least `min`. */
+    const buckets: { state: LevelCState; count: number; req: number; min: number; exact?: number; thinned?: AffixSide }[] = [];
 
     for (let i = 0; i < targets.length; i++) {
       if ((base.mask & (1 << i)) === 0) continue;
       if (base.fracId === i) continue;
       const t = targets[i];
       if (skipsSide(t.side)) continue;
-      if (filter === 'DES_ONLY' && !t.isDesecrated) continue;
+      const fromDes = isFromDes(base, i);
+      if (filter === 'DES_ONLY' && !fromDes) continue;
       buckets.push({
         state: {
           ...base,
           mask: base.mask & ~(1 << i),
-          desSlot: t.isDesecrated ? 0 : base.desSlot,
+          desSlot: fromDes ? 0 : base.desSlot,
           craftedId: base.craftedId === i ? -1 : base.craftedId,
         },
         count: 1,
         req: t.minReq,
+        min: t.minReq,
       });
     }
 
@@ -1402,16 +1596,18 @@ export function enumerateActionsC(
         if ((base.blk & (1 << t.idx)) === 0 || skipsSide(side)) continue;
         const isLow = ctx.blockerIsLow[t.idx];
         buckets.push({
-          state: { ...addJunk(base, side, isLow, -1), blk: base.blk & ~(1 << t.idx) },
+          state: dropBlocker(base, t),
           count: 1,
           req: junkReq(isLow),
+          min: lowest(isLow),
         });
       }
       for (const side of ['P', 'S'] as const) {
         if (skipsSide(side)) continue;
         for (const isLow of [true, false]) {
-          const count = plain[junkField(side, isLow)];
-          if (count > 0) buckets.push({ state: addJunk(base, side, isLow, -1), count, req: junkReq(isLow), thinned: side });
+          for (const way of losePlain(base, side, isLow, plain[junkField(side, isLow)])) {
+            buckets.push({ ...way, req: junkReq(isLow), min: way.exact ?? lowest(isLow) });
+          }
         }
       }
     }
@@ -1420,17 +1616,23 @@ export function enumerateActionsC(
         state: { ...addJunk(base, removableAbyss.side, removableAbyss.isLow, -1), desSlot: 0 },
         count: 1,
         req: junkReq(removableAbyss.isLow),
+        min: lowest(removableAbyss.isLow),
       });
     }
 
     if (buckets.length === 0) return [];
     if (filter === 'WHITTLING') {
+      const least = Math.min(...buckets.map((b) => b.exact ?? Infinity));
+      if (least < Infinity && buckets.every((b) => b.exact !== undefined || b.min > least)) {
+        const sure = buckets.filter((b) => b.exact === least);
+        return sure.map((b) => ({ state: b.state, prob: 1 / sure.length }));
+      }
       const minR = Math.min(...buckets.map((b) => b.req));
       // Which of several high-level modifiers is lowest is not tracked, so only plan around sure removals.
       if (minR >= ctx.whittleRefReq) return [];
-      const lowest = buckets.filter((b) => b.req === minR);
-      const tot = lowest.reduce((s, b) => s + b.count, 0);
-      return lowest.map((b) => ({ state: b.state, prob: b.count / tot, thinned: b.thinned }));
+      const first = buckets.filter((b) => b.req === minR);
+      const tot = first.reduce((s, b) => s + b.count, 0);
+      return first.map((b) => ({ state: b.state, prob: b.count / tot, thinned: b.thinned }));
     }
     const tot = buckets.reduce((s, b) => s + b.count, 0);
     return buckets.map((b) => ({ state: b.state, prob: b.count / tot, thinned: b.thinned }));
@@ -1473,30 +1675,26 @@ export function enumerateActionsC(
   /**
    * Deterministic sacrifice of one unheld junk modifier on `side` for Forgemark / Bloodmark.
    * Priority: 1. smallest blocker t.idx, 2. removable abyss junk, 3. high plain junk, 4. low plain junk.
+   * Among equals any one may go. Empty when there is nothing to give up.
    */
   const sacrificeJunkOnSide = (
     base: LevelCState,
     side: AffixSide
-  ): { state: LevelCState; thinned?: AffixSide } | null => {
+  ): readonly Removal[] => {
     for (const t of targets) {
       if (ctx.blockerSide[t.idx] !== side || (base.blk & (1 << t.idx)) === 0) continue;
-      return {
-        state: { ...addJunk(base, side, ctx.blockerIsLow[t.idx], -1), blk: base.blk & ~(1 << t.idx) },
-      };
+      return [{ state: dropBlocker(base, t), prob: 1 }];
     }
     const { plain, removableAbyss } = splitJunk(base);
     if (removableAbyss && removableAbyss.side === side) {
-      return {
-        state: { ...addJunk(base, side, removableAbyss.isLow, -1), desSlot: 0 },
-      };
+      return [{ state: { ...addJunk(base, side, removableAbyss.isLow, -1), desSlot: 0 }, prob: 1 }];
     }
-    if (plain[junkField(side, false)] > 0) {
-      return { state: addJunk(base, side, false, -1), thinned: side };
+    for (const isLow of [false, true]) {
+      const n = plain[junkField(side, isLow)];
+      if (n <= 0) continue;
+      return losePlain(base, side, isLow, n).map(({ state, thinned, count }) => ({ state, thinned, prob: count / n }));
     }
-    if (plain[junkField(side, true)] > 0) {
-      return { state: addJunk(base, side, true, -1), thinned: side };
-    }
-    return null;
+    return [];
   };
 
   const pushForgemarkActions = (itemRarity: 1 | 2) => {
@@ -1506,12 +1704,12 @@ export function enumerateActionsC(
       ['S', 'FORGEMARK_S', c.otherS],
     ] as const) {
       if (otherCnt <= 0) continue;
-      const sac = sacrificeJunkOnSide(st, side);
-      if (!sac) continue;
+      const sacrifices = sacrificeJunkOnSide(st, side);
+      if (sacrifices.length === 0) continue;
       pushTieredAction(baseKey, (minLvl, tier) => {
         const spec = profile.forgemark[tier];
         if (!spec || !on(markToggleId(spec)) || (spec.maxIlvl !== undefined && goal.ilvl > spec.maxIlvl)) return [];
-        return rollSide(sac.state, side, itemRarity, minLvl, sac.thinned).map((r) => {
+        return chain(sacrifices, (sac) => rollSide(sac.state, side, itemRarity, minLvl, sac.thinned).map((r) => {
           const gained = r.state.mask & ~sac.state.mask;
           if (gained !== 0) {
             return { state: { ...r.state, fracId: 31 - Math.clz32(gained) }, prob: r.prob };
@@ -1521,22 +1719,25 @@ export function enumerateActionsC(
           }
           const isLow = side === 'P' ? r.state.lowP > sac.state.lowP : r.state.lowS > sac.state.lowS;
           return { state: { ...r.state, fracId: fracJunkCode(side, isLow) }, prob: r.prob };
-        });
+        }));
       });
     }
   };
 
   const pushBloodmarkActions = () => {
     if (!profile.allowBloodmark || st.fracId !== -1 || goal.ilvl < BLOODMARK_MIN_ILVL || c.otherS <= 0) return;
-    const sac = sacrificeJunkOnSide(st, 'S');
-    if (!sac) return;
+    const sacrifices = sacrificeJunkOnSide(st, 'S');
+    if (sacrifices.length === 0) return;
+    // They only differ in which known junk goes, which matters to neither the vial nor what it can add.
+    const { mask } = sacrifices[0].state;
+    const shut = shutOut(sacrifices[0].state);
     for (const t of targets) {
       if (!t.isBloodmarked || !t.bloodvial) continue;
-      if (((st.mask | shutOut(sac.state)) & (1 << t.idx)) !== 0) continue;
-      if (ctx.isGroupBlockedByHeld(t.idx, sac.state.mask)) continue;
-      const dist = ctx.getBloodmarkDist(t.idx, sac.state.mask, shutOut(sac.state));
+      if (((st.mask | shut) & (1 << t.idx)) !== 0) continue;
+      if (ctx.isGroupBlockedByHeld(t.idx, mask)) continue;
+      const dist = ctx.getBloodmarkDist(t.idx, mask, shut);
       if (dist.length === 0) continue;
-      const raw: RawOutcome[] = dist.map((o) => {
+      const raw = chain(sacrifices, (sac) => dist.map((o) => {
         if (o.kind === 'target') {
           return { state: { ...sac.state, mask: sac.state.mask | (1 << t.idx), fracId: t.idx }, prob: o.prob };
         }
@@ -1545,7 +1746,7 @@ export function enumerateActionsC(
         }
         const isLow = o.kind === 'junk_low';
         return { state: { ...addJunk(sac.state, 'S', isLow, 1), fracId: fracJunkCode('S', isLow) }, prob: o.prob };
-      });
+      }));
       pushAction(`BLOODMARK:${t.idx}`, raw);
     }
   };
@@ -1643,7 +1844,7 @@ export function enumerateActionsC(
     // PoE2 1.0.0: Fracturing Orbs require >= 4 fracturable (non-desecrated) modifiers and cannot hit desecrated mods.
     let fracturableTargets = 0;
     for (let i = 0; i < targets.length; i++) {
-      if ((st.mask & (1 << i)) !== 0 && !targets[i].isDesecrated) fracturableTargets++;
+      if ((st.mask & (1 << i)) !== 0 && !isFromDes(st, i)) fracturableTargets++;
     }
     const { plain, removableAbyss } = splitJunk(st);
     const plainSum = plain.lowP + plain.highP + plain.lowS + plain.highS;
@@ -1652,13 +1853,17 @@ export function enumerateActionsC(
     if (fracturable >= 4) {
       const fracOut: RawOutcome[] = [];
       for (let i = 0; i < targets.length; i++) {
-        if ((st.mask & (1 << i)) !== 0 && !targets[i].isDesecrated) {
+        if ((st.mask & (1 << i)) !== 0 && !isFromDes(st, i)) {
           fracOut.push({ state: { ...st, fracId: i }, prob: 1 / fracturable });
         }
       }
       for (const isLow of [false, true]) {
         for (const side of ['P', 'S'] as const) {
-          const count = plain[junkField(side, isLow)];
+          const own = knownIn(st, side, isLow);
+          for (const i of own) {
+            fracOut.push({ state: { ...st, fracId: fracJunkCode(side, isLow), kfrac: i + 1 }, prob: 1 / fracturable });
+          }
+          const count = plain[junkField(side, isLow)] - own.length;
           if (count > 0) {
             fracOut.push({ state: { ...st, fracId: fracJunkCode(side, isLow) }, prob: count / fracturable });
           }

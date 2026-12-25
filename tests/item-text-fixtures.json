@@ -631,5 +631,102 @@
   "zh-alt-wand": "物品種類: 法杖\n稀有度: 稀有\n魔像 戰具\n骸骨法杖\n--------\n物品等級: 8\n--------\n賦予技能: 等級 3 骨之爆破\n--------\n{ 前綴 \"學徒的\"(階層：8) }\n21(20-23)%更多法術傷害\n{ 前綴 \"慘痛\"(階層：4) — 物理,法術,寶石 }\n+1全部物理法術技能等級\n{ 前綴 \"施放者的\"(階層：7) }\n9(9-10)%更多法術傷害\n+17(17-20)最大魔力\n{ 後綴 \"瞳孔之\"(階層：8) — 能力 }\n+8(5-8)點智慧",
   "zh-magic-boots": "物品種類: 鞋子\n稀有度: 魔法\n攻不可破的之哈斯特絲克瑪便鞋\n--------\n能量護盾: 159 (augmented)\n--------\n需求: 等級 80, 108 (unmet) 智慧\n--------\n物品等級: 82\n--------\n增加 94%能量護盾\n+41% 冰冷抗性",
   "zh-normal-spear": "物品種類: 長矛\n稀有度: 中\n卓越 潛獵長矛\n--------\n物理傷害: 47 到 79\n暴擊率: 5.00%\n每秒攻擊次數: 1.55\n--------\n需求: 等級 77, 50 力量, 127 (unmet) 敏捷\n--------\n插槽: S S \n--------\n物品等級: 80\n--------\n{ 固定詞綴 — 攻擊 }\n擊中時有21(15-25)%機率造成癱瘓\n--------\n賦予技能: 長矛投擲"
- }
+ },
+ "rare": [
+  {
+   "source": "https://github.com/Kvan7/Exiled-Exchange-2/issues/1054",
+   "unread": 0,
+   "text": "Item Class: Bows\nRarity: Rare\nVortex Song\nGemini Bow\n--------\nPhysical Damage: 39-72\nCritical Hit Chance: 5.00%\nAttacks per Second: 1.15\n--------\nRequires: Level 78, 163 (unmet) Dex\n--------\nItem Level: 81\n--------\n{ Implicit Modifier — Attack }\n+50% Surpassing chance to fire an additional Arrow\n--------\n{ Prefix Modifier \"Devastating\" (Tier: 1) — Damage, Elemental, Fire, Cold, Lightning }\n87(87-100)% increased Elemental Damage with Attacks\n{ Suffix Modifier \"of the Sniper\" (Tier: 1) }\n+4 to Level of all Projectile Skills\n{ Suffix Modifier \"of the Falcon\" (Tier: 5) — Attribute }\n+18(17-20) to Dexterity\n{ Suffix Modifier \"of Devouring\" (Tier: 2) — Mana }\nGain 30(28-35) Mana per enemy killed"
+  },
+  {
+   "source": "https://github.com/Kvan7/Exiled-Exchange-2/issues/747",
+   "unread": 0,
+   "text": "Item Class: Body Armours\nRarity: Rare\nBlight Salvation\nChieftain Cuirass\n--------\nArmour: 532 (augmented)\n--------\nRequires: Level 64, 80 Str\n--------\nItem Level: 81\n--------\n{ Prefix Modifier \"Jagged\" (Tier: 1) — Damage, Physical }\n117(101-151) to 158(146-220) Physical Thorns damage\n{ Prefix Modifier \"Rapturous\" (Tier: 2) — Life }\n+191(190-199) to maximum Life\n{ Prefix Modifier \"Girded\" (Tier: 3) — Defences }\n81(80-91)% increased Armour\n{ Suffix Modifier \"of Thermokryptance\" (Tier: 1) — Defences, Elemental }\n+47(44-50)% of Armour also applies to Elemental Damage\n{ Suffix Modifier \"of Staunching\" (Tier: 1) — Physical, Ailment }\n60(60-56)% reduced Duration of Bleeding on You\n{ Suffix Modifier \"of Recuperation\" (Tier: 4) — Life }\n18.2(18.1-23) Life Regeneration per second"
+  },
+  {
+   "source": "https://github.com/Kvan7/Exiled-Exchange-2/issues/1053",
+   "unread": 0,
+   "text": "Item Class: Body Armours\nRarity: Rare\nTempest Shelter\nDeath Mail\n--------\nArmour: 647 (augmented)\nEvasion Rating: 583 (augmented)\n--------\nRequires: Level 75, 62 (augmented) Str, 62 (augmented) Dex\n--------\nItem Level: 81\n--------\n{ Prefix Modifier \"Gladiator's\" (Tier: 5) — Armour, Evasion }\n66(56-67)% increased Armour and Evasion\n{ Prefix Modifier \"Durable\" (Tier: 5) — Armour, Evasion }\n+77(72-85) to Armour\n+66(65-78) to Evasion Rating\n{ Prefix Modifier \"Pointed\" (Tier: 4) — Damage, Physical }\n28(24-35) to 51(36-53) Physical Thorns damage\n{ Suffix Modifier \"of Furring\" (Tier: 2) — Armour, Elemental }\n+40(38-43)% of Armour also applies to Elemental Damage"
+  },
+  {
+   "source": "https://github.com/Kvan7/Exiled-Exchange-2/issues/1105",
+   "unread": 0,
+   "text": "Item Class: Crossbows\nRarity: Rare\nFate Core\nEsoteric Crossbow\n--------\nPhysical Damage: 29-87\nLightning Damage: 3-190 (lightning)\nCritical Hit Chance: 5.00%\nAttacks per Second: 1.68 (augmented)\nReload Time: 0.82 (augmented)\n--------\nRequires: Level 61, 31 (augmented) Str, 31 (augmented) Dex\n--------\nItem Level: 66\n--------\n{ Implicit Modifier }\n18(15-20)% chance to double Projectiles of Merging Skills\n--------\n{ Prefix Modifier \"Empowering\" (Tier: 4) — Damage, Elemental, Fire, Cold, Lightning }\n82(72-85)% increased Elemental Damage with Attacks\n{ Prefix Modifier \"Discharging\" (Tier: 3) — Damage, Elemental, Lightning, Attack }\nAdds 3(1-12) to 190(154-212) Lightning Damage\n{ Suffix Modifier \"of Renown\" (Tier: 2) — Attack, Speed }\n16(14-16)% increased Attack Speed\n{ Suffix Modifier \"of the Proficient\" (Tier: 1) }\n35% reduced Attribute Requirements"
+  },
+  {
+   "source": "https://github.com/Kvan7/Exiled-Exchange-2/issues/977",
+   "unread": 0,
+   "text": "Item Class: Body Armours\nRarity: Rare\nDusk Shelter\nMantled Mail\n--------\nArmour: 483 (augmented)\nEvasion Rating: 437 (augmented)\n--------\nRequires: Level 64, 48 Str, 48 Dex\n--------\nItem Level: 81\n--------\n{ Prefix Modifier \"Predator's\" (Tier: 1) — Life, Armour, Evasion }\n41(39-42)% increased Armour and Evasion\n+46(42-49) to maximum Life\n{ Prefix Modifier \"Vigorous\" (Tier: 3) — Life }\n+175(175-189) to maximum Life\n{ Prefix Modifier \"Duelist's\" (Tier: 4) — Armour, Evasion }\n69(68-79)% increased Armour and Evasion\n{ Suffix Modifier \"of the Phoenix\" (Tier: 1) — Life }\n35.8(33.1-36) Life Regeneration per second\n{ Suffix Modifier \"of Platinum Skin\" (Tier: 4) }\n+158(125-163) to Stun Threshold"
+  },
+  {
+   "source": "https://github.com/Kvan7/Exiled-Exchange-2/issues/1010",
+   "unread": 0,
+   "text": "Item Class: Amulets\nRarity: Rare\nCataclysm Idol\nPearlescent Amulet\n--------\nRequires: Level 36\n--------\nItem Level: 46\n--------\n{ Implicit Modifier — Elemental, Fire, Cold, Lightning, Resistance }\n+7(7-10)% to all Elemental Resistances\n--------\n{ Prefix Modifier \"Wraith's\" (Tier: 4) — Evasion }\n28(27-32)% increased Evasion Rating\n{ Prefix Modifier \"Professor's\" (Tier: 3) — Damage, Caster }\n22(18-22)% increased Spell Damage\n{ Prefix Modifier \"Magpie's\" (Tier: 3) }\n9(8-11)% increased Rarity of Items found\n{ Suffix Modifier \"of the Seal\" (Tier: 8) — Elemental, Cold, Resistance }\n+6(6-10)% to Cold Resistance\n{ Suffix Modifier \"of Menace\" (Tier: 6) — Critical }\n12(10-14)% increased Critical Hit Chance\n{ Suffix Modifier \"of the Enchanter\" (Tier: 2) — Caster, Gem }\n+2 to Level of all Spell Skills"
+  },
+  {
+   "source": "https://github.com/Kvan7/Exiled-Exchange-2/issues/909",
+   "unread": 0,
+   "text": "Item Class: Bows\nRarity: Rare\nTorment Thirst\nArtillery Bow\n--------\nQuality: +20% (augmented)\nPhysical Damage: 120-222 (augmented)\nLightning Damage: 2-49 (lightning)\nCritical Hit Chance: 5.00%\nAttacks per Second: 1.20 (augmented)\n--------\nRequires: Level 45 (unmet), 80 Dex\n--------\nSockets: S S \n--------\nItem Level: 45\n--------\n36% increased Physical Damage (rune)\n--------\n{ Implicit Modifier }\n50% reduced Projectile Range\n--------\n{ Prefix Modifier \"Crackling\" (Tier: 7) — Damage, Elemental, Lightning, Attack }\nAdds 2(1-2) to 49(36-52) Lightning Damage\n{ Desecrated Prefix Modifier \"Mercenary's\" (Tier: 5) — Damage, Physical, Attack }\n38(35-44)% increased Physical Damage\n+97(73-97) to Accuracy Rating\n{ Prefix Modifier \"Wicked\" (Tier: 6) — Damage, Physical, Attack }\n83(65-84)% increased Physical Damage\n{ Suffix Modifier \"of the Sharpshooter\" (Tier: 3) }\n+2 to Level of all Projectile Skills\n{ Suffix Modifier \"of the Remora\" (Tier: 3) — Life, Physical, Attack }\nLeeches 7.12(7-7.9)% of Physical Damage as Life\n{ Crafted Suffix Modifier \"of Ease\" (Tier: 4) — Attack, Speed }\n9(8-10)% increased Attack Speed"
+  },
+  {
+   "source": "https://github.com/Kvan7/Exiled-Exchange-2/issues/882",
+   "unread": 0,
+   "text": "Item Class: Bucklers\nRarity: Rare\nPlague Duty\nGutspike Buckler\n--------\nBlock chance: 20%\nEvasion Rating: 148 (augmented)\n--------\nRequires: Level 70, 99 Dex\n--------\nItem Level: 78\n--------\nGrants Skill: Parry\n--------\n{ Prefix Modifier \"Butterfly's\" (Tier: 4) }\n21(21-26)% increased Evasion Rating\n+33(25-40) to Stun Threshold\n{ Suffix Modifier \"of the Phantom\" (Tier: 1) — Attribute }\n+33(31-33) to Dexterity\n{ Suffix Modifier \"of Platinum Skin\" (Tier: 4) }\n+133(125-163) to Stun Threshold\n{ Suffix Modifier \"of Curvation\" (Tier: 4) — Defences }\nGain Deflection Rating equal to 17(15-17)% of Evasion Rating"
+  },
+  {
+   "source": "https://github.com/Kvan7/Exiled-Exchange-2/issues/857",
+   "unread": 0,
+   "text": "Item Class: Sceptres\nRarity: Rare\nSkull Song\nShrine Sceptre\n--------\nSpirit: 152 (augmented)\n--------\nRequires: Level 72, 39 Str, 98 Int\n--------\nSockets: S \n--------\nItem Level: 79\n--------\nGrants Skill: Level 17 Purity of Lightning\n--------\n{ Prefix Modifier \"Duke's\" (Tier: 3) }\n52(51-55)% increased Spirit\n{ Prefix Modifier \"Arcing\" (Tier: 4) — Damage, Elemental, Lightning, Attack }\nAllies in your Presence deal 2(1-2) to 34(33-40) added Attack Lightning Damage\n{ Prefix Modifier \"Opalescent\" (Tier: 5) — Mana }\n+83(80-89) to maximum Mana\n{ Suffix Modifier \"of Excitement\" (Tier: 6) — Mana }\n18(10-19)% increased Mana Regeneration Rate\n{ Suffix Modifier \"of the Tutor\" (Tier: 5) — Life, Minion }\nMinions have 28(26-30)% increased maximum Life\n{ Suffix Modifier \"of the Sage\" (Tier: 3) — Attribute }\n+27(25-27) to Intelligence"
+  },
+  {
+   "source": "https://github.com/Kvan7/Exiled-Exchange-2/issues/665",
+   "unread": 0,
+   "text": "Item Class: Boots\nRarity: Rare\nBlood Goad\nVaal Greaves\n--------\nArmour: 219\n--------\nRequires: Level 75, 101 Str\n--------\nSockets: S \n--------\nItem Level: 78\n--------\n+11% to Chaos Resistance (rune)\n--------\n{ Prefix Modifier \"Stout\" (Tier: 5) — Life }\n+68(60-69) to maximum Life\n{ Prefix Modifier \"Stallion's\" (Tier: 4) — Speed }\n20% increased Movement Speed\n{ Prefix Modifier \"Chalybeous\" (Tier: 1) — Mana }\n+122(105-124) to maximum Mana\n{ Suffix Modifier \"of the Kiln\" (Tier: 5) — Elemental, Fire, Resistance }\n+22(21-25)% to Fire Resistance\n{ Suffix Modifier \"of Raiding\" (Tier: 4) }\n14(11-14)% increased Rarity of Items found\n{ Suffix Modifier \"of Expulsion\" (Tier: 3) — Chaos, Resistance }\n+16(16-19)% to Chaos Resistance"
+  },
+  {
+   "source": "https://github.com/Kvan7/Exiled-Exchange-2/issues/709",
+   "unread": 0,
+   "text": "Item Class: Rings\nRarity: Rare\nAgony Band\nBreach Ring\n--------\nQuality (Fire Modifiers): +40% (augmented)\n--------\nRequires: Level 56\n--------\nItem Level: 82\n--------\n{ Implicit Modifier }\nMaximum Quality is 40% (implicit)\n--------\n{ Prefix Modifier \"Tempered\" (Tier: 2) — Damage, Physical, Attack }\nAdds 10(10-15) to 24(18-26) Physical Damage to Attacks\n{ Prefix Modifier \"Incinerating\" (Tier: 3) — Damage, Elemental, Fire, Attack  — 40% Increased }\nAdds 15(13-19) to 27(27-32) Fire damage to Attacks\n{ Prefix Modifier \"Gentian\" (Tier: 5) — Mana }\n+103(90-104) to maximum Mana\n{ Suffix Modifier \"of Magma\" (Tier: 2) — Elemental, Fire, Resistance  — 40% Increased }\n+37(36-40)% to Fire Resistance\n{ Suffix Modifier \"of the Rainbow\" (Tier: 1) — Elemental, Fire, Cold, Lightning, Resistance  — 40% Increased }\n+16(15-16)% to all Elemental Resistances\n{ Suffix Modifier \"of the Arid\" (Tier: 1) — Mana, Physical, Attack }\nLeech 6.81(6-6.9)% of Physical Attack Damage as Mana\n--------\nNote: ~b/o 45 divine"
+  },
+  {
+   "source": "https://github.com/zahduk/guia-do-exilado behemoth-suit-rune-res.txt",
+   "unread": 0,
+   "text": "Item Class: Body Armours\nRarity: Rare\nBehemoth Suit\nReckoner Jacket\n--------\nQuality: +20% (augmented)\nEvasion Rating: 924 (augmented)\nEnergy Shield: 293 (augmented)\n--------\nRequires: Level 62, 62 Dex, 62 Int\n--------\nSockets: S S \n--------\nItem Level: 80\n--------\n+36% to Cold Resistance (rune)\n--------\n{ Implicit Modifier }\nGain 1 Tailwind when you enter Stealth\n--------\n{ Prefix Modifier \"Stalker's\" (Tier: 1) — Evasion, Energy Shield }\n+40(40-50) to Evasion Rating\n+15(13-15) to maximum Energy Shield\n40(39-42)% increased Evasion and Energy Shield\n{ Desecrated Prefix Modifier \"Illusory\" (Tier: 2) — Evasion, Energy Shield }\n99(92-100)% increased Evasion and Energy Shield\n{ Prefix Modifier \"Maestro's\" (Tier: 1) — Life, Evasion, Energy Shield }\n42(39-42)% increased Evasion and Energy Shield\n+43(42-49) to maximum Life\n{ Suffix Modifier \"of Immortality\" (Tier: 2) — Life }\n32(29.1-33) Life Regeneration per second\n{ Suffix Modifier \"of Bending\" (Tier: 5) — Evasion }\nGain Deflection Rating equal to 14(12-14)% of Evasion Rating\n{ Crafted Suffix Modifier \"of the Maelstrom\" (Tier: 3) — Elemental, Lightning, Resistance }\n+32(31-35)% to Lightning Resistance"
+  },
+  {
+   "source": "https://github.com/zahduk/guia-do-exilado breach-ring.txt",
+   "unread": 0,
+   "text": "Item Class: Rings\nRarity: Rare\nGolem Finger\nBreach Ring\n--------\nRequires: Level 59\n--------\nItem Level: 79\n--------\n{ Implicit Modifier }\nMaximum Quality is 50(40)%\n--------\n{ Prefix Modifier \"Humming\" (Tier: 9) — Damage, Elemental, Lightning, Attack }\nAdds 1 to 5(4-6) Lightning damage to Attacks\n{ Prefix Modifier \"Gentian\" (Tier: 5) — Mana }\n+92(90-104) to maximum Mana\n{ Suffix Modifier \"of the Titan\" (Tier: 1) — Attribute }\n+31(31-33) to Strength\n{ Suffix Modifier \"of the Philosopher\" (Tier: 4) — Attribute }\n+24(21-24) to Intelligence\n{ Suffix Modifier \"of Euphoria\" (Tier: 2) — Mana }\n59(50-59)% increased Mana Regeneration Rate"
+  },
+  {
+   "source": "https://github.com/Maselkov/poe-waytrade sceptre-spirit.txt",
+   "unread": 0,
+   "text": "Item Class: Sceptres\nRarity: Rare\nSkull Song\nShrine Sceptre\n--------\nSpirit: 152 (augmented)\n--------\nRequires: Level 72, 39 Str, 98 Int\n--------\nSockets: S\n--------\nItem Level: 79\n--------\nGrants Skill: Level 17 Purity of Lightning\n--------\n{ Prefix Modifier \"Duke's\" (Tier: 3) }\n52(51-55)% increased Spirit\n{ Prefix Modifier \"Arcing\" (Tier: 4) — Damage, Elemental, Lightning, Attack }\nAllies in your Presence deal 2(1-2) to 34(33-40) added Attack Lightning Damage\n{ Prefix Modifier \"Opalescent\" (Tier: 5) — Mana }\n+83(80-89) to maximum Mana\n{ Suffix Modifier \"of Excitement\" (Tier: 6) — Mana }\n18(10-19)% increased Mana Regeneration Rate\n{ Suffix Modifier \"of the Tutor\" (Tier: 5) — Life, Minion }\nMinions have 28(26-30)% increased maximum Life\n{ Suffix Modifier \"of the Sage\" (Tier: 3) — Attribute }\n+27(25-27) to Intelligence"
+  },
+  {
+   "source": "https://github.com/zahduk/guia-do-exilado obliterator-bow.txt",
+   "unread": 1,
+   "text": "Item Class: Bows\nRarity: Rare\nDread Nock\nObliterator Bow\n--------\nQuality: +20% (augmented)\nPhysical Damage: 208-385 (augmented)\nElemental Damage: 96-151 (fire), 10-228 (lightning)\nCritical Hit Chance: 9.88% (augmented)\nAttacks per Second: 1.10\n--------\nRequires: Level 78, 163 Dex\n--------\nSockets: S S \n--------\nItem Level: 82\n--------\nBow Attacks fire an additional Arrow (rune)\nGain 5% of Damage as Extra Damage of all Elements (rune)\n--------\n{ Implicit Modifier }\n50% reduced Projectile Range\n--------\n{ Fractured Prefix Modifier \"Merciless\" (Tier: 1) — Damage, Physical, Attack }\n179(170-179)% increased Physical Damage\n{ Prefix Modifier \"Carbonising\" (Tier: 1) — Damage, Elemental, Fire, Attack }\nAdds 96(88-101) to 151(133-154) Fire Damage\n{ Prefix Modifier \"Vapourising\" (Tier: 1) — Damage, Elemental, Lightning, Attack }\nAdds 10(1-12) to 228(202-234) Lightning Damage\n{ Suffix Modifier \"of Unmaking\" (Tier: 1) — Attack, Critical }\n+4.88(4.41-5)% to Critical Hit Chance\n{ Desecrated Suffix Modifier \"of Destruction\" (Tier: 1) — Damage, Attack, Critical }\n+24(23-25)% to Critical Damage Bonus\n{ Crafted Suffix Modifier \"of the Essence\" — Attack }\n+2 to Level of all Attack Skills\n--------\nFractured Item"
+  },
+  {
+   "source": "https://github.com/Maselkov/poe-waytrade amulet-desecrated-enchant.txt",
+   "unread": 0,
+   "text": "Item Class: Amulets\nRarity: Rare\nBrood Locket\nGold Amulet\n--------\nRequires: Level 60\n--------\nItem Level: 81\n--------\nAllocates Cooked (enchant)\n--------\n{ Implicit Modifier }\n18(12-20)% increased Rarity of Items found\n--------\n{ Prefix Modifier \"Lady's\" (Tier: 5) }\n+30(30-33) to Spirit\n{ Prefix Modifier \"Gentian\" (Tier: 6) — Mana }\n+90(90-104) to maximum Mana\n{ Prefix Modifier \"Incanter's\" (Tier: 1) — Damage, Caster }\n29(27-30)% increased Spell Damage\n{ Fractured Suffix Modifier \"of the Ice\" (Tier: 2) — Elemental, Cold, Resistance }\n+37(36-40)% to Cold Resistance\n{ Suffix Modifier \"of the Sorcerer\" (Tier: 1) — Caster, Gem }\n+3 to Level of all Spell Skills\n{ Desecrated Suffix Modifier \"of Amanamu\" (Tier: 1) — Elemental, Fire, Chaos, Resistance }\n+17(13-17)% to Fire and Chaos Resistances\n--------\nFractured Item"
+  },
+  {
+   "source": "pathofexile.com/trade2 listing (ring), 2026-12-25, laid out as Ctrl+Alt+C",
+   "unread": 0,
+   "text": "Item Class: Rings\nRarity: Rare\nDemon Spiral\nEmerald Ring\n--------\nRequires: Level 48\n--------\nItem Level: 80\n--------\n{ Implicit Modifier }\n+141(120-160) to Accuracy Rating\n--------\n{ Prefix Modifier \"Steady\" (Tier: 3) }\n+209(168-236) to Accuracy Rating\n{ Prefix Modifier \"Gentian\" (Tier: 5) }\n+92(90-104) to maximum Mana\n{ Suffix Modifier \"of the Sage\" (Tier: 3) }\n+27(25-27) to Intelligence\n{ Suffix Modifier \"of the Volcano\" (Tier: 3) }\n+35(31-35)% to Fire Resistance\n{ Suffix Modifier \"of the Remora\" (Tier: 1) }\nLeech 7.27(7-7.9)% of Physical Attack Damage as Life\n{ Desecrated Prefix Modifier \"Fire Breather's\" (Tier: 1) }\nGain 10(8-12)% of Damage as Extra Fire Damage with Spells"
+  },
+  {
+   "source": "pathofexile.com/trade2 listing (belt), 2026-12-25, laid out as Ctrl+Alt+C",
+   "unread": 0,
+   "text": "Item Class: Belts\nRarity: Rare\nCorruption Leash\nDouble Belt\n--------\nRequires: Level 57\n--------\nItem Level: 80\n--------\n{ Implicit Modifier }\nHas 1(1-2) Charm Slot\n{ Implicit Modifier }\n30(20-30)% increased Charm Charges gained\n--------\n{ Prefix Modifier \"Encased\" (Tier: 4) }\n+188(187-225) to Armour\n{ Prefix Modifier \"Innovative\" (Tier: 2) }\n23(22-27)% increased Charm Effect Duration\n{ Suffix Modifier \"of Economy\" (Tier: 2) }\n21(22-20)% reduced Charm Charges used\n{ Prefix Modifier \"Verdant\" (Tier: 2) }\nFlasks gain 0.55(0.5-0.55) charges per Second\n{ Desecrated Suffix Modifier \"of Imbuing\" (Tier: 1) }\n37(30-40)% increased Magnitude of Elemental Ailments you inflict with Spells"
+  },
+  {
+   "source": "pathofexile.com/trade2 listing (amulet), 2026-12-25, laid out as Ctrl+Alt+C",
+   "unread": 0,
+   "text": "Item Class: Amulets\nRarity: Rare\nDragon Clasp\nCrimson Amulet\n--------\nRequires: Level 61\n--------\nItem Level: 81\n--------\n{ Implicit Modifier }\n3(2-4) Life Regeneration per second\n--------\n{ Prefix Modifier \"Thickened\" (Tier: 3) }\n34(33-38)% increased Armour\n{ Prefix Modifier \"Mirage's\" (Tier: 1) }\n48(45-50)% increased Evasion Rating\n{ Suffix Modifier \"of the Galaxy\" (Tier: 4) }\n+18(17-18) to all Attributes\n{ Suffix Modifier \"of Immortality\" (Tier: 1) }\n31.3(29.1-33) Life Regeneration per second\n{ Desecrated Suffix Modifier \"of Esh\" (Tier: 1) }\nSealed Skills have +1 to maximum Seals"
+  }
+ ]
 }

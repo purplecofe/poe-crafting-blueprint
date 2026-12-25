@@ -12,7 +12,7 @@ import { resolveGoalContext } from '../src/rules/transitionEngine';
 import { buildMdpGraph } from '../src/solver/mdpGraph';
 import { runConcreteMonteCarlo } from '../src/solver/monteCarlo';
 import { actionMaterials, extractRouteMap, type RouteMap } from '../src/solver/routeMap';
-import { dataset, JUNK_HEAVY_GOALS, SHIFTED_LIMIT_GOALS, solveGoal, TEST_GOALS, TIMELOST_RUBY, TIMELOST_RUBY_TARGETS, type GoalFixture } from './fixtures';
+import { dataset, JUNK_HEAVY_GOALS, RARE_GOALS, SHIFTED_LIMIT_GOALS, solveGoal, TEST_GOALS, TIMELOST_RUBY, TIMELOST_RUBY_TARGETS, type GoalFixture } from './fixtures';
 
 const t = (group: string, side: 'P' | 'S', minReq: number): CraftingTargetSpec => ({
   id: group, label: group, side, group, minReq, isDesecrated: false, isEssenceOnly: group.startsWith('essence:'),
@@ -142,7 +142,7 @@ describe('Route map built from the solved policy', () => {
         for (const s of map.steps) {
           console.log(`# ${m.steps[s.id][0]} uses=${s.uses.toFixed(2)} sits=${s.situations.length}`);
           for (const x of s.situations.slice(0, 3)) {
-            console.log('  ', x.visits.toFixed(2), x.materials.map(nameOf).join('+'), [...x.board.prefixes, ...x.board.suffixes].map((b) => m.slot(b, name)).join('/'), x.hint ? m.lowJunk(x.hint) : '');
+            console.log('  ', x.visits.toFixed(2), x.materials.map(nameOf).join('+'), [...x.board.prefixes, ...x.board.suffixes].map((b) => m.slot(b, name, String)).join('/'), x.hint ? m.lowJunk(x.hint) : '');
             for (const o of x.outcomes) console.log('      ', (o.prob * 100).toFixed(1), o.tone, m.outcome(o.text, name), '→', o.nextStepId ?? o.kind);
           }
         }
@@ -213,6 +213,24 @@ describe('Concrete items never get stuck on the solved policy', () => {
       expect(mc.timeoutCount).toBe(0);
       expect(mc.missingPolicyHits).toBe(0);
       expect(Math.abs(mc.gapPct)).toBeLessThan(10);
+    }, 60000);
+  }
+
+  // Junk the item came with that is locked, desecrated or crafted cannot leave like the rest, and a Rare-only base has no way out.
+  for (const { name, goal } of RARE_GOALS) {
+    it(`Rare start: ${name}`, () => {
+      const { ctx, graph, sol } = solveGoal(goal);
+      const mc = runConcreteMonteCarlo(ctx, graph, sol.policyNames, sol.stepV[graph.startId], { trials: 5000 });
+      expect(mc.timeoutCount).toBe(0);
+      expect(mc.missingPolicyHits).toBe(0);
+      expect(Math.abs(mc.gapPct)).toBeLessThan(10);
+      const map = extractRouteMap(graph, sol);
+      for (const s of map.steps.flatMap((x) => x.situations)) {
+        const [name, modName] = [(i: number) => goal.targets[i].label, (id: string) => id];
+        for (const slot of [...s.board.prefixes, ...s.board.suffixes]) expect(WORDS.zh.m.slot(slot, name, modName)).toBeTruthy();
+        const after = s.outcomes.reduce((sum, o) => sum + o.prob * o.remaining, 0);
+        expect((after + 1) / s.remaining).toBeCloseTo(1, 2);
+      }
     }, 60000);
   }
 

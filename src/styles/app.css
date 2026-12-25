@@ -103,6 +103,15 @@ small { display: block; font-weight: 400; font-size: 14px; color: #b8b5ae; }
 .hero.item { padding: 0; overflow: hidden; }
 .hero header { padding: 16px 24px; text-align: center; background: #38393c; transition: background-color .25s; }
 .hero.magic header { background: #1a4f86; }
+.hero.rare-item header { background: #7a6310; }
+.held:has(.rare-mod) { padding-block: 8px; }
+.rare-mod select { min-height: 36px; border-radius: 7px; background: #06161f; padding: 0 6px; }
+.rare-mod { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 2px; }
+.rare-mod label { display: flex; align-items: center; gap: 8px; min-height: 36px; font-weight: 900; }
+.rare-mod input { width: 20px; height: 20px; accent-color: #f5b91e; }
+.unread { position: relative; margin-top: 10px; padding: 10px 50px 10px 14px; border: 2px dashed #e0574e; border-radius: 9px; overflow-wrap: anywhere; }
+.unread .x { position: absolute; right: 6px; top: 6px; width: 36px; height: 36px; text-align: center; border-radius: 9px; }
+.unread .tools { margin-top: 8px; }
 .hero.item h1 { font-size: 32px; }
 .hero header span { font-weight: 400; font-size: 15px; }
 .now { display: flex; gap: 22px; padding: 22px 24px; }
@@ -223,7 +232,7 @@ input::placeholder { color: #aaa8a2; opacity: 1; }
 .hit { color: #63c4f2; }
 .locked { color: #f5b91e; }
 .blocker { color: #ff9a6b; }
-.junk, .lockedJunk { color: #c39b78; }
+:is(.junk, .lockedJunk, .ownJunk, .lockedOwnJunk) { color: #c39b78; }
 .abyssJunk { color: #9ccf7a; }
 .empty { color: #9a9892; font-weight: 400; }
 .hint { max-width: 220px; margin: 8px auto 0; font-size: 14px; font-weight: 400; text-align: center; color: #f5b91e; }
