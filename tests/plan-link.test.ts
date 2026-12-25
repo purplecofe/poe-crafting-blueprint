@@ -17,6 +17,8 @@ describe('plan links', () => {
       if (!base) continue;
       const kinds = kindsOf(base.id);
       for (const kind of kinds) {
+        // Only a target while the Rare item has it; see the Rare links below.
+        if (kind.source === 'genesis') continue;
         for (const minReq of new Set(kind.tiers.map((m) => m.requiredLevel))) {
           const plan: Plan = { ...DEFAULT_PLAN, base, picks: [{ key: kind.key, minReq }] };
           expect(planFromHash(data, planToHash(plan, kinds)), `${itemClass} ${kind.key}`).toEqual({ plan, note: null });

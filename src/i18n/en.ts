@@ -2,9 +2,9 @@ import type { AffixSide, CurrencyTier, DefenceArchetype, MacroCategory } from '.
 import type { ErrorDetail } from '../errors';
 import type { CurrencyGroupId, EssenceTier } from '../rules/mechanicsRegistry';
 import type { LowJunk, OutcomeText, RouteSlot, StepId } from '../solver/routeMap';
-import type { AffixSource } from '../ui/affixes';
+import type { AffixSource, ModSource } from '../ui/affixes';
 import type { Messages } from './index';
-import { faq, type Method, type TargetName } from './zh';
+import { faq, type Method, type ModName, type TargetName } from './zh';
 
 const SIDE: Readonly<Record<AffixSide, string>> = { P: 'prefix', S: 'suffix' };
 const and = new Intl.ListFormat('en', { type: 'conjunction' });
@@ -81,7 +81,7 @@ function outcome(o: OutcomeText, name: TargetName): string {
   }
 }
 
-function slot(s: RouteSlot, name: TargetName): string {
+function slot(s: RouteSlot, name: TargetName, modName: ModName): string {
   switch (s.kind) {
     case 'hit':
     case 'locked': return name(s.target);
@@ -89,6 +89,8 @@ function slot(s: RouteSlot, name: TargetName): string {
     case 'junk':
     case 'lockedJunk': return `Junk ${SIDE[s.side]}`;
     case 'empty': return `Open ${SIDE[s.side]}`;
+    case 'ownJunk':
+    case 'lockedOwnJunk': return modName(s.modId);
     case 'abyssJunk': return s.blocks === null ? 'Desecrated junk' : `Desecrated junk, blocks ${name(s.blocks)}`;
   }
 }
@@ -106,9 +108,16 @@ function error(e: ErrorDetail, name: TargetName): string {
     case 'magicModNotInPool':
       return `The starting Magic ${SIDE[e.side]} cannot appear on ${e.baseName} at item level ${e.ilvl}.`;
     case 'magicModsClash':
-      return 'The starting Magic prefix and suffix belong to the same modifier group and cannot appear together.';
+      return 'Two modifiers on the starting item belong to the same modifier group and cannot appear together.';
+    case 'rareModNotOnBase':
+      return `Modifier ${e.mod + 1} of the starting Rare item cannot appear on ${e.baseName} at item level ${e.ilvl}.`;
+    case 'rareModsOverfull':
+      return `The starting Rare item has no modifiers or too many: prefixes ${e.used.P}/${e.maxP}, suffixes ${e.used.S}/${e.maxS}.`;
+    case 'rareSourcesClash': return 'A Rare item has at most one fractured and one desecrated modifier, and they cannot be the same one.';
     case 'tooManyStates': return `This goal is too complex to solve (over ${e.max} states). Pick fewer modifiers.`;
     case 'unreachable': return 'The allowed methods cannot make this combination. Allow more methods or change a modifier.';
+    case 'noSafeRoute':
+      return 'No route can finish this item without the risk of ruining it, and this base cannot be replaced. A locked junk modifier may be taking the place of a target. Change a target or allow more methods.';
     case 'badProbabilities': return `Transition odds add up to ${e.sum} instead of 1.`;
     case 'notSolvedYet': return 'Solve a route before running the Monte Carlo check.';
     case 'solveTimedOut': return `Solving took more than ${e.seconds} seconds and was stopped. Pick fewer modifiers or simplify your limits.`;
@@ -156,7 +165,8 @@ const essenceTiers: Readonly<Record<EssenceTier, string>> = {
   perfect: 'Perfect Essences',
 };
 const orbTiers: Readonly<Record<CurrencyTier, string>> = { normal: 'Normal', greater: 'Greater', perfect: 'Perfect' };
-const sources: Readonly<Record<AffixSource, string>> = { roll: 'Rolled', essence: 'Perfect Essence', abyss: 'Desecrated', bloodmark: 'Bloodmark' };
+const sources: Readonly<Record<AffixSource, string>> = { roll: 'Rolled', essence: 'Perfect Essence', abyss: 'Desecrated', bloodmark: 'Bloodmark', genesis: 'Genesis Tree' };
+const modSources: Readonly<Record<ModSource, string>> = { plain: 'Rolled', fractured: 'Fractured', desecrated: 'Desecrated', crafted: 'Crafted' };
 
 export const en: Messages = {
   title: 'PoE Blueprint | PoE2 Crafting Route Planner',
@@ -169,6 +179,7 @@ export const en: Messages = {
   essenceTiers,
   orbTiers,
   sources,
+  modSources,
   numberFormat: new Intl.NumberFormat('en'),
   underTenth: 'under 0.1',
 
@@ -197,6 +208,24 @@ export const en: Messages = {
     `From this Magic item, takes *${uses}* currency ${noun(uses, 'use')} on average, saving *${saved}* over a ${baseRarity === 1 ? 'Magic' : 'white'} base, plus *${bases}* backup ${baseRarity === 1 ? 'Magic' : 'white'} ${noun(bases, 'base')}`,
   solvedMagicDiscard: (uses, bases, _unit, baseRarity = 0) =>
     `!Not worth keeping (saves 0 uses)! Start from a ${baseRarity === 1 ? 'Magic' : 'white'} base instead for *${uses}* currency ${noun(uses, 'use')} and *${bases}* ${baseRarity === 1 ? 'Magic' : 'white'} ${noun(bases, 'base')} on average`,
+
+  solvedRareOnly: (uses) => `From this Rare item, takes *${uses}* currency ${noun(uses, 'use')} on average`,
+  solvedRare: (uses, fresh, bases, _unit, baseRarity = 0) => {
+    const base = baseRarity === 1 ? 'Magic' : 'white';
+    return `From this Rare item, takes *${uses}* currency ${noun(uses, 'use')} on average, or *${fresh}* from a ${base} base${bases === null ? '' : `. Expect *${bases}* backup ${base} ${noun(bases, 'base')}`}`;
+  },
+  solvedRareDiscard: (fresh, keep, bases, _unit, baseRarity = 0) => {
+    const base = baseRarity === 1 ? 'Magic' : 'white';
+    return `!This Rare item is not worth keeping!: ${keep === null ? 'it cannot be finished' : `working on it takes about *${keep}* ${noun(keep, 'use')}`}. A ${base} base takes *${fresh}* currency ${noun(fresh, 'use')} and *${bases}* ${noun(bases, 'base')} on average`;
+  },
+  solvedRareClose: (fresh, keep, bases, _unit, baseRarity = 0) => {
+    const base = baseRarity === 1 ? 'Magic' : 'white';
+    return `Keeping this Rare item or not makes little difference: working on it takes about *${keep}* ${noun(keep, 'use')}, while a ${base} base takes *${fresh}* currency ${noun(fresh, 'use')} and *${bases}* ${noun(bases, 'base')} on average. The route starts from a ${base} base`;
+  },
+  aboutEqual: 'Both take about the same number of uses, so keeping it is up to you.',
+  refining: 'Sharpening the count with a simulation…',
+  refined: (trials, percent) =>
+    `Count checked with ${trials} simulated crafts, to within ±${percent}%. The weights are estimates, and that error is not included.`,
 
   pickClass: 'Pick a type',
   classGroups: 'Item categories',
@@ -243,6 +272,12 @@ export const en: Messages = {
     unique: 'Unique items have fixed modifiers and cannot be crafted.',
     notEquipment: 'Only equipment with modifiers can be imported.',
     unknownBase: 'The base type of this item was not found.',
+    unidentified: 'This item is unidentified. Identify it, then paste it again.',
+  },
+  itemLocked: {
+    corrupted: 'This item is corrupted and cannot be crafted. Its modifiers are now your targets.',
+    mirrored: 'This item is mirrored and cannot be crafted. Its modifiers are now your targets.',
+    sanctified: 'This item is sanctified and cannot be crafted. Its modifiers are now your targets.',
   },
 
   limits: 'Methods',
@@ -268,6 +303,22 @@ export const en: Messages = {
   heldHint: 'Leave these empty for a new white base. If you have a Magic item, pick its modifiers.',
   heldHintMagicBase: 'Leave empty to start from random Magic bases. Pick modifiers if you already have one.',
   askHeldMod: (side) => `Which ${SIDE[side]} does it have?`,
+  startFrom: 'Starting item',
+  startFresh: (baseRarity) => (baseRarity === 1 ? 'Magic' : 'Normal or Magic'),
+  heldHintRare: 'Fill in every modifier on this Rare item, then tick the ones to keep.',
+  rareOnlyBase: 'This base is always Rare. A ruined one cannot be replaced, so only routes that cannot ruin it are shown.',
+  askHeldRare: (side) => `Which ${SIDE[side]} does this Rare item have?`,
+  keep: 'Keep',
+  keepMod: (affix) => `Keep ${affix}`,
+  modSource: 'Where this modifier comes from',
+  unread: (line) => (line ? `Not recognised: ${line}` : 'One modifier was not recognised'),
+  pickAs: (side) => `Pick a ${SIDE[side]}`,
+  notAModifier: 'Not a modifier, skip it',
+  askUnread: (n) => `${count(n, 'modifier')} not recognised. Pick what the item shows in game to get a route.`,
+  askRareMods: 'First fill in the modifiers on this Rare item.',
+  askKeep: 'Tick the modifiers to keep, then pick what to add.',
+  makeFromFresh: (baseRarity) => `Make the same item from a ${baseRarity === 1 ? 'Magic' : 'white'} base`,
+  rareBase: 'Starting Rare item',
   yourTargets: 'Your targets',
   otherAffixes: 'Other modifiers',
   wantMods: 'Craft into',
@@ -318,6 +369,7 @@ export const en: Messages = {
   nextBase: 'Start a new white base',
   nextMagicBase: 'Start a new Magic base',
   again: 'Do it again',
+  removedOwn: (mods) => `Removed: ${mods.join(' or ')}`,
   then: (step, uses) => `Next: ${step}. About ${uses} more ${noun(uses, 'use')}`,
 
   moveView: 'Move the view',
@@ -362,12 +414,19 @@ export const en: Messages = {
         how: faq('How do I start?', 'Pick an item type, a base and the modifiers you want to get the route with the fewest average currency uses.'),
         paste: faq(
           'Can I paste an item from the game?',
-          'Yes. Press Ctrl+C on the item in game, then Ctrl+V on the planner page. Its base, item level and modifiers become your target.',
-          'Pasting works on desktop only. Unique items and Path of Exile 1 items are not accepted.'
+          'Yes. Press Ctrl+C on the item in game, then Ctrl+V on the planner page. It reads the base, item level and modifiers. The modifiers of a Normal or Magic item become your target; a Rare item becomes the one you start from.',
+          'If a modifier is not recognised, you pick it by hand before the route is worked out. Corrupted, mirrored and sanctified items cannot be crafted, so only their modifiers are used, as a target.',
+          'Pasting works on desktop only; on a phone, fill the item in by hand. Unique items and Path of Exile 1 items are not accepted.'
         ),
         blue: faq(
           'Can I continue from a Magic item I already have?',
-          'Yes. Open "Already on this item" and pick its modifiers (slots follow the base\'s Magic limits, e.g. 2 prefixes and 0 suffixes on a Dusk Ring). The route starts from that item and shows how many uses it saves over a fresh base. If it is not worth keeping, the planner says so.'
+          'Yes. Open "Already on this item" and pick its modifiers (slots follow the base\'s Magic limits). The route starts from that item and shows how many uses it saves over a fresh base. If it is not worth keeping, the planner says so.'
+        ),
+        rare: faq(
+          'Can I continue from a Rare item I already have?',
+          'Yes. Paste it, or pick its base and choose "Rare", then fill in every modifier and mark which is fractured, desecrated or crafted. Tick the ones to keep (none are ticked at first) and pick what to add.',
+          'The planner compares working on it with starting over from a fresh base, and says so when the item is not worth keeping. Some bases are always Rare. A ruined one cannot be replaced, so only routes that cannot ruin it are shown.',
+          'An estimate shows first, then a simulation sharpens the count, usually within a few seconds to a minute.'
         ),
         limits: faq(
           'What if I do not want to use some currency?',
@@ -485,10 +544,10 @@ export const en: Messages = {
           why: 'They give jewels special modifiers or even an extra modifier slot, which are not in the data yet.',
           instead: 'Jewels are planned with two prefixes and two suffixes.',
         },
-        rare: {
-          what: 'Starting from a Rare item',
-          why: 'A Rare item has up to six modifiers, so there are far more starting points than with a Magic item. Not built yet.',
-          instead: 'Paste the Rare item to see how many uses the same modifiers take from a white base.',
+        otherworldly: {
+          what: 'Otherworldly desecrated modifiers',
+          why: 'They are not in the data yet, so a pasted Rare item with one shows it as not recognised.',
+          instead: 'They cannot be picked either, so do not plan such an item here for now.',
         },
         manyTargets: {
           what: 'Items with many targets',

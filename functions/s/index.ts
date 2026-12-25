@@ -14,7 +14,7 @@ const MAX_CODE = 40;
 /** The longest of 1,200 sampled plans was about 410 characters. */
 const MAX_PLAN = 1024;
 /** What `planToHash` writes, without the `#`. Only this is stored, so a short link cannot lead to another site. */
-const PLAN = /^base=[\w/%]+&ilvl=\d{1,3}(&(mods|off|orb|blue)=[\w/,:%+.-]*)*$/;
+const PLAN = /^base=[\w/%]+&ilvl=\d{1,3}(&(mods|off|orb|blue|rare)=[\w/,:%+.-]*)*$/;
 
 /** Base-62 SHA-256: the same plan always gets the same code. */
 async function digest(plan: string): Promise<string> {

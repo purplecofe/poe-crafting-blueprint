@@ -530,6 +530,8 @@ export interface ResolvedWeaponPool {
   readonly bloodmarkedSuffixes: readonly ResolvedMod[];
   /** Added by Perfect essences only; weight 0 because they never roll. */
   readonly essenceMods: readonly ResolvedMod[];
+  /** Only on accessories made in the Genesis Tree; weight 0 because no currency adds them. */
+  readonly genesisMods: readonly ResolvedMod[];
 }
 
 export interface EssenceOption {
@@ -555,6 +557,8 @@ export interface CraftingTargetSpec {
   readonly isEssenceOnly?: boolean;
   /** Modifier that only a Bloodvial can add (domain === 'bloodmarked'). */
   readonly isBloodmarked?: boolean;
+  /** Modifier from the Genesis Tree: the starting item must already have it. */
+  readonly isGenesis?: boolean;
   /** null disables essences for this target; otherwise the best one is derived. */
   readonly essenceName?: string | null;
 }
@@ -562,6 +566,15 @@ export interface CraftingTargetSpec {
 /** A Magic item to start from. When it cannot be saved, crafting restarts with fresh base items. */
 export interface MagicStartSpec {
   readonly modIds: readonly string[];
+}
+
+/** A Rare item to start from, with every modifier it has. */
+export interface RareStartSpec {
+  readonly modIds: readonly string[];
+  /** Which of `modIds` is fractured, desecrated or crafted. */
+  readonly fractured?: string;
+  readonly desecrated?: string;
+  readonly crafted?: string;
 }
 
 export interface CraftingGoal {
@@ -578,6 +591,8 @@ export interface CraftingGoal {
   /** Highest tiered core orb allowed (defaults to 'perfect'). */
   readonly maxOrbTier?: CurrencyTier;
   readonly magicStart?: MagicStartSpec;
+  /** At most one of `magicStart` and `rareStart`. */
+  readonly rareStart?: RareStartSpec;
 }
 
 export type LichId = 'ulaman' | 'amanamu' | 'kurgal';
@@ -621,10 +636,17 @@ export interface LevelCState {
   readonly blk: number;
   /** -1 = none, 0..n-1 = target idx, 100/101 = high junk P/S, 103/104 = low junk P/S, 102 = junk that shuts a target out (dead item) */
   readonly fracId: number;
-  /** 0 = none, 1 = targetP, 2 = targetS, 3..30 = abyss junk, see `desJunkOf` */
+  /**
+   * 0 = none, 1 = targetP, 2 = targetS, 3..30 = abyss junk, see `desJunkOf`, 31 = the starting item's ordinary
+   * target that a desecration put there
+   */
   readonly desSlot: number;
-  /** -1 = none, 0..n-1 = target idx added via Essence (crafted modifier cap = 1) */
+  /** -1 = none, 0..n-1 = target idx added via Essence (crafted modifier cap = 1), 6 = the starting item's crafted blocker */
   readonly craftedId: number;
+  /** Which of the starting item's own junk is still on it, by index in `ctx.known`. Also counted in lowP..highS. */
+  readonly known?: number;
+  /** Index + 1 in `ctx.known` of the fractured junk, 0 or unset when that is not known junk. */
+  readonly kfrac?: number;
 }
 
 export interface ActionTransitionOutcome {

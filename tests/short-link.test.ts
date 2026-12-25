@@ -38,6 +38,9 @@ describe('short links', () => {
     expect(r.headers.get('location')).toBe(`/?a=1#${PLAN}`);
     expect((await visit('nothing')).status).toBe(404);
 
+    const rarePlan = `${PLAN.split('&blue=')[0]}&rare=LocalIncreasedPhysicalDamagePercent7:f,Strength3:c,-`;
+    expect((await create(rarePlan)).status).toBe(200);
+
     const finePlan = `${PLAN.replace('off=omens', 'off=essences,+essence_perfect,omen_greater_exalt,chaos')}`;
     expect((await create(finePlan)).status).toBe(200);
   });

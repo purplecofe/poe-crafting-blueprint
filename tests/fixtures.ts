@@ -105,3 +105,47 @@ export const TEST_GOALS: readonly GoalFixture[] = [
     ],
   },
 ];
+
+/** A Rare item: `kept` targets it already has, then the first `junk` modifiers of each side that fit around them. */
+function rareItem(baseId: string, targets: readonly CraftingTargetSpec[], kept: number, junk: { readonly P: number; readonly S: number }) {
+  const pool = resolveWeaponPool(dataset, baseId, 82, DEFAULT_COMMUNITY_OVERLAY);
+  const of = (side: 'P' | 'S') => (side === 'P' ? pool.prefixes : pool.suffixes);
+  const keptMods = targets.slice(0, kept).map((t) => of(t.side).find((m) => m.primaryGroup === t.group && m.requiredLevel >= t.minReq)!);
+  const taken = new Set(keptMods.flatMap((m) => m.groups));
+  const wanted = new Set(targets.map((t) => t.group));
+  const extra = (['P', 'S'] as const).map((side) => {
+    const out: string[] = [];
+    for (const m of of(side)) {
+      if (out.length >= junk[side] || m.groups.some((g) => taken.has(g) || wanted.has(g))) continue;
+      m.groups.forEach((g) => taken.add(g));
+      out.push(m.id);
+    }
+    return out;
+  });
+  return { keptIds: keptMods.map((m) => m.id), junkP: extra[0], junkS: extra[1], modIds: [...keptMods.map((m) => m.id), ...extra.flat()] };
+}
+
+const rolled = (group: string, side: 'P' | 'S', minReq: number): CraftingTargetSpec => ({ id: group, label: group, side, group, minReq, isDesecrated: false });
+
+/** Starts from a Rare item, one for each way its modifiers can be stuck to it. */
+export const RARE_GOALS: readonly { readonly name: string; readonly goal: GoalFixture }[] = (() => {
+  const goal = (baseId: string, targets: readonly CraftingTargetSpec[], rareStart: CraftingGoal['rareStart']): GoalFixture => ({
+    id: '', title: '', description: '', baseId, ilvl: 82, targets, rareStart,
+  });
+  const SWORD = 'Metadata/Items/Weapons/TwoHandWeapons/TwoHandSwords/FourTwoHandSword16';
+  const PORTENT = 'Metadata/Items/Amulets/FourAmuletB1b';
+  const sword = [rolled('LocalPhysicalDamagePercent', 'P', 60), rolled('PhysicalDamage', 'P', 60), rolled('IncreasedAttackSpeed', 'S', 45)];
+  const amulet = [rolled('IncreasedLife', 'P', 54), rolled('AllResistances', 'S', 45), rolled('Dexterity', 'S', 45)];
+  const a = rareItem(SWORD, sword, 1, { P: 2, S: 2 });
+  const b = rareItem(PORTENT, amulet, 2, { P: 1, S: 1 });
+  return [
+    { name: 'plain junk', goal: goal(SWORD, sword, { modIds: a.modIds }) },
+    { name: 'locked target', goal: goal(SWORD, sword, { modIds: a.modIds, fractured: a.keptIds[0] }) },
+    { name: 'locked junk', goal: goal(SWORD, sword, { modIds: a.modIds, fractured: a.junkS[0] }) },
+    { name: 'desecrated and crafted junk', goal: goal(SWORD, sword, { modIds: a.modIds, desecrated: a.junkP[0], crafted: a.junkS[0] }) },
+    { name: 'desecrated target that also rolls', goal: goal(SWORD, sword, { modIds: a.modIds, desecrated: a.keptIds[0] }) },
+    { name: 'crafted target', goal: goal(SWORD, sword, { modIds: a.modIds, crafted: a.keptIds[0] }) },
+    { name: 'Rare-only base', goal: goal(PORTENT, amulet, { modIds: b.modIds }) },
+    { name: 'Rare-only base with locked junk', goal: goal(PORTENT, amulet, { modIds: b.modIds, fractured: b.junkP[0] }) },
+  ];
+})();

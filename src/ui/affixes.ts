@@ -7,13 +7,18 @@ import {
   type CraftingTargetSpec,
   type ItemCategoryProfile,
   type ResolvedMod,
+  type RareStartSpec,
   type ResolvedWeaponPool,
   type WeaponDataset,
 } from '../data/types';
 import { DEFAULT_COMMUNITY_OVERLAY } from '../data/weightOverlay';
 import { findEssenceForMods, type EssenceTier } from '../rules/mechanicsRegistry';
 
-export type AffixSource = 'roll' | 'abyss' | 'essence' | 'bloodmark';
+/** `genesis` modifiers come from the Genesis Tree. An item can have one, but nothing can add it. */
+export type AffixSource = 'roll' | 'abyss' | 'essence' | 'bloodmark' | 'genesis';
+
+/** How a modifier got onto a Rare item, as far as it changes what can be done with it. */
+export type ModSource = 'plain' | 'fractured' | 'desecrated' | 'crafted';
 
 /** One thing a player would call "an affix", with its tiers from best to worst. */
 export interface AffixKind {
@@ -36,6 +41,20 @@ export interface Pick {
 export interface MagicPlan {
   readonly modIds: readonly string[];
 }
+
+export interface RareMod {
+  readonly modId: string;
+  readonly source: ModSource;
+}
+
+/** A Rare item to start from. */
+export interface RarePlan {
+  readonly mods: readonly RareMod[];
+  /** Lines of a pasted item no modifier explains; empty text for ones that came through a link. */
+  readonly unread: readonly string[];
+}
+
+export const EMPTY_RARE: RarePlan = { mods: [], unread: [] };
 
 /** An item with no modifiers is a fresh base, not a Magic item waiting to be filled in. */
 export const heldMagic = (magic: MagicPlan | null) => (magic && magic.modIds.length > 0 ? magic : null);
@@ -81,6 +100,7 @@ export function buildKinds(pool: ResolvedWeaponPool): AffixKind[] {
   add(pool.essenceMods, 'essence');
   add([...pool.desecratedPrefixes, ...pool.desecratedSuffixes], 'abyss');
   add(pool.bloodmarkedSuffixes, 'bloodmark');
+  add(pool.genesisMods, 'genesis');
   return [...kinds.values()].map((k) => {
     const tiers = k.tiers.sort((a, b) => b.requiredLevel - a.requiredLevel);
     const { text, textZh = text } = tiers[0];
@@ -108,7 +128,7 @@ export function essenceFor(
   itemClass: string,
   disabledEssenceTiers?: ReadonlySet<EssenceTier>
 ) {
-  if (kind.source === 'abyss' || kind.source === 'bloodmark') return null;
+  if (kind.source !== 'roll' && kind.source !== 'essence') return null;
   return findEssenceForMods(itemClass, new Set(accepted(kind, minReq).map((m) => m.id)), disabledEssenceTiers);
 }
 
@@ -156,6 +176,77 @@ export function findHeldById(kinds: readonly AffixKind[], modId: string | null |
   return null;
 }
 
+/** The modifier `modId` wherever it comes from, as a Rare item can hold it. */
+export function findOnRare(kinds: readonly AffixKind[], modId: string): Held | null {
+  for (const kind of kinds) {
+    const mod = kind.tiers.find((t) => t.id === modId);
+    if (mod) return { kind, mod };
+  }
+  return null;
+}
+
+/** Sources a modifier can have, the usual one first. */
+export const SOURCES_OF: Readonly<Record<AffixSource, readonly ModSource[]>> = {
+  roll: ['plain', 'fractured', 'desecrated', 'crafted'],
+  genesis: ['plain', 'fractured'],
+  abyss: ['desecrated'],
+  essence: ['crafted'],
+  bloodmark: ['fractured'],
+};
+
+/** An item has at most one modifier of each source but `plain`, so giving it to one takes it from the others. */
+export function withSource(mods: readonly RareMod[], kinds: readonly AffixKind[], modId: string, source: ModSource): readonly RareMod[] {
+  return mods.map((x) => {
+    if (x.modId === modId) return { modId, source };
+    if (source === 'plain' || x.source !== source) return x;
+    const kind = findOnRare(kinds, x.modId)?.kind;
+    return kind && SOURCES_OF[kind.source].includes('plain') ? { ...x, source: 'plain' as const } : x;
+  });
+}
+
+/** Whether another modifier can only ever have this source, which leaves none for `modId`. */
+export const sourceTaken = (mods: readonly RareMod[], kinds: readonly AffixKind[], modId: string, source: ModSource) =>
+  source !== 'plain' &&
+  mods.some((x) => {
+    const kind = x.modId !== modId && x.source === source ? findOnRare(kinds, x.modId)?.kind : null;
+    return kind ? !SOURCES_OF[kind.source].includes('plain') : false;
+  });
+
+export const addRareMod = (mods: readonly RareMod[], kinds: readonly AffixKind[], held: Held): readonly RareMod[] => {
+  const source = SOURCES_OF[held.kind.source][0];
+  return withSource([...mods, { modId: held.mod.id, source }], kinds, held.mod.id, source);
+};
+
+export function toRareStart(mods: readonly RareMod[]): RareStartSpec {
+  const idOf = (source: ModSource) => mods.find((x) => x.source === source)?.modId;
+  const [fractured, desecrated, crafted] = [idOf('fractured'), idOf('desecrated'), idOf('crafted')];
+  return {
+    modIds: mods.map((x) => x.modId),
+    ...(fractured ? { fractured } : {}),
+    ...(desecrated ? { desecrated } : {}),
+    ...(crafted ? { crafted } : {}),
+  };
+}
+
+/** The modifiers a Rare item of this base can really have together, and those it cannot. */
+export function fitRare(mods: readonly RareMod[], kinds: readonly AffixKind[], profile: ItemCategoryProfile) {
+  let kept: readonly RareMod[] = [];
+  const onItem: AffixKind[] = [];
+  const lost: RareMod[] = [];
+  for (const x of mods) {
+    const held = findOnRare(kinds, x.modId);
+    if (!held || clashWith(held.kind, onItem, profile)) {
+      lost.push(x);
+      continue;
+    }
+    onItem.push(held.kind);
+    const allowed = SOURCES_OF[held.kind.source];
+    const source = allowed.includes(x.source) && !sourceTaken(kept, kinds, x.modId, x.source) ? x.source : allowed[0];
+    kept = withSource([...kept, { modId: x.modId, source }], kinds, x.modId, source);
+  }
+  return { kept, lost };
+}
+
 /** The modifier `modId` as something a Magic item can hold on this side, or null if these affixes do not have it. */
 export function findHeld(kinds: readonly AffixKind[], side: AffixSide, modId: string | null | undefined): Held | null {
   if (!modId) return null;
@@ -179,6 +270,7 @@ export function toTarget(kind: AffixKind, minReq: number): CraftingTargetSpec {
     isDesecrated: kind.source === 'abyss',
     isEssenceOnly: kind.source === 'essence',
     isBloodmarked: kind.source === 'bloodmark',
+    ...(kind.source === 'genesis' ? { isGenesis: true } : {}),
     group: kind.tiers[0].primaryGroup,
     modIds: accepted(kind, minReq).map((m) => m.id),
     minReq,

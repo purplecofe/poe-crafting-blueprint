@@ -32,7 +32,9 @@ export interface RouteMaterial {
 export type RouteSlot =
   | { readonly kind: 'hit' | 'locked' | 'blocker'; readonly target: number }
   | { readonly kind: 'junk' | 'lockedJunk' | 'empty'; readonly side: AffixSide }
-  | { readonly kind: 'abyssJunk'; readonly blocks: number | null };
+  | { readonly kind: 'abyssJunk'; readonly blocks: number | null }
+  /** Junk the player's Rare item came with, so it can be named. */
+  | { readonly kind: 'ownJunk' | 'lockedOwnJunk'; readonly modId: string };
 
 export type OutcomeText =
   | { readonly type: 'lockedBlocker' }
@@ -80,6 +82,11 @@ export interface RouteOutcome {
   readonly text: OutcomeText;
   /** Set when another outcome reads the same; tells which one you have. */
   readonly note: LowJunk | null;
+  /**
+   * Set when another outcome reads the same and the player's own junk tells them apart: the modifier that went,
+   * by id. Several when any of them leads here.
+   */
+  readonly removed: readonly string[] | null;
   readonly nextStepId: StepId | null;
   readonly nextSituationId: string | null;
   /** Expected uses from here, restarts included. */
@@ -113,6 +120,15 @@ export interface MagicRouteInfo {
   readonly discardFirst: boolean;
 }
 
+export interface RareRouteInfo {
+  /** Infinity when there is no fresh base to start over with. */
+  readonly freshSteps: number;
+  /** Whether a fresh base takes fewer uses, so the item is not worth working on. */
+  readonly discardFirst: boolean;
+  /** Uses when the item is worked on for at least one more step, whatever `discardFirst` says. */
+  readonly keepSteps: number;
+}
+
 export interface RouteMap {
   readonly steps: readonly RouteStep[];
   readonly shopping: readonly (RouteMaterial & { readonly count: number })[];
@@ -123,6 +139,7 @@ export interface RouteMap {
   readonly startSituationId: string | null;
   readonly restartSituationId: string | null;
   readonly magic: MagicRouteInfo | null;
+  readonly rare: RareRouteInfo | null;
 }
 
 const ANNUL: RouteMaterial = { name: 'Orb of Annulment', nameZh: '無效石', iconPath: ICON.annul };
@@ -226,7 +243,13 @@ function boardOf(st: LevelCState, ctx: ResolvedGoalContext): RouteBoard {
       out.push({ kind: 'blocker', target: t.idx });
       junk--;
     }
-    if (fracJunkOf(st.fracId)?.side === s) {
+    ctx.known.forEach(({ mod }, i) => {
+      if (mod.side !== s || !(((st.known ?? 0) >> i) & 1)) return;
+      out.push({ kind: st.kfrac === i + 1 ? 'lockedOwnJunk' : 'ownJunk', modId: mod.id });
+      junk--;
+    });
+    const lockedIsOwn = Boolean(st.kfrac && ((st.known ?? 0) >> (st.kfrac - 1)) & 1);
+    if (!lockedIsOwn && fracJunkOf(st.fracId)?.side === s) {
       out.push({ kind: 'lockedJunk', side: s });
       junk--;
     }
@@ -262,8 +285,15 @@ const lookOf = (st: LevelCState) => {
     fracJunkOf(st.fracId)?.side ?? st.fracId,
     abyss ? `${abyss.side}${abyss.jams}` : st.desSlot,
     st.craftedId,
+    ...(st.known ? [`k${st.known}`, st.kfrac ?? 0] : []),
   ].join('.');
 };
+
+/** The player's own junk that this step removed, when the two items alone tell which it was. */
+function removedOwn(from: LevelCState, to: LevelCState, ctx: ResolvedGoalContext): string | null {
+  const gone = (from.known ?? 0) & ~(to.known ?? 0);
+  return gone !== 0 && (gone & (gone - 1)) === 0 ? ctx.known[31 - Math.clz32(gone)].mod.id : null;
+}
 
 function outcomeOf(
   base: StepId,
@@ -473,7 +503,7 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = 
   const totalVisits = new Float64Array(graph.numStates);
   const totalTime = new Float64Array(graph.numStates);
   let bases = 0;
-  let magic: MagicRouteInfo | null = null;
+  let start: MagicRouteInfo | null = null;
 
   if (startId !== 0) {
     const occB = occupancyFrom(graph, sol, startId);
@@ -490,17 +520,17 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = 
       totalTime[s] = occB.time[s] + whiteBases * (occW.time[s] + timeOffset * occW.visits[s]);
     }
     bases = whiteBases;
-    magic = { freshSteps: sol.stepV[0], discardFirst };
+    start = { freshSteps: sol.stepV[0], discardFirst };
   } else {
     const occ = occupancyFrom(graph, sol, 0);
-    const ownItem = ctx.magicStart !== null;
+    const ownItem = (ctx.rareStart ?? ctx.magicStart) !== null;
     bases = ownItem ? 0 : 1 / occ.finished;
     const items = 1 / occ.finished;
     for (let s = 0; s < graph.numStates; s++) {
       totalVisits[s] = occ.visits[s] * items;
       totalTime[s] = occ.time[s] * items;
     }
-    magic = ownItem ? { freshSteps: Infinity, discardFirst: false } : null;
+    start = ownItem ? { freshSteps: Infinity, discardFirst: false } : null;
   }
 
   // One situation = items that look alike to the player and share the best action.
@@ -529,6 +559,7 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = 
     const st = graph.states[d.states[0]];
     const merged = new Map<string, RouteOutcome>();
     const lows = new Map<string, number[]>();
+    const removed = new Map<string, Set<string | null>>();
     for (const s of d.states) {
       const act = actionOf(s);
       for (let i = 0; i < act.targets.length; i++) {
@@ -547,6 +578,7 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = 
         const prev = merged.get(key);
         const total = (prev?.prob ?? 0) + prob;
         lows.set(key, [...(lows.get(key) ?? []), lowJunk(graph.states[t])]);
+        (removed.get(key) ?? removed.set(key, new Set()).get(key)!).add(removedOwn(graph.states[s], graph.states[t], ctx));
         merged.set(key, {
           id: prev?.id ?? `${d.id}>${merged.size}`,
           tone: kind === 'goal' ? 'good' : kind === 'restart' ? 'brick' : tone,
@@ -554,6 +586,7 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = 
           prob: total,
           text,
           note: null,
+          removed: null,
           nextStepId: nextSituationId ? drafts.get(nextSituationId)!.stepId : null,
           nextSituationId,
           remaining: ((prev?.remaining ?? 0) * (prev?.prob ?? 0) + sol.stepV[t] * prob) / total,
@@ -564,7 +597,7 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = 
     const sameText = (a: RouteOutcome, b: RouteOutcome) => JSON.stringify(a.text) === JSON.stringify(b.text);
     const outcomes = [...merged].map(([key, o]) =>
       [...merged.values()].some((x) => x !== o && sameText(x, o))
-        ? { ...o, note: lowJunkHint(lows.get(key)!, ctx) }
+        ? tellApart(o, [...removed.get(key)!], lowJunkHint(lows.get(key)!, ctx))
         : o
     );
 
@@ -596,6 +629,11 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = 
     steps.set(d.stepId, step);
   }
 
+  const keepSteps = () => Math.min(
+    ...graph.actionsByState[startId].filter((a) => !a.isRestart).map((a) =>
+      a.targets.reduce((sum, t, i) => sum + a.probs[i] * (graph.isGoal[t] ? 0 : sol.stepV[t]), 1)
+    )
+  );
   const startSituationId = situationOf.get(startId) ?? situationOf.get(0) ?? null;
   const restartSituationId = situationOf.get(0) ?? null;
   const startStepId = startSituationId ? drafts.get(startSituationId)!.stepId : null;
@@ -624,9 +662,14 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = 
     expectedSteps: sol.stepV[startId],
     startSituationId,
     restartSituationId,
-    magic,
+    magic: ctx.rareStart ? null : start,
+    rare: ctx.rareStart && start ? { ...start, keepSteps: keepSteps() } : null,
   };
 }
+
+/** Which of the player's own junk went tells outcomes apart where it is known; the level of the rest does otherwise. */
+const tellApart = (o: RouteOutcome, removed: readonly (string | null)[], note: LowJunk): RouteOutcome =>
+  removed.every((id) => id !== null) ? { ...o, removed } : { ...o, note };
 
 function toneRank(o: RouteOutcome): number {
   return { good: 0, neutral: 1, loss: 2, brick: 3 }[o.tone];

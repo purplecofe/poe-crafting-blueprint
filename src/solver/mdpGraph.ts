@@ -17,7 +17,7 @@ export interface CompiledAction {
 
 export interface MdpGraph {
   readonly ctx: ResolvedGoalContext;
-  /** 0 for a white base, and for a Magic item that cannot be replaced by one. */
+  /** 0 for a white base, and for a player's own item that cannot be replaced by one. */
   readonly startId: number;
   readonly numStates: number;
   readonly numTransitions: number;
@@ -88,9 +88,10 @@ export function buildMdpGraph(ctx: ResolvedGoalContext, maxStates = 80000): MdpG
   };
 
   // State 0 is the white base that every restart returns to, or the player's own item when there are no restarts.
-  const root = ctx.magicStart && !ctx.canRestart ? ctx.magicStart.state : startStateC();
+  const own = ctx.rareStart ?? ctx.magicStart;
+  const root = own && !ctx.canRestart ? own.state : startStateC();
   intern(root, stateKeyC(root));
-  const startId = ctx.magicStart ? intern(ctx.magicStart.state, stateKeyC(ctx.magicStart.state)) : 0;
+  const startId = own ? intern(own.state, stateKeyC(own.state)) : 0;
 
   const actionsByState: CompiledAction[][] = [];
   let numTransitions = 0;
@@ -127,7 +128,7 @@ export function buildMdpGraph(ctx: ResolvedGoalContext, maxStates = 80000): MdpG
     actionsByState.push(compiled);
   }
 
-  if (ctx.magicStart && !ctx.canRestart) {
+  if (own && !ctx.canRestart) {
     const { kept, actions } = withoutDeadEnds(actionsByState, isGoalArr);
     const keys = kept.map((s) => stateKeys[s]);
     return {

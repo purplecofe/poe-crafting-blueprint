@@ -2,11 +2,13 @@ import type { AffixSide, CurrencyTier, DefenceArchetype, MacroCategory, Mechanis
 import type { ErrorDetail } from '../errors';
 import type { CurrencyGroupId, EssenceTier } from '../rules/mechanicsRegistry';
 import type { LowJunk, OutcomeText, RouteSlot, StepId } from '../solver/routeMap';
-import type { AffixSource } from '../ui/affixes';
-import type { ItemRejection } from '../ui/itemText';
+import type { AffixSource, ModSource } from '../ui/affixes';
+import type { ItemLock, ItemRejection } from '../ui/itemText';
 
 /** Looks up what the player calls a target, by its index in the solved goal. */
 export type TargetName = (target: number) => string;
+/** Looks up the text of a modifier the player's item came with, by its id. */
+export type ModName = (modId: string) => string;
 export type Method = MechanismId;
 
 /*
@@ -83,7 +85,7 @@ function outcome(o: OutcomeText, name: TargetName): string {
   }
 }
 
-function slot(s: RouteSlot, name: TargetName): string {
+function slot(s: RouteSlot, name: TargetName, modName: ModName): string {
   switch (s.kind) {
     case 'hit':
     case 'locked': return name(s.target);
@@ -91,6 +93,8 @@ function slot(s: RouteSlot, name: TargetName): string {
     case 'junk':
     case 'lockedJunk': return `雜詞${SIDE[s.side]}`;
     case 'empty': return `空${SIDE[s.side]}`;
+    case 'ownJunk':
+    case 'lockedOwnJunk': return modName(s.modId);
     case 'abyssJunk': return s.blocks === null ? '深淵雜詞' : `深淵雜詞，卡住${name(s.blocks)}`;
   }
 }
@@ -108,9 +112,16 @@ function error(e: ErrorDetail, name: TargetName): string {
     case 'magicModNotInPool':
       return `起始藍裝的${SIDE[e.side]}在 ${e.baseName}（物品等級 ${e.ilvl}）詞綴池中不存在。`;
     case 'magicModsClash':
-      return '起始藍裝的前綴與後綴屬於同一詞綴群組，無法並存。';
+      return '起始裝備上有兩條詞屬於同一詞綴群組，無法並存。';
+    case 'rareModNotOnBase':
+      return `起始黃裝的第 ${e.mod + 1} 條詞在 ${e.baseName}（物品等級 ${e.ilvl}）上不會出現。`;
+    case 'rareModsOverfull':
+      return `起始黃裝的詞太多或沒有填：前綴 ${e.used.P}/${e.maxP}，後綴 ${e.used.S}/${e.maxS}。`;
+    case 'rareSourcesClash': return '起始黃裝最多一條破裂詞、一條深淵詞，而且不能是同一條。';
     case 'tooManyStates': return `狀態數超過上限 (${e.max})，請減少目標數量或檢查詞綴條件。`;
     case 'unreachable': return '這組詞綴在目前允許的做法下做不出來，請放寬做法或換一條詞綴。';
+    case 'noSafeRoute':
+      return '這件沒有不會做壞的做法，而且這個底子做壞了沒得換。可能是鎖住的雜詞佔了目標的位置。請換一條目標，或放寬做法。';
     case 'badProbabilities': return `轉移機率總和異常: ${e.sum}`;
     case 'notSolvedYet': return '請先推導最佳路線，再執行 Monte Carlo 驗證。';
     case 'solveTimedOut': return `計算超過 ${e.seconds} 秒上限，請減少目標數量或簡化條件。`;
@@ -158,7 +169,8 @@ const essenceTiers: Readonly<Record<EssenceTier, string>> = {
   perfect: '完美精髓',
 };
 const orbTiers: Readonly<Record<CurrencyTier, string>> = { normal: '一般', greater: '高階', perfect: '完美' };
-const sources: Readonly<Record<AffixSource, string>> = { roll: '一般', essence: '完美精髓', abyss: '深淵', bloodmark: '鮮血標記' };
+const sources: Readonly<Record<AffixSource, string>> = { roll: '一般', essence: '完美精髓', abyss: '深淵', bloodmark: '鮮血標記', genesis: '創生之樹' };
+const modSources: Readonly<Record<ModSource, string>> = { plain: '一般', fractured: '破裂', desecrated: '深淵', crafted: '工藝' };
 
 /** `columns` sets the order of the cells; the first one names the row. */
 export interface FaqTable {
@@ -189,6 +201,7 @@ export const zh = {
   essenceTiers,
   orbTiers,
   sources,
+  modSources,
   numberFormat: new Intl.NumberFormat('zh-Hant'),
   underTenth: '不到 0.1',
   dataVersion: (v: string) => `PoE2 ${v}`,
@@ -220,6 +233,27 @@ export const zh = {
     `從這件藍裝平均 *${uses}* 手做成，比${baseRarity === 1 ? '新藍底' : '白底'}省 *${saved}* 手，做壞平均補 *${bases}* ${unit}${baseRarity === 1 ? '藍底' : '白底'}`,
   solvedMagicDiscard: (uses: string, bases: string, unit: string, baseRarity: 0 | 1 = 0) =>
     `!這件藍裝不值得留（省 0 手）!，直接換${baseRarity === 1 ? '新藍底' : '白底'}平均 *${uses}* 手做成，用掉 *${bases}* ${unit}${baseRarity === 1 ? '藍底' : '白底'}`,
+
+  solvedRareOnly: (uses: string) => `從這件黃裝平均 *${uses}* 手做成`,
+  /** `bases` is null when no fresh base is ever needed. */
+  solvedRare: (uses: string, fresh: string, bases: string | null, unit: string, baseRarity: 0 | 1 = 0) => {
+    const base = baseRarity === 1 ? '藍底' : '白底';
+    return `從這件黃裝平均 *${uses}* 手做成，從${base}做要 *${fresh}* 手${bases === null ? '' : `。做壞平均補 *${bases}* ${unit}${base}`}`;
+  },
+  /** `keep` is null when the item cannot be finished at all. */
+  solvedRareDiscard: (fresh: string, keep: string | null, bases: string, unit: string, baseRarity: 0 | 1 = 0) => {
+    const base = baseRarity === 1 ? '藍底' : '白底';
+    return `!這件黃裝不值得留!：${keep === null ? '這件做不成' : `繼續做約要 *${keep}* 手`}，換${base}平均 *${fresh}* 手做成，用掉 *${bases}* ${unit}${base}`;
+  },
+  /** Near enough to call it even, though the fresh base comes out ahead and is what the route starts from. */
+  solvedRareClose: (fresh: string, keep: string, bases: string, unit: string, baseRarity: 0 | 1 = 0) => {
+    const base = baseRarity === 1 ? '藍底' : '白底';
+    return `留不留差不多：這件黃裝繼續做約要 *${keep}* 手，換${base}平均 *${fresh}* 手做成，用掉 *${bases}* ${unit}${base}。做法從${base}開始`;
+  },
+  aboutEqual: '兩種手數差不多，留不留都可以。',
+  refining: '正在用模擬校正手數…',
+  refined: (trials: string, percent: string) =>
+    `手數已用 ${trials} 次模擬校正，計算誤差在 ±${percent}% 內（權重是估算的，不算在內）。`,
 
   pickClass: '選一種',
   classGroups: '裝備大類',
@@ -266,7 +300,13 @@ export const zh = {
     unique: '傳奇裝備的詞綴是固定的，沒辦法做。',
     notEquipment: '只能匯入有詞綴的裝備。',
     unknownBase: '找不到這件裝備的底子。',
+    unidentified: '這件還沒鑑定，鑑定後再貼一次。',
   } satisfies Readonly<Record<ItemRejection, string>>,
+  itemLocked: {
+    corrupted: '這件已汙染，不能再做。上面的詞已設成目標。',
+    mirrored: '這件是複製品，不能再做。上面的詞已設成目標。',
+    sanctified: '這件已聖化，不能再做。上面的詞已設成目標。',
+  } satisfies Readonly<Record<ItemLock, string>>,
 
   limits: '做法',
   everythingAllowed: '全部可用',
@@ -291,6 +331,22 @@ export const zh = {
   heldHint: '全新的白裝不用填。手上是藍裝就點開來選。',
   heldHintMagicBase: '不填會從隨機藍底起手。手上已有特定藍裝就點開來選。',
   askHeldMod: (side: AffixSide) => `這件藍裝的${SIDE[side]}是？`,
+  startFrom: '起手裝備',
+  startFresh: (baseRarity: 0 | 1): string => (baseRarity === 1 ? '藍裝' : '白裝或藍裝'),
+  heldHintRare: '把這件黃裝現有的詞全部填上，再勾選要留的。',
+  rareOnlyBase: '這個底子只有黃裝，做壞了沒有底子可以換，所以只列不會做壞的做法。',
+  askHeldRare: (side: AffixSide) => `這件黃裝的${SIDE[side]}是？`,
+  keep: '要留',
+  keepMod: (affix: string) => `留下${affix}`,
+  modSource: '這條詞的來源',
+  unread: (line: string) => (line ? `讀不懂：${line}` : '有一條詞讀不懂'),
+  pickAs: (side: AffixSide) => `選${SIDE[side]}`,
+  notAModifier: '這不是詞綴，略過',
+  askUnread: (n: number) => `還有 ${n} 條詞讀不懂。請照遊戲裡的內容選出來，才能算做法。`,
+  askRareMods: '先填上這件黃裝現有的詞。',
+  askKeep: '勾選要留的詞，再選想加上的詞。',
+  makeFromFresh: (baseRarity: 0 | 1) => `改從${baseRarity === 1 ? '藍底' : '白底'}做一件一樣的`,
+  rareBase: '起手黃裝',
   yourTargets: '你的目標',
   otherAffixes: '其他詞',
   wantMods: '要做成',
@@ -299,7 +355,7 @@ export const zh = {
   onItemReplace: (tier: number, want: number) => `手上 T${tier}，要換成 T${want}${want > 1 ? ' 以上' : ''}`,
   replaceWith: (want: number) => `要換成 T${want}${want > 1 ? ' 以上' : ''}`,
   askMoreMods: '想要的詞這件都有了，再選還想加上的詞。',
-  exactTier: '藍裝詞綴階級',
+  exactTier: '裝備上的詞綴階級',
   magicRole: { blocker: '卡住目標同類詞', junk: '一般雜詞' },
   magicBase: '起手藍裝',
 
@@ -338,6 +394,7 @@ export const zh = {
   nextBase: '換下一件白底',
   nextMagicBase: '換下一顆藍底',
   again: '再來一手',
+  removedOwn: (mods: readonly string[]) => `拿掉的是 ${mods.join(' 或 ')}`,
   then: (step: string, uses: string) => `接著「${step}」，平均再 ${uses} 手`,
 
   moveView: '移動畫面',
@@ -384,12 +441,19 @@ export const zh = {
         how: faq('怎麼開始？', '選裝備種類、底子和想要的詞綴，就會算出平均手數最少的做法。'),
         paste: faq(
           '可以直接貼上遊戲裡的裝備嗎？',
-          '可以。在遊戲裡對裝備按 Ctrl+C，回到做裝的頁面按 Ctrl+V，就會讀出底子、物品等級和詞綴，當成你要做的目標。',
-          '只有電腦版能貼。傳奇裝備和流亡黯道 1 的裝備不能用。'
+          '可以。在遊戲裡對裝備按 Ctrl+C，回到做裝的頁面按 Ctrl+V，就會讀出底子、物品等級和詞綴。白裝和藍裝會把詞綴當成你要做的目標；黃裝會當成手上這件，從它開始算。',
+          '有讀不懂的詞時，要先手動選出來才會算。已汙染、已複製或已聖化的裝備不能再做，只會把它的詞當成目標。',
+          '只有電腦版能貼，手機可以手動填。傳奇裝備和流亡黯道 1 的裝備不能用。'
         ),
         blue: faq(
           '手上已經有藍裝，能接著做嗎？',
-          '可以。點開「這件現在有的詞」，填上藍裝目前已有的詞綴（會依該底子的藍裝詞綴上限顯示對應格數，例如幽暗戒指為 2 前 0 後），做法就會從這件開始算，並告訴你比新底子省幾手。不值得留的話也會直說。'
+          '可以。點開「這件現在有的詞」，填上藍裝目前已有的詞綴（會依該底子的藍裝詞綴上限顯示對應格數），做法就會從這件開始算，並告訴你比新底子省幾手。不值得留的話也會直說。'
+        ),
+        rare: faq(
+          '手上已經有黃裝，能接著做嗎？',
+          '可以。直接貼上，或選底子後點「黃裝」，把現有的詞全部填上，並標出哪條是破裂、深淵或工藝詞。接著勾選要留的詞，預設都不留，再選想加上的詞。',
+          '做法會比較從這件做和從新底子重做各要幾手，不值得留就會直接說。有些底子只有黃裝，做壞了沒得換，這時只會列出不會做壞的做法。',
+          '畫面會先給出估計的手數，再用模擬校正，通常幾秒到一分鐘。'
         ),
         limits: faq(
           '不想用某些通貨怎麼辦？',
@@ -507,10 +571,10 @@ export const zh = {
           why: '能給珠寶專屬的詞，甚至多開一條詞綴位置，這些還沒加進資料。',
           instead: '珠寶目前以前後綴各兩條來算。',
         },
-        rare: {
-          what: '從黃裝開始',
-          why: '黃裝最多有六條詞，起點的組合比藍裝多很多，還沒做。',
-          instead: '貼上黃裝，看同樣的詞從白底重做要幾手。',
+        otherworldly: {
+          what: '異界裂痕的褻瀆詞',
+          why: '這類詞還沒加進資料，貼上有這種詞的黃裝會讀不懂。',
+          instead: '目前選不到這些詞，這件先不要用這裡算。',
         },
         manyTargets: {
           what: '目標很多的裝備',
