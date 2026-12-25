@@ -169,7 +169,7 @@ const essenceTiers: Readonly<Record<EssenceTier, string>> = {
   perfect: '完美精髓',
 };
 const orbTiers: Readonly<Record<CurrencyTier, string>> = { normal: '一般', greater: '高階', perfect: '完美' };
-const sources: Readonly<Record<AffixSource, string>> = { roll: '一般', essence: '完美精髓', abyss: '深淵', bloodmark: '鮮血標記', genesis: '創生之樹' };
+const sources: Readonly<Record<AffixSource, string>> = { roll: '一般', essence: '完美精髓', abyss: '深淵', bloodmark: '鮮血標記', genesis: '創生之樹', otherworldly: '異界' };
 const modSources: Readonly<Record<ModSource, string>> = { plain: '一般', fractured: '破裂', desecrated: '深淵', crafted: '工藝' };
 
 /** `columns` sets the order of the cells; the first one names the row. */
@@ -572,9 +572,9 @@ export const zh = {
           instead: '珠寶目前以前後綴各兩條來算。',
         },
         otherworldly: {
-          what: '異界裂痕的褻瀆詞',
-          why: '這類詞還沒加進資料，貼上有這種詞的黃裝會讀不懂。',
-          instead: '目前選不到這些詞，這件先不要用這裡算。',
+          what: '用畸變的鎖骨做異界詞綴',
+          why: '只有畸變的鎖骨能加上這類詞，目前的做法還不支援它。',
+          instead: '戒指、項鍊或腰帶上已經有的話，可以從那件黃裝開始，這裡認得，也能保留。',
         },
         manyTargets: {
           what: '目標很多的裝備',

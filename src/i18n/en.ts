@@ -165,7 +165,7 @@ const essenceTiers: Readonly<Record<EssenceTier, string>> = {
   perfect: 'Perfect Essences',
 };
 const orbTiers: Readonly<Record<CurrencyTier, string>> = { normal: 'Normal', greater: 'Greater', perfect: 'Perfect' };
-const sources: Readonly<Record<AffixSource, string>> = { roll: 'Rolled', essence: 'Perfect Essence', abyss: 'Desecrated', bloodmark: 'Bloodmark', genesis: 'Genesis Tree' };
+const sources: Readonly<Record<AffixSource, string>> = { roll: 'Rolled', essence: 'Perfect Essence', abyss: 'Desecrated', bloodmark: 'Bloodmark', genesis: 'Genesis Tree', otherworldly: 'Otherworldly' };
 const modSources: Readonly<Record<ModSource, string>> = { plain: 'Rolled', fractured: 'Fractured', desecrated: 'Desecrated', crafted: 'Crafted' };
 
 export const en: Messages = {
@@ -545,9 +545,9 @@ export const en: Messages = {
           instead: 'Jewels are planned with two prefixes and two suffixes.',
         },
         otherworldly: {
-          what: 'Otherworldly desecrated modifiers',
-          why: 'They are not in the data yet, so a pasted Rare item with one shows it as not recognised.',
-          instead: 'They cannot be picked either, so do not plan such an item here for now.',
+          what: 'Adding Otherworldly desecrated modifiers (Altered Collarbone)',
+          why: 'Only an Altered Collarbone adds them, and routes do not support it yet.',
+          instead: 'If your ring, amulet or belt already has one, start from that Rare item: it is recognised and can be kept.',
         },
         manyTargets: {
           what: 'Items with many targets',

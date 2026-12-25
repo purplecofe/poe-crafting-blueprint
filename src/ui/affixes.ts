@@ -14,8 +14,8 @@ import {
 import { DEFAULT_COMMUNITY_OVERLAY } from '../data/weightOverlay';
 import { findEssenceForMods, type EssenceTier } from '../rules/mechanicsRegistry';
 
-/** `genesis` modifiers come from the Genesis Tree. An item can have one, but nothing can add it. */
-export type AffixSource = 'roll' | 'abyss' | 'essence' | 'bloodmark' | 'genesis';
+/** `genesis` modifiers come from the Genesis Tree, `otherworldly` ones from an Altered Collarbone; see `isHeldOnly`. */
+export type AffixSource = 'roll' | 'abyss' | 'essence' | 'bloodmark' | 'genesis' | 'otherworldly';
 
 /** How a modifier got onto a Rare item, as far as it changes what can be done with it. */
 export type ModSource = 'plain' | 'fractured' | 'desecrated' | 'crafted';
@@ -101,6 +101,7 @@ export function buildKinds(pool: ResolvedWeaponPool): AffixKind[] {
   add([...pool.desecratedPrefixes, ...pool.desecratedSuffixes], 'abyss');
   add(pool.bloodmarkedSuffixes, 'bloodmark');
   add(pool.genesisMods, 'genesis');
+  add(pool.otherworldlyMods, 'otherworldly');
   return [...kinds.values()].map((k) => {
     const tiers = k.tiers.sort((a, b) => b.requiredLevel - a.requiredLevel);
     const { text, textZh = text } = tiers[0];
@@ -113,6 +114,10 @@ export function buildKinds(pool: ResolvedWeaponPool): AffixKind[] {
 /** Every affix a base can have at an item level. */
 export const kindsFor = (data: WeaponDataset, baseId: string, ilvl: number) =>
   buildKinds(resolveWeaponPool(data, baseId, ilvl, DEFAULT_COMMUNITY_OVERLAY));
+
+/** An item can have one of these, but nothing the planner knows can add it, so it is only a target while the item has it. */
+export const isHeldOnly = (kind: AffixKind) => kind.source === 'genesis' || kind.source === 'otherworldly';
+const isDesecrated = (kind: AffixKind) => kind.source === 'abyss' || kind.source === 'otherworldly';
 
 export const accepted = (kind: AffixKind, minReq: number) => kind.tiers.filter((m) => m.requiredLevel >= minReq);
 
@@ -154,7 +159,7 @@ export function clashWith(kind: AffixKind, chosen: readonly AffixKind[], profile
   if (chosen.filter((c) => c.side === kind.side).length >= profile.rareLimits[kind.side]) return { code: 'sideFull', side: kind.side };
   const clash = chosen.find((c) => overlaps(c, kind));
   if (clash) return { code: 'sameGroup', other: clash };
-  if (kind.source === 'abyss' && chosen.some((c) => c.source === 'abyss')) return { code: 'oneAbyss' };
+  if (isDesecrated(kind) && chosen.some(isDesecrated)) return { code: 'oneAbyss' };
   if (kind.source === 'essence' && chosen.some((c) => c.source === 'essence')) return { code: 'oneEssence' };
   if (kind.source === 'bloodmark' && chosen.some((c) => c.source === 'bloodmark')) return { code: 'oneBloodmark' };
   return null;
@@ -190,6 +195,7 @@ export const SOURCES_OF: Readonly<Record<AffixSource, readonly ModSource[]>> = {
   roll: ['plain', 'fractured', 'desecrated', 'crafted'],
   genesis: ['plain', 'fractured'],
   abyss: ['desecrated'],
+  otherworldly: ['desecrated'],
   essence: ['crafted'],
   bloodmark: ['fractured'],
 };
@@ -267,10 +273,11 @@ export function toTarget(kind: AffixKind, minReq: number): CraftingTargetSpec {
     id: kind.key,
     label: kind.label.en,
     side: kind.side,
-    isDesecrated: kind.source === 'abyss',
+    isDesecrated: isDesecrated(kind),
     isEssenceOnly: kind.source === 'essence',
     isBloodmarked: kind.source === 'bloodmark',
     ...(kind.source === 'genesis' ? { isGenesis: true } : {}),
+    ...(kind.source === 'otherworldly' ? { isOtherworldly: true } : {}),
     group: kind.tiers[0].primaryGroup,
     modIds: accepted(kind, minReq).map((m) => m.id),
     minReq,

@@ -16,6 +16,10 @@ const PROTO_CACHE_DIR =
 
 /** Rings, belts and amulets made at the Genesis Tree can hold modifiers that currency never rolls on them. */
 const GENESIS_TAG = /^genesis_tree_/;
+/** An Altered Collarbone adds this to a ring, belt or amulet, for its Otherworldly modifiers. */
+const OTHERWORLDLY_TAG = 'breach_desecration';
+/** Tags no base has, whose modifiers an item can still hold. */
+const isAddedTag = (tag) => GENESIS_TAG.test(tag) || tag === OTHERWORLDLY_TAG;
 
 const ARMOUR_ATTR_SUFFIXES = ['str', 'dex', 'int', 'str_dex', 'str_int', 'dex_int', 'str_dex_int'];
 const armourModSlugs = (prefix) => ARMOUR_ATTR_SUFFIXES.map((s) => `${prefix}_${s}`);
@@ -630,6 +634,7 @@ function parsePoE2DBWeaponPage(html, enHtml, slug) {
     [mv?.breach_minion, enMv?.breach_minion, 'item'],
     [mv?.breach_caster, enMv?.breach_caster, 'item'],
     [mv?.desecrated, enMv?.desecrated, 'desecrated'],
+    [mv?.breach_otherworldly, enMv?.breach_otherworldly, 'desecrated'],
     [mv?.bloodmark, enMv?.bloodmark, 'bloodmarked'],
   ]) {
     if (!Array.isArray(list)) continue;
@@ -1033,7 +1038,7 @@ async function main() {
     if (!Array.isArray(m.spawn_weights) || m.spawn_weights.length === 0) continue;
 
     const canSpawnOnWeapon = m.spawn_weights.some(
-      (sw) => sw.weight > 0 && (allWeaponTags.has(sw.tag) || GENESIS_TAG.test(sw.tag))
+      (sw) => sw.weight > 0 && (allWeaponTags.has(sw.tag) || isAddedTag(sw.tag))
     );
     if (!canSpawnOnWeapon) continue;
 
@@ -1047,7 +1052,7 @@ async function main() {
         ? (m.implicit_tags ?? []).map((t) => BLOODVIAL_TAG_MAP[t]).filter(Boolean)
         : [];
     const relevantWeights = m.spawn_weights
-      .filter((sw) => allWeaponTags.has(sw.tag) || GENESIS_TAG.test(sw.tag) || sw.tag === 'default')
+      .filter((sw) => allWeaponTags.has(sw.tag) || isAddedTag(sw.tag) || sw.tag === 'default')
       .map((sw) => [sw.tag, sw.weight > 0 ? 1 : 0]);
 
     if (domain === 'item') itemModCount++;

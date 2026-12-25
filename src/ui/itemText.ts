@@ -1,5 +1,5 @@
 import { MAX_ITEM_LEVEL, profileOfBase, requiredLevelOf, type AffixSide, type ItemCategoryProfile, type ResolvedMod, type WeaponBase, type WeaponDataset } from '../data/types';
-import { clashWith, kindsFor, SOURCES_OF, type AffixKind, type ModSource, type Pick, type RarePlan } from './affixes';
+import { clashWith, isHeldOnly, kindsFor, SOURCES_OF, type AffixKind, type ModSource, type Pick, type RarePlan } from './affixes';
 import { DEFAULT_PLAN, type Plan } from './planLink';
 
 export type ItemRejection = 'poe1' | 'unique' | 'notEquipment' | 'unknownBase' | 'unidentified';
@@ -182,6 +182,7 @@ const ALLOWED: Readonly<Record<AffixKind['source'], readonly Source[]>> = {
   essence: ['crafted'],
   bloodmark: ['fractured', 'plain'],
   genesis: SOURCES_OF.genesis,
+  otherworldly: SOURCES_OF.otherworldly,
 };
 
 /** Whether Ctrl+Alt+C lines show just these ranges, as in "29(26-29)% increased Spell Damage". */
@@ -302,8 +303,8 @@ export function importItem(data: WeaponDataset, text: string): ItemImport | null
   const { chosen, skipped } = explain(lines, usesFor(kinds, lines), profileOfBase(base));
   chosen.sort((a, b) => Math.min(...a.lines) - Math.min(...b.lines));
   skipped.sort((a, b) => a - b);
-  // Nothing adds a Genesis Tree modifier, so a white base cannot be given one.
-  const picks: Pick[] = chosen.filter((u) => u.kind.source !== 'genesis').map((u) => ({ key: u.kind.key, minReq: u.mod.requiredLevel }));
+  // A white base cannot be given a modifier nothing adds.
+  const picks: Pick[] = chosen.filter((u) => !isHeldOnly(u.kind)).map((u) => ({ key: u.kind.key, minReq: u.mod.requiredLevel }));
   const locked = (Object.keys(LOCKS) as ItemLock[]).find((k) => LOCKS[k].test(clean)) ?? null;
   // A header says it is one modifier and on which side. A reading that disagrees is good enough for a goal, but not
   // for saying what is on the item, so the player is asked instead.

@@ -38,7 +38,7 @@ Set `ROUTE_DUMP=1` (Chinese) or `ROUTE_DUMP=en` when running `tests/route-map.te
 - `LevelCState` (`data/types.ts`) is a lossy abstraction of an item: a bitmask of held targets plus counts of low/high junk. `blk`, `fracId` and `desSlot` use numeric codes documented on the type; abyss junk codes go through `desJunkCode`/`desJunkOf`.
 - Merging items that behave differently makes routes loop forever. This has happened with junk that shares a target's mod group, fractured junk and abyss junk. The "never get stuck" tests in `route-map.test.ts` guard it; add a case there for any similar bug.
 - A Rare start (`goal.rareStart`) names the item's own junk: `known` is a bitmask over `ctx.known`, `kfrac` the locked one. The rest is forgotten once `FORGET_AFTER` pieces are gone. Over the state cap, the worker retries with 1 and then 0.
-- Without a replacement base (`canRestart` false: the bases in `RARE_ONLY_BASES`, or a kept Genesis Tree target) the graph drops every action that could ruin the item.
+- Without a replacement base (`canRestart` false: the bases in `RARE_ONLY_BASES`, or a kept Genesis Tree or Otherworldly target) the graph drops every action that could ruin the item.
 - A new `LevelCState` field or code must also reach `stateKeyC`, and `packC`/`encodeFrac` in `monteCarlo.ts`, which have fixed ranges per field.
 - `monteCarlo.ts` deliberately reimplements the rules on concrete mods to check the solver. Change both when a rule changes, and don't make it share transition code. If the gap grows, find the modelling error rather than loosening the test tolerance.
 - Transition probabilities must sum to 1; `normalizeTransitions` throws otherwise.
@@ -56,6 +56,7 @@ Action names are strings: `CHAOS`, `CHAOS_PERFECT` (orb tier suffix), `ESSENCE_R
 - The sync script prefers a hard-coded local RePoE cache (`PROTO_CACHE_DIR`) over the network when it exists, so a re-sync can silently reuse old game data. Check the `Source:` line it prints.
 - RePoE only exposes 0/1 spawn weights. Real weights are **community estimates** in `data/weightOverlay.ts`; don't present the resulting odds as exact.
 - Genesis Tree modifiers (`pool.genesisMods`) can be on a ring, amulet or belt but have weight 0: nothing adds them, so they are only a target while the item has one. That they cannot roll is inferred from the spawn tags.
+- Otherworldly desecrated modifiers (`pool.otherworldlyMods`, RePoE tag `breach_desecration`) work the same way: only an Altered Collarbone adds them, and routes do not support it yet. They fill the item's one desecrated slot.
 - `RARE_ONLY_BASES` in `data/baseRules.ts` is hand-maintained.
 - `data/essences.ts` is hand-maintained from poe2db.tw. Lesser, normal and greater essences turn Magic items Rare; perfect ones replace a mod on Rare items and grant mods that never roll.
 - Verify game mechanics against poe2db.tw instead of memory. PoE1 rules often differ.

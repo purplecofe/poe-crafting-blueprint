@@ -136,6 +136,13 @@ export const RARE_GOALS: readonly { readonly name: string; readonly goal: GoalFi
   const PORTENT = 'Metadata/Items/Amulets/FourAmuletB1b';
   const sword = [rolled('LocalPhysicalDamagePercent', 'P', 60), rolled('PhysicalDamage', 'P', 60), rolled('IncreasedAttackSpeed', 'S', 45)];
   const amulet = [rolled('IncreasedLife', 'P', 54), rolled('AllResistances', 'S', 45), rolled('Dexterity', 'S', 45)];
+  const RING = 'Metadata/Items/Rings/FourRing5';
+  const FIRE_BREATHER = 'GenesisTreeRingSpellDamageAsExtraFire';
+  const otherworldly: CraftingTargetSpec = {
+    id: FIRE_BREATHER, label: FIRE_BREATHER, side: 'P', isDesecrated: true, isOtherworldly: true, group: 'FireDamage', modIds: [FIRE_BREATHER], minReq: 1,
+  };
+  const ring = [rolled('IncreasedMana', 'P', 54), rolled('FireResistance', 'S', 60)];
+  const c = rareItem(RING, ring, 1, { P: 0, S: 2 });
   const a = rareItem(SWORD, sword, 1, { P: 2, S: 2 });
   const b = rareItem(PORTENT, amulet, 2, { P: 1, S: 1 });
   return [
@@ -147,5 +154,7 @@ export const RARE_GOALS: readonly { readonly name: string; readonly goal: GoalFi
     { name: 'crafted target', goal: goal(SWORD, sword, { modIds: a.modIds, crafted: a.keptIds[0] }) },
     { name: 'Rare-only base', goal: goal(PORTENT, amulet, { modIds: b.modIds }) },
     { name: 'Rare-only base with locked junk', goal: goal(PORTENT, amulet, { modIds: b.modIds, fractured: b.junkP[0] }) },
+    { name: 'kept Otherworldly target', goal: goal(RING, [otherworldly, ...ring], { modIds: [FIRE_BREATHER, ...c.modIds] }) },
+    { name: 'Otherworldly junk that blocks a target', goal: goal(RING, [rolled('FireDamage', 'P', 60), ...ring], { modIds: [FIRE_BREATHER, ...c.modIds] }) },
   ];
 })();

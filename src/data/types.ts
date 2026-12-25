@@ -532,6 +532,8 @@ export interface ResolvedWeaponPool {
   readonly essenceMods: readonly ResolvedMod[];
   /** Only on accessories made in the Genesis Tree; weight 0 because no currency adds them. */
   readonly genesisMods: readonly ResolvedMod[];
+  /** Desecrated modifiers only an Altered Collarbone reveals; weight 0 because no currency modelled here adds them. */
+  readonly otherworldlyMods: readonly ResolvedMod[];
 }
 
 export interface EssenceOption {
@@ -559,6 +561,8 @@ export interface CraftingTargetSpec {
   readonly isBloodmarked?: boolean;
   /** Modifier from the Genesis Tree: the starting item must already have it. */
   readonly isGenesis?: boolean;
+  /** Otherworldly desecrated modifier (`isDesecrated` too): the starting item must already have it. */
+  readonly isOtherworldly?: boolean;
   /** null disables essences for this target; otherwise the best one is derived. */
   readonly essenceName?: string | null;
 }

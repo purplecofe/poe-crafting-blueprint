@@ -336,6 +336,8 @@ export function resolveGoalContext(
       ? pool.essenceMods.filter((m) => m.side === spec.side)
       : spec.isGenesis
       ? pool.genesisMods.filter((m) => m.side === spec.side)
+      : spec.isOtherworldly
+      ? pool.otherworldlyMods.filter((m) => m.side === spec.side)
       : spec.isDesecrated
       ? (spec.side === 'P' ? pool.desecratedPrefixes : pool.desecratedSuffixes)
       : (spec.side === 'P' ? pool.prefixes : pool.suffixes);
@@ -1161,8 +1163,8 @@ export function resolveGoalContext(
     }
     rareStart = { state, mods };
   }
-  // A Rare-only base has no fresh one to go back to, and nothing brings back a modifier from the Genesis Tree.
-  const replaceable = !goal.rareStart || !(isRareOnlyBase(pool.base.id) || goal.targets.some((t) => t.isGenesis));
+  // A Rare-only base has no fresh one to go back to, and nothing brings back a Genesis Tree or Otherworldly modifier.
+  const replaceable = !goal.rareStart || !(isRareOnlyBase(pool.base.id) || goal.targets.some((t) => t.isGenesis || t.isOtherworldly));
 
   const getBloodmarkDist = (targetIdx: number, mask: number, occupied = 0): readonly RollOutcome[] => {
     const target = targets[targetIdx];
@@ -1240,6 +1242,7 @@ export const rareStartMods = (pool: ResolvedWeaponPool): readonly ResolvedMod[] 
   ...pool.bloodmarkedSuffixes,
   ...pool.essenceMods,
   ...pool.genesisMods,
+  ...pool.otherworldlyMods,
 ];
 
 export function startStateC(): LevelCState {

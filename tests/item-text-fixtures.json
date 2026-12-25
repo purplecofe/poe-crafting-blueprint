@@ -712,6 +712,21 @@
    "source": "https://github.com/Maselkov/poe-waytrade amulet-desecrated-enchant.txt",
    "unread": 0,
    "text": "Item Class: Amulets\nRarity: Rare\nBrood Locket\nGold Amulet\n--------\nRequires: Level 60\n--------\nItem Level: 81\n--------\nAllocates Cooked (enchant)\n--------\n{ Implicit Modifier }\n18(12-20)% increased Rarity of Items found\n--------\n{ Prefix Modifier \"Lady's\" (Tier: 5) }\n+30(30-33) to Spirit\n{ Prefix Modifier \"Gentian\" (Tier: 6) — Mana }\n+90(90-104) to maximum Mana\n{ Prefix Modifier \"Incanter's\" (Tier: 1) — Damage, Caster }\n29(27-30)% increased Spell Damage\n{ Fractured Suffix Modifier \"of the Ice\" (Tier: 2) — Elemental, Cold, Resistance }\n+37(36-40)% to Cold Resistance\n{ Suffix Modifier \"of the Sorcerer\" (Tier: 1) — Caster, Gem }\n+3 to Level of all Spell Skills\n{ Desecrated Suffix Modifier \"of Amanamu\" (Tier: 1) — Elemental, Fire, Chaos, Resistance }\n+17(13-17)% to Fire and Chaos Resistances\n--------\nFractured Item"
+  },
+  {
+   "source": "pathofexile.com/trade2 listing (ring), 2026-12-25, laid out as Ctrl+Alt+C",
+   "unread": 0,
+   "text": "Item Class: Rings\nRarity: Rare\nDemon Spiral\nEmerald Ring\n--------\nRequires: Level 48\n--------\nItem Level: 80\n--------\n{ Implicit Modifier }\n+141(120-160) to Accuracy Rating\n--------\n{ Prefix Modifier \"Steady\" (Tier: 3) }\n+209(168-236) to Accuracy Rating\n{ Prefix Modifier \"Gentian\" (Tier: 5) }\n+92(90-104) to maximum Mana\n{ Suffix Modifier \"of the Sage\" (Tier: 3) }\n+27(25-27) to Intelligence\n{ Suffix Modifier \"of the Volcano\" (Tier: 3) }\n+35(31-35)% to Fire Resistance\n{ Suffix Modifier \"of the Remora\" (Tier: 1) }\nLeech 7.27(7-7.9)% of Physical Attack Damage as Life\n{ Desecrated Prefix Modifier \"Fire Breather's\" (Tier: 1) }\nGain 10(8-12)% of Damage as Extra Fire Damage with Spells"
+  },
+  {
+   "source": "pathofexile.com/trade2 listing (belt), 2026-12-25, laid out as Ctrl+Alt+C",
+   "unread": 0,
+   "text": "Item Class: Belts\nRarity: Rare\nCorruption Leash\nDouble Belt\n--------\nRequires: Level 57\n--------\nItem Level: 80\n--------\n{ Implicit Modifier }\nHas 1(1-2) Charm Slot\n{ Implicit Modifier }\n30(20-30)% increased Charm Charges gained\n--------\n{ Prefix Modifier \"Encased\" (Tier: 4) }\n+188(187-225) to Armour\n{ Prefix Modifier \"Innovative\" (Tier: 2) }\n23(22-27)% increased Charm Effect Duration\n{ Suffix Modifier \"of Economy\" (Tier: 2) }\n21(22-20)% reduced Charm Charges used\n{ Prefix Modifier \"Verdant\" (Tier: 2) }\nFlasks gain 0.55(0.5-0.55) charges per Second\n{ Desecrated Suffix Modifier \"of Imbuing\" (Tier: 1) }\n37(30-40)% increased Magnitude of Elemental Ailments you inflict with Spells"
+  },
+  {
+   "source": "pathofexile.com/trade2 listing (amulet), 2026-12-25, laid out as Ctrl+Alt+C",
+   "unread": 0,
+   "text": "Item Class: Amulets\nRarity: Rare\nDragon Clasp\nCrimson Amulet\n--------\nRequires: Level 61\n--------\nItem Level: 81\n--------\n{ Implicit Modifier }\n3(2-4) Life Regeneration per second\n--------\n{ Prefix Modifier \"Thickened\" (Tier: 3) }\n34(33-38)% increased Armour\n{ Prefix Modifier \"Mirage's\" (Tier: 1) }\n48(45-50)% increased Evasion Rating\n{ Suffix Modifier \"of the Galaxy\" (Tier: 4) }\n+18(17-18) to all Attributes\n{ Suffix Modifier \"of Immortality\" (Tier: 1) }\n31.3(29.1-33) Life Regeneration per second\n{ Desecrated Suffix Modifier \"of Esh\" (Tier: 1) }\nSealed Skills have +1 to maximum Seals"
   }
  ]
 }

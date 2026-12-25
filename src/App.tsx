@@ -39,7 +39,7 @@ import type { RefinedCount } from './solver/refine';
 import type { RouteMap } from './solver/routeMap';
 import type { WorkerRequest, WorkerResponse } from './solver/solver.worker';
 import {
-  accepted, addRareMod, canKeep, carryMagic, carryPicks, clashWith, defaultMinReq, EMPTY_RARE, findHeldById, findOnRare, fitRare, heldMagic,
+  accepted, addRareMod, canKeep, carryMagic, carryPicks, clashWith, defaultMinReq, EMPTY_RARE, findHeldById, findOnRare, fitRare, heldMagic, isHeldOnly,
   kindsFor, sourceTaken, toRareStart, toTarget, withSource, type AffixKind, type Clash, type Held, type MagicPlan, type Pick, type RarePlan,
 } from './ui/affixes';
 import { useCanvas, useNarrow } from './ui/canvas';
@@ -190,11 +190,11 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     setMagicSide(null);
     setResolving(null);
   };
-  /** Nothing can add a Genesis Tree modifier, so it is only a target while the item has it. */
-  const withoutLostGenesis = (list: readonly Pick[], of: readonly AffixKind[], item: RarePlan | null) =>
+  /** Drops targets nothing can add once the item no longer has them. */
+  const withoutLost = (list: readonly Pick[], of: readonly AffixKind[], item: RarePlan | null) =>
     list.filter((p) => {
       const kind = of.find((k) => k.key === p.key);
-      return kind?.source !== 'genesis' || item?.mods.some((x) => kind.tiers.some((t) => t.id === x.modId));
+      return !kind || !isHeldOnly(kind) || item?.mods.some((x) => kind.tiers.some((t) => t.id === x.modId));
     });
 
   const moveTo = (id: string, lvl: number) => {
@@ -214,7 +214,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     }
     setBaseId(id);
     setIlvl(lvl);
-    setPicks(withoutLostGenesis(kept, nextKinds, nextRare));
+    setPicks(withoutLost(kept, nextKinds, nextRare));
     setMagic(heldMagic(nextMagic));
     // An empty Rare item left over from a Rare-only base was never the player's choice.
     const untouched = nextRare?.mods.length === 0 && nextRare.unread.length === 0 && base !== null && isRareOnlyBase(base.id);
@@ -600,13 +600,13 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     closePicker();
   };
   const startFresh = () => {
-    setPicks(withoutLostGenesis(picks, kinds, null));
+    setPicks(withoutLost(picks, kinds, null));
     setRare(null);
     closePicker();
   };
   /** Same modifiers as the Rare item, made from a fresh base. */
   const remake = () => {
-    const wanted = heldMods.filter((h) => h.kind.source !== 'genesis');
+    const wanted = heldMods.filter((h) => !isHeldOnly(h.kind));
     setPicks(wanted.map((h) => picks.find((p) => p.key === h.kind.key) ?? { key: h.kind.key, minReq: h.mod.requiredLevel }));
     setRare(null);
     setNote(null);

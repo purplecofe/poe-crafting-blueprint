@@ -11,7 +11,7 @@ import { buildMdpGraph } from '../src/solver/mdpGraph';
 import { runConcreteMonteCarlo } from '../src/solver/monteCarlo';
 import { REFINE_ERROR, refineSteps } from '../src/solver/refine';
 import { extractRouteMap } from '../src/solver/routeMap';
-import { addRareMod, findOnRare, fitRare, kindsFor, sourceTaken, toRareStart, withSource, type ModSource } from '../src/ui/affixes';
+import { addRareMod, clashWith, findOnRare, fitRare, kindsFor, sourceTaken, toRareStart, withSource, type ModSource } from '../src/ui/affixes';
 import { importItem } from '../src/ui/itemText';
 import { DEFAULT_PLAN, planFromHash, planToHash, type Plan } from '../src/ui/planLink';
 import { dataset, RARE_GOALS, solveGoal } from './fixtures';
@@ -36,6 +36,16 @@ describe('data for Rare items', () => {
       expect(pool.genesisMods.filter((m) => rollable.has(m.id))).toEqual([]);
     }
     expect(poolOf(PORTENT.replace('FourAmuletB1b', 'FourAmulet1')).genesisMods.every((m) => m.weight === 0)).toBe(true);
+  });
+
+  it('knows Otherworldly modifiers on jewellery without letting them roll or be revealed', () => {
+    const found = Object.fromEntries(dataset.weaponClasses.map((c) => {
+      const pool = poolOf(dataset.bases.find((b) => b.itemClass === c)!.id);
+      const addable = new Set([...pool.prefixes, ...pool.suffixes, ...pool.desecratedPrefixes, ...pool.desecratedSuffixes].map((m) => m.id));
+      expect(pool.otherworldlyMods.filter((m) => m.weight !== 0 || addable.has(m.id)), c).toEqual([]);
+      return [c, pool.otherworldlyMods.length] as const;
+    }).filter(([, n]) => n > 0));
+    expect(found).toEqual({ Ring: 16, Amulet: 4, Belt: 16 });
   });
 
   it('marks the bases that are never Normal or Magic', () => {
@@ -94,6 +104,29 @@ describe('pasted Rare items', () => {
     expect(unknown.rare!.unread).toEqual(['+5 to Something New']);
   });
 
+  it('reads every Otherworldly modifier, in either language and format', () => {
+    const roll = (text: string, ranges: boolean) => text.replace(/\(([\d.]+)[-–]([\d.]+)\)/g, (_, a, b) => (ranges ? `${a}(${a}-${b})` : a)).replaceAll(' / ', '\n');
+    for (const itemClass of ['Ring', 'Amulet', 'Belt']) {
+      const base = dataset.bases.find((b) => b.itemClass === itemClass)!;
+      const cls = dataset.weaponClassMeta[itemClass];
+      for (const mod of poolOf(base.id).otherworldlyMods) {
+        const en = `Item Class: ${cls.name}\nRarity: Rare\nDoom Loop\n${base.name}\n--------\nItem Level: 82\n--------\n`;
+        const zh = `物品種類: ${cls.nameZh}\n稀有度: 稀有\n末日之環\n${base.nameZh}\n--------\n物品等級: 82\n--------\n`;
+        for (const text of [
+          `${en}{ Desecrated ${mod.side === 'P' ? 'Prefix' : 'Suffix'} Modifier "${mod.name}" (Tier: 1) }\n${roll(mod.text, true)}`,
+          `${en}${roll(mod.text, false)} (desecrated)`,
+          `${zh}{ 褻瀆${mod.side === 'P' ? '前綴' : '後綴'} "${mod.nameZh}"(階層：1) }\n${roll(mod.textZh!, true)}`,
+          `${zh}${roll(mod.textZh!, false)} (desecrated)`,
+        ]) {
+          const item = rareOf(text);
+          expect(item.rare, text).toEqual({ mods: [{ modId: mod.id, source: 'desecrated' }], unread: [] });
+          // A white base has no way to get it.
+          expect(item.plan.picks).toEqual([]);
+        }
+      }
+    }
+  });
+
   it('does not start from an item no currency can change', () => {
     for (const [footer, locked] of [['Corrupted', 'corrupted'], ['Mirrored', 'mirrored'], ['Sanctified', 'sanctified'], ['已汙染', 'corrupted'], ['已複製', 'mirrored']]) {
       const item = rareOf(head(`+74 to maximum Mana\n--------\n${footer}`));
@@ -123,6 +156,17 @@ describe('sources and links of a Rare item', () => {
     expect(mods.map((x) => x.source)).toEqual(['plain', 'fractured', 'desecrated']);
     expect(sourceTaken(mods, kinds, a.mod.id, 'desecrated')).toBe(true);
     expect(toRareStart(mods)).toEqual({ modIds: mods.map((x) => x.modId), fractured: b.mod.id, desecrated: abyss.mod.id });
+  });
+
+  it('keeps an Otherworldly modifier as the one desecrated modifier, and only while the item has it', () => {
+    const { kind, mod } = first('otherworldly', 'S');
+    expect(clashWith(first('abyss', 'P').kind, [kind], profileOfBase(BREACH_RING))).toEqual({ code: 'oneAbyss' });
+    const plan: Plan = {
+      ...DEFAULT_PLAN, base: BREACH_RING, picks: [{ key: kind.key, minReq: mod.requiredLevel }],
+      rare: { mods: [{ modId: mod.id, source: 'desecrated' }], unread: [] },
+    };
+    expect(planFromHash(dataset, planToHash(plan, kinds))).toEqual({ plan, note: null });
+    expect(planFromHash(dataset, planToHash({ ...plan, rare: null }, kinds))).toMatchObject({ plan: { picks: [] }, note: { code: 'affixesLost', count: 1 } });
   });
 
   it('round-trips sources, unread modifiers and a kept Genesis Tree modifier', () => {

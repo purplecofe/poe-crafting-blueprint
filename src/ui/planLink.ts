@@ -20,7 +20,7 @@ import {
   offSetFromGoal,
   type CurrencyGroupId,
 } from '../rules/mechanicsRegistry';
-import { accepted, buildKinds, clashWith, findHeldById, fitRare, type AffixKind, type MagicPlan, type ModSource, type Pick, type RarePlan } from './affixes';
+import { accepted, buildKinds, clashWith, findHeldById, fitRare, isHeldOnly, type AffixKind, type MagicPlan, type ModSource, type Pick, type RarePlan } from './affixes';
 import type { ItemLock, ItemRejection } from './itemText';
 
 /** Everything the player chose; enough to solve the same route again. */
@@ -159,7 +159,7 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
     const kind = kinds.find((k) => k.tiers.some((m) => m.id === id));
     if (!kind || clashWith(kind, chosen, profile)) continue;
     // Nothing can add these, so they are only a target while the item has one.
-    if (kind.source === 'genesis' && !rare?.mods.some((x) => kind.tiers.some((m) => m.id === x.modId))) continue;
+    if (isHeldOnly(kind) && !rare?.mods.some((x) => kind.tiers.some((m) => m.id === x.modId))) continue;
     chosen.push(kind);
     picks.push({ key: kind.key, minReq: kind.tiers.find((m) => m.id === id)!.requiredLevel });
   }

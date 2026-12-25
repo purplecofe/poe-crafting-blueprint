@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { resolveWeaponPool } from '../src/data/loader';
 import { ALL_MECHANISMS_ENABLED, profileOfBase } from '../src/data/types';
 import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
-import { carryMagic, defaultMinReq, kindsFor, type MagicPlan } from '../src/ui/affixes';
+import { carryMagic, defaultMinReq, isHeldOnly, kindsFor, type MagicPlan } from '../src/ui/affixes';
 import { DEFAULT_PLAN, planFromHash, planToHash, type Plan } from '../src/ui/planLink';
 import { dataset as data } from './fixtures';
 
@@ -18,7 +18,7 @@ describe('plan links', () => {
       const kinds = kindsOf(base.id);
       for (const kind of kinds) {
         // Only a target while the Rare item has it; see the Rare links below.
-        if (kind.source === 'genesis') continue;
+        if (isHeldOnly(kind)) continue;
         for (const minReq of new Set(kind.tiers.map((m) => m.requiredLevel))) {
           const plan: Plan = { ...DEFAULT_PLAN, base, picks: [{ key: kind.key, minReq }] };
           expect(planFromHash(data, planToHash(plan, kinds)), `${itemClass} ${kind.key}`).toEqual({ plan, note: null });

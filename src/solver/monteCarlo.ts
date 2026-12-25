@@ -214,8 +214,11 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
   const listS = sideList('S');
   const P = compileSide(listP, 0);
   const S = compileSide(listS, 1);
-  const desP = compileSide(ctx.pool.desecratedPrefixes, 0);
-  const desS = compileSide(ctx.pool.desecratedSuffixes, 1);
+  // Otherworldly ones are last with weight 0: an item can come with one, but no reveal shows it.
+  const listDesP = [...ctx.pool.desecratedPrefixes, ...ctx.pool.otherworldlyMods.filter((m) => m.side === 'P')];
+  const listDesS = [...ctx.pool.desecratedSuffixes, ...ctx.pool.otherworldlyMods.filter((m) => m.side === 'S')];
+  const desP = compileSide(listDesP, 0);
+  const desS = compileSide(listDesS, 1);
   const VIAL_ORDER: readonly BloodvialId[] = ['komaki', 'eldra', 'rithva', 'sevira'];
   const vialMods: readonly (readonly ResolvedMod[])[] = VIAL_ORDER.map((v) =>
     ctx.pool.bloodmarkedSuffixes.filter((m) => m.bloodvials?.includes(v))
@@ -227,7 +230,7 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
   /** The concrete modifiers of the player's Rare item, with what the state remembers of each. */
   const rareSlots = (rareSpec?.modIds ?? []).map((id) => {
     const lists: readonly (readonly [CompiledPoolSide, readonly ResolvedMod[]])[] = [
-      [P, listP], [S, listS], [desP, ctx.pool.desecratedPrefixes], [desS, ctx.pool.desecratedSuffixes],
+      [P, listP], [S, listS], [desP, listDesP], [desS, listDesS],
       ...vialPools.map((pool, v) => [pool, vialMods[v]] as const),
     ];
     for (const [pool, list] of lists) {

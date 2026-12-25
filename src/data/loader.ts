@@ -196,7 +196,9 @@ function perfectEssenceMods(itemClass: string, ilvl: number): ResolvedMod[] {
 
 /** Tags a Genesis Tree adds while it makes an item. Only accessories come out of it with modifiers they cannot roll. */
 const GENESIS_TAGS = ['genesis_tree_caster', 'genesis_tree_minion'];
-const GENESIS_CLASSES: ReadonlySet<string> = new Set(['Ring', 'Amulet', 'Belt']);
+/** Tag an Altered Collarbone adds while it desecrates an accessory. */
+const OTHERWORLDLY_TAG = 'breach_desecration';
+const ACCESSORY_CLASSES: ReadonlySet<string> = new Set(['Ring', 'Amulet', 'Belt']);
 
 /**
  * Resolve exact spawnable prefix/suffix pools (item + desecrated) for a weapon base and ilvl.
@@ -220,14 +222,22 @@ export function resolveWeaponPool(
   const desS: RawWeaponMod[] = [];
   const bmS: RawWeaponMod[] = [];
   const genesis: ResolvedMod[] = [];
-  const genesisTags = GENESIS_CLASSES.has(base.itemClass) ? new Set([...baseTags, ...GENESIS_TAGS]) : null;
+  const otherworldly: ResolvedMod[] = [];
+  /** Modifiers an accessory can hold but not roll, by the tags that let them onto it. */
+  const heldOnly = ACCESSORY_CLASSES.has(base.itemClass)
+    ? [
+        { list: genesis, tags: new Set([...baseTags, ...GENESIS_TAGS]) },
+        { list: otherworldly, tags: new Set([...baseTags, OTHERWORLDLY_TAG]) },
+      ]
+    : [];
 
   for (const mod of dataset.mods) {
     if (mod.requiredLevel > ilvl) continue;
     if (!canSpawnOn(mod, baseTags)) {
-      if (genesisTags && canSpawnOn(mod, genesisTags)) {
+      const held = heldOnly.find(({ tags }) => canSpawnOn(mod, tags));
+      if (held) {
         const { spawnWeights: _spawnWeights, ...rest } = mod;
-        genesis.push({ ...rest, weight: 0, provenance: 'repoe_exact' });
+        held.list.push({ ...rest, weight: 0, provenance: 'repoe_exact' });
       }
       continue;
     }
@@ -251,5 +261,6 @@ export function resolveWeaponPool(
     bloodmarkedSuffixes: resolveSideWeights(bmS, overlay, base.itemClass),
     essenceMods: perfectEssenceMods(base.itemClass, ilvl),
     genesisMods: genesis,
+    otherworldlyMods: otherworldly,
   };
 }
