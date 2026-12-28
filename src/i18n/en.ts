@@ -443,7 +443,6 @@ export const en: Messages = {
     },
     apply: { me: 'Stop sharing', link: 'Share by link', all: 'Make public' },
     keepsUpdating: 'Every item in the build is shared. People with the link see later additions, changes and deletions.',
-    copySet: 'Copy link',
     preview: 'See what others see',
     public: 'Public',
     mine: 'Mine',

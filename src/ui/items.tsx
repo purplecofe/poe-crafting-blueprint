@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { WeaponDataset } from '../data/types';
-import { LocaleProvider, useWords, WORDS } from '../i18n';
-import { HTML_LANG, initialLocale, itemsPathFor, pathFor, saveLocale } from '../i18n/locale';
+import { LocaleProvider, usePageLocale, useWords } from '../i18n';
+import { HTML_LANG, itemsPathFor, pathFor, REPO_URL, sharedSetUrl } from '../i18n/locale';
 import { WithDataset } from './dataset';
-import { REPO_URL } from './faq';
-import type { GearItem } from './gear';
-import { LibraryError, readLibrary, rememberSet, type LibraryProblem, type OpenSet, type SavedItem, type SavedSet } from './library';
+import type { Found, GearItem, Page, SharedItem, SharedSet } from './gear';
+import { rememberSet, useLibrary, type Library, type OpenSet, type SavedItem, type SavedSet } from './library';
 import { Img } from './nodes';
 import { staleText, useOpened } from './opened';
 import { ChangeProblem, SaveDialog, SetDialog, ShareDialog, useLibraryChange } from './save';
@@ -14,41 +13,14 @@ import { TopBar } from './topbar';
 const SEARCH_DELAY_MS = 400;
 const TIMEOUT_MS = 10_000;
 
-/** What GET /api/sets answers with. */
-interface SharedSet {
-  readonly code: string;
-  readonly name: string;
-  readonly listed: boolean;
-  readonly updated: string;
-  readonly items: readonly GearItem[];
-}
-interface SharedItem extends GearItem {
-  readonly set: { readonly code: string; readonly name: string };
-}
-interface Page<T> {
-  readonly found: readonly T[];
-  readonly next: string | null;
-}
-
 export function ItemsPage() {
-  const [locale, setLocale] = useState(initialLocale);
-  const { m } = WORDS[locale];
-  useLayoutEffect(() => {
-    document.documentElement.lang = HTML_LANG[locale];
-    document.title = m.library.title;
-    history.replaceState(null, '', itemsPathFor(locale) + location.search);
-  }, [locale, m]);
+  const [locale, setLocale] = usePageLocale((m) => m.library.title, itemsPathFor);
   return (
     <LocaleProvider value={locale}>
       <WithDataset>
         {(data) => (
           <>
-            <TopBar
-              onLocale={(next) => {
-                saveLocale(next);
-                setLocale(next);
-              }}
-            />
+            <TopBar onLocale={setLocale} />
             <main id="items">
               <Items data={data} />
             </main>
@@ -69,30 +41,6 @@ function Items({ data }: { data: WeaponDataset }) {
   if (mine) return <OwnSet data={data} id={mine} library={library} />;
   if (mine !== null || (!query.has('q') && (library.sets.length > 0 || library.problem))) return <Mine data={data} library={library} />;
   return <Search data={data} first={query.get('q') ?? ''} />;
-}
-
-interface Library {
-  readonly sets: readonly SavedSet[];
-  readonly problem: LibraryProblem | null;
-  readonly reload: () => void;
-}
-function useLibrary(): Library {
-  const read = (): Omit<Library, 'reload'> => {
-    try {
-      return { sets: readLibrary(), problem: null };
-    } catch (e) {
-      if (e instanceof LibraryError) return { sets: [], problem: e.code };
-      throw e;
-    }
-  };
-  const [state, setState] = useState(read);
-  const reload = useCallback(() => setState(read()), []);
-  // Another tab saved something.
-  useEffect(() => {
-    addEventListener('storage', reload);
-    return () => removeEventListener('storage', reload);
-  }, [reload]);
-  return { ...state, reload };
 }
 
 /** Items with their modifiers, each leading to its route. */
@@ -156,35 +104,45 @@ function Tabs({ at }: { at: 'public' | 'mine' }) {
   );
 }
 
-async function ask<T>(query: string, signal?: AbortSignal): Promise<{ status: number; body: T | null }> {
+async function send(query: string, signal?: AbortSignal): Promise<unknown> {
   const timeout = AbortSignal.timeout(TIMEOUT_MS);
   const r = await fetch(`/api/sets?${query}`, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
-  return { status: r.status, body: r.ok ? ((await r.json()) as T) : null };
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
 }
+/** What the address asks for, sent while the game data still loads. The first `ask` uses it or drops it. */
+const opening = /[?&]([sq]=[^&]*)/.exec(location.search)?.[1];
+let early = opening ? { query: `${new URLSearchParams(opening)}`, reply: send(opening) } : null;
+early?.reply.catch(() => {});
+async function ask<T>(params: Record<string, string>, signal?: AbortSignal): Promise<T> {
+  const query = `${new URLSearchParams(params)}`;
+  const reply = early?.query === query ? early.reply : send(query, signal);
+  early = null;
+  return (await reply) as T;
+}
+
+const NOTHING = { found: [], next: null };
 
 function Search({ data, first }: { data: WeaponDataset; first: string }) {
   const { locale, m } = useWords();
   const { library } = m;
   const [q, setQ] = useState(first);
-  const [state, setState] = useState<{ status: 'busy' | 'done' | 'failed'; q: string }>({ status: 'busy', q: first });
-  const [sets, setSets] = useState<Page<SharedSet>>({ found: [], next: null });
-  const [items, setItems] = useState<Page<SharedItem>>({ found: [], next: null });
+  const [status, setStatus] = useState<'busy' | 'done' | 'failed'>('busy');
+  const [{ sets, items }, setFound] = useState<{ sets: Page<SharedSet>; items: Page<SharedItem> }>({ sets: NOTHING, items: NOTHING });
   const [tries, setTries] = useState(0);
 
   useEffect(() => {
     const abort = new AbortController();
-    setState({ status: 'busy', q });
+    setStatus('busy');
     const timer = setTimeout(async () => {
       history.replaceState(null, '', `${location.pathname}?${new URLSearchParams({ q })}`);
       try {
-        const { body } = await ask<{ sets: Page<SharedSet>; items: Page<SharedItem> }>(`${new URLSearchParams({ q })}`, abort.signal);
+        const { sets, items } = await ask<Found>({ q }, abort.signal);
         if (abort.signal.aborted) return;
-        if (!body) return setState({ status: 'failed', q });
-        setSets(body.sets);
-        setItems(body.items);
-        setState({ status: 'done', q });
+        setFound({ sets: sets!, items: items! });
+        setStatus('done');
       } catch {
-        if (!abort.signal.aborted) setState({ status: 'failed', q });
+        if (!abort.signal.aborted) setStatus('failed');
       }
     }, q === first && tries === 0 ? 0 : SEARCH_DELAY_MS);
     return () => {
@@ -195,13 +153,11 @@ function Search({ data, first }: { data: WeaponDataset; first: string }) {
 
   const loadMore = async (kind: 'sets' | 'items', next: string) => {
     try {
-      const { body } = await ask<{ sets: Page<SharedSet> | null; items: Page<SharedItem> | null }>(`${new URLSearchParams({ q, [kind]: next })}`);
-      if (!body) return setState({ status: 'failed', q });
+      const more = (await ask<Found>({ q, [kind]: next }))[kind]!;
       // Another search may have started since.
-      if (body.sets) setSets((s) => (s.next === next ? { found: [...s.found, ...body.sets!.found], next: body.sets!.next } : s));
-      if (body.items) setItems((s) => (s.next === next ? { found: [...s.found, ...body.items!.found], next: body.items!.next } : s));
+      setFound((all) => (all[kind].next === next ? { ...all, [kind]: { found: [...all[kind].found, ...more.found], next: more.next } } : all));
     } catch {
-      setState({ status: 'failed', q });
+      setStatus('failed');
     }
   };
 
@@ -213,17 +169,17 @@ function Search({ data, first }: { data: WeaponDataset; first: string }) {
         <input type="search" aria-label={library.searchLabel} placeholder={library.searchHint} maxLength={60} value={q} onChange={(e) => setQ(e.target.value)} />
         <Tabs at="public" />
       </div>
-      <p role="status" className={state.status === 'done' && !empty ? 'sr' : ''}>
-        {state.status === 'busy' && library.searching}
-        {state.status === 'done' && empty && (q ? library.nothingFound : library.nothingPublic)}
-        {state.status === 'done' && !empty && library.count(items.found.length)}
+      <p role="status" className={status === 'done' && !empty ? 'sr' : ''}>
+        {status === 'busy' && library.searching}
+        {status === 'done' && empty && (q ? library.nothingFound : library.nothingPublic)}
+        {status === 'done' && !empty && library.count(items.found.length)}
       </p>
-      {state.status === 'failed' && (
+      {status === 'failed' && (
         <p role="alert" className="bad">
           {library.searchFailed} <button className="b" onClick={() => setTries(tries + 1)}>{library.retry}</button>
         </p>
       )}
-      <div className={state.status === 'busy' ? 'stale' : ''}>
+      <div className={status === 'busy' ? 'stale' : ''}>
         {sets.found.length > 0 && (
           <section>
             <h2>{library.sets}</h2>
@@ -259,10 +215,7 @@ function Shared({ data, code }: { data: WeaponDataset; code: string }) {
   const [set, setSet] = useState<SharedSet | 'busy' | 'gone' | 'failed'>('busy');
   const load = useCallback(() => {
     setSet('busy');
-    ask<SharedSet>(`${new URLSearchParams({ s: code })}`).then(
-      ({ status, body }) => setSet(body ?? (status === 404 ? 'gone' : 'failed')),
-      () => setSet('failed')
-    );
+    ask<SharedSet>({ s: code }).then(setSet, (e: Error) => setSet(e.message === 'HTTP 404' ? 'gone' : 'failed'));
   }, [code]);
   useEffect(load, [load]);
 
@@ -275,7 +228,7 @@ function Shared({ data, code }: { data: WeaponDataset; code: string }) {
       </>
     );
   }
-  const report = new URLSearchParams({ title: `${library.reportTitle} ${code}`, body: `${location.origin}${itemsPathFor('zh')}?s=${code}\n\n` });
+  const report = new URLSearchParams({ title: `${library.reportTitle} ${code}`, body: `${sharedSetUrl(code)}\n\n` });
   return (
     <>
       <header>
@@ -285,7 +238,7 @@ function Shared({ data, code }: { data: WeaponDataset; code: string }) {
             {library.count(set.items.length)} · {library.updated(new Intl.DateTimeFormat(HTML_LANG[locale], { dateStyle: 'medium' }).format(new Date(set.updated)))}
           </small>
         </div>
-        <CopyLink link={`${location.origin}${itemsPathFor('zh')}?s=${code}`} />
+        <CopyLink link={sharedSetUrl(code)} />
         <a className="b quiet" href={`${REPO_URL}/issues/new?${report}`} target="_blank" rel="noreferrer">{library.report}</a>
       </header>
       <Rows data={data} items={set.items} from={() => ({ name: set.name, href: `?s=${code}`, items: set.items })} />
@@ -308,7 +261,7 @@ function CopyLink({ link }: { link: string }) {
 
 type Editing = { readonly kind: 'share' | 'set'; readonly set: string } | { readonly kind: 'item'; readonly set: string; readonly item: SavedItem } | null;
 
-function Mine({ data, library: { sets, problem, reload } }: { data: WeaponDataset; library: Library }) {
+function Mine({ data, library: { sets, problem } }: { data: WeaponDataset; library: Library }) {
   const { locale, m } = useWords();
   const { library } = m;
   const [editing, setEditing] = useState<Editing>(null);
@@ -326,7 +279,7 @@ function Mine({ data, library: { sets, problem, reload } }: { data: WeaponDatase
           <a className="b good" href={pathFor(locale)}>{library.makeOne}</a>
         </>
       )}
-      {sets.filter((s) => s.pending).map((s) => <Pending key={s.id} set={s} onChange={reload} />)}
+      {sets.filter((s) => s.pending).map((s) => <Pending key={s.id} set={s} />)}
       {named.map((s) => (
         <div key={s.id} className="set">
           <h3><bdi>{s.name}</bdi></h3>
@@ -354,12 +307,12 @@ function Mine({ data, library: { sets, problem, reload } }: { data: WeaponDatase
           />
         </section>
       )}
-      <Editor editing={editing} sets={sets} onClose={() => setEditing(null)} onChange={reload} />
+      <Editor editing={editing} sets={sets} onClose={() => setEditing(null)} />
     </>
   );
 }
 
-function OwnSet({ data, id, library: { sets, problem, reload } }: { data: WeaponDataset; id: string; library: Library }) {
+function OwnSet({ data, id, library: { sets, problem } }: { data: WeaponDataset; id: string; library: Library }) {
   const { locale, m } = useWords();
   const { library } = m;
   const [editing, setEditing] = useState<Editing>(null);
@@ -383,39 +336,33 @@ function OwnSet({ data, id, library: { sets, problem, reload } }: { data: Weapon
         <button className="b" onClick={() => setEditing({ kind: 'set', set: id })}>{library.edit}</button>
         <button className="b good" disabled={set.items.length === 0} onClick={() => setEditing({ kind: 'share', set: id })}>{library.share}</button>
       </header>
-      {set.pending && <Pending set={set} onChange={reload} />}
+      {set.pending && <Pending set={set} />}
       <Rows
         data={data}
         items={set.items}
         from={() => ({ name: set.name, href: `?mine=${id}`, own: id, items: set.items })}
         more={(item) => <span className="acts"><button className="b" onClick={() => setEditing({ kind: 'item', set: id, item })}>{library.edit}</button></span>}
       />
-      <Editor editing={editing} sets={sets} onClose={() => setEditing(null)} onChange={reload} onDeleted={() => location.assign(`${itemsPathFor(locale)}?mine`)} />
+      <Editor editing={editing} sets={sets} onClose={() => setEditing(null)} />
     </>
   );
 }
 
-function Editor({ editing, sets, onClose, onChange, onDeleted = onClose }: {
-  editing: Editing;
-  sets: readonly SavedSet[];
-  onClose: () => void;
-  onChange: () => void;
-  onDeleted?: () => void;
-}) {
+function Editor({ editing, sets, onClose }: { editing: Editing; sets: readonly SavedSet[]; onClose: () => void }) {
   const set = sets.find((s) => s.id === editing?.set);
-  if (editing?.kind === 'item') return <SaveDialog item={editing.item} set={editing.set} from={{ set: editing.set, item: editing.item.id }} onClose={onClose} onChange={onChange} />;
+  if (editing?.kind === 'item') return <SaveDialog item={editing.item} set={editing.set} from={{ set: editing.set, item: editing.item.id }} onClose={onClose} />;
   if (!editing || !set) return null;
-  if (editing.kind === 'share') return <ShareDialog set={set} onClose={onClose} onChange={onChange} />;
-  return <SetDialog set={set} onClose={onClose} onChange={onChange} onDeleted={onDeleted} />;
+  const Edit = editing.kind === 'share' ? ShareDialog : SetDialog;
+  return <Edit set={set} onClose={onClose} />;
 }
 
 /** A change that has not reached the shared copy, for example because the connection failed. */
-function Pending({ set, onChange }: { set: SavedSet; onChange: () => void }) {
+function Pending({ set }: { set: SavedSet }) {
   const { library } = useWords().m;
-  const change = useLibraryChange(onChange);
+  const change = useLibraryChange();
   const stopping = set.deleted || set.visibility === 'me';
   if (change.busy) return <p role="status">{library.working}</p>;
-  if (change.result) return <ChangeProblem change={change} stopping={stopping} />;
+  if (change.sync || change.problem) return <ChangeProblem change={change} stopping={stopping} />;
   return (
     <p className="bad">
       <bdi>{set.name || set.items[0]?.name}</bdi> {stopping ? library.notStopped : library.notShared}{' '}

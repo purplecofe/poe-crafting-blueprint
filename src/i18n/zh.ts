@@ -470,7 +470,6 @@ export const zh = {
     },
     apply: { me: '停止分享', link: '分享給有連結的人', all: '公開到裝備庫' },
     keepsUpdating: '一套裡的裝備會全部分享。之後新增、修改或刪除，拿到連結的人會看到最新的內容。',
-    copySet: '複製連結',
     preview: '看別人會看到的樣子',
     public: '公開',
     mine: '我的',

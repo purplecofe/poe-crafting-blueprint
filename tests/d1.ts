@@ -18,8 +18,10 @@ export function openD1(db = new DatabaseSync(':memory:')) {
     batch: async (statements) => {
       db.exec('BEGIN');
       try {
-        for (const s of statements) await s.run();
+        const done = [];
+        for (const s of statements) done.push(await s.all());
         db.exec('COMMIT');
+        return done;
       } catch (e) {
         db.exec('ROLLBACK');
         throw e;

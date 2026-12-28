@@ -1,4 +1,6 @@
+import { useMemo, useSyncExternalStore } from 'react';
 import type { GearItem } from './gear';
+import { keepInTab, keptInTab } from './planLink';
 
 /** Who can see a set: only this browser, people with the link, or everyone through the search. */
 export type Visibility = 'me' | 'link' | 'all';
@@ -12,7 +14,7 @@ export interface SavedSet {
   readonly name: string;
   readonly items: readonly SavedItem[];
   readonly visibility: Visibility;
-  /** Proves that this browser owns the shared copy. Made once, and kept so that sharing again gives the same link. */
+  /** Proves that this browser owns the shared copy. Made when it is first shared, so before anything is sent, and kept so that sharing again gives the same link. */
   readonly key?: string;
   /** Names the shared copy in its link; known after the first upload. */
   readonly code?: string;
@@ -49,6 +51,40 @@ export function readLibrary(): readonly SavedSet[] {
   throw new LibraryError('unreadable');
 }
 
+const listeners = new Set<() => void>();
+function subscribe(on: () => void) {
+  listeners.add(on);
+  // Another tab saved something.
+  addEventListener('storage', on);
+  return () => {
+    listeners.delete(on);
+    removeEventListener('storage', on);
+  };
+}
+const stored = () => {
+  try {
+    return localStorage.getItem(KEY);
+  } catch {}
+};
+
+export interface Library {
+  readonly sets: readonly SavedSet[];
+  readonly problem: LibraryProblem | null;
+}
+export function loadLibrary(): Library {
+  try {
+    return { sets: readLibrary(), problem: null };
+  } catch (e) {
+    if (e instanceof LibraryError) return { sets: [], problem: e.code };
+    throw e;
+  }
+}
+/** The library as it is now, after a change in this tab or another. */
+export function useLibrary(): Library {
+  const raw = useSyncExternalStore(subscribe, stored);
+  return useMemo(loadLibrary, [raw]);
+}
+
 /** Always starts from what is stored, since another tab may have saved in the meantime. */
 function change(edit: (sets: readonly SavedSet[]) => readonly SavedSet[]): void {
   const next = JSON.stringify(edit(readLibrary()));
@@ -57,10 +93,15 @@ function change(edit: (sets: readonly SavedSet[]) => readonly SavedSet[]): void 
   } catch {
     throw new LibraryError('blocked');
   }
+  for (const on of listeners) on();
 }
 
 const touch = (set: SavedSet): SavedSet => (set.visibility === 'me' && !set.pending ? set : { ...set, pending: true });
-const editSet = (id: string, edit: (set: SavedSet) => SavedSet) => change((sets) => sets.map((s) => (s.id === id ? edit(s) : s)));
+/** Like `saveItem`, every edit answers with the ids of the sets that may have to be sent. */
+function editSet(id: string, edit: (set: SavedSet) => SavedSet | readonly SavedSet[]): readonly string[] {
+  change((sets) => sets.flatMap((s) => (s.id === id ? edit(s) : s)));
+  return [id];
+}
 
 export type Place = { readonly set: string } | { readonly newSet: string } | 'loose';
 
@@ -103,12 +144,11 @@ function without(set: SavedSet, item: string): SavedSet[] {
   return left.pending ? [{ ...left, deleted: true }] : [];
 }
 
-export const removeItem = (set: string, item: string) => change((sets) => sets.flatMap((s) => (s.id === set ? without(s, item) : [s])));
+export const removeItem = (set: string, item: string) => editSet(set, (s) => without(s, item));
 export const renameSet = (id: string, name: string) => editSet(id, (s) => touch({ ...s, name }));
-export const removeSet = (id: string) =>
-  change((sets) => sets.flatMap((s) => (s.id !== id ? [s] : touch(s).pending ? [{ ...s, pending: true, deleted: true }] : [])));
+export const removeSet = (id: string) => editSet(id, (s) => (touch(s).pending ? { ...s, pending: true, deleted: true } : []));
 export const setVisibility = (id: string, visibility: Visibility) =>
-  editSet(id, (s) => (s.visibility === visibility ? s : { ...s, visibility, pending: true }));
+  editSet(id, (s) => (s.visibility === visibility ? s : { ...s, visibility, pending: true, key: s.key ?? crypto.randomUUID().replaceAll('-', '') }));
 
 /** `removed`: the site owner took the set down. */
 export type SyncResult = 'done' | 'removed' | 'failed';
@@ -117,8 +157,6 @@ export type SyncResult = 'done' | 'removed' | 'failed';
 export async function syncSet(id: string): Promise<SyncResult> {
   // One at a time over all tabs, so that an older state cannot arrive after a newer one.
   return navigator.locks.request('library-sync', async (): Promise<SyncResult> => {
-    // Stored before it is sent: if the reply gets lost, the next try still owns what this one uploaded.
-    if (readLibrary().some((s) => s.id === id && s.pending && !s.key)) editSet(id, (s) => ({ ...s, key: crypto.randomUUID().replaceAll('-', '') }));
     const set = readLibrary().find((s) => s.id === id);
     if (!set?.pending) return 'done';
     const share = !set.deleted && set.visibility !== 'me' && set.items.length > 0;
@@ -144,16 +182,13 @@ export async function syncSet(id: string): Promise<SyncResult> {
     }
     if (!reply.ok || (share && !code)) return 'failed';
     const sent = JSON.stringify(set);
-    change((sets) =>
-      sets.flatMap((s): SavedSet[] => {
-        if (s.id !== id) return [s];
-        const known = code ? { ...s, code } : s;
-        // Changed again while this was on its way: that still has to be sent.
-        if (JSON.stringify(s) !== sent) return [known];
-        const { pending: _, ...rest } = known;
-        return s.deleted ? [] : [rest];
-      })
-    );
+    editSet(id, (s) => {
+      const known = code ? { ...s, code } : s;
+      // Changed again while this was on its way: that still has to be sent.
+      if (JSON.stringify(s) !== sent) return known;
+      const { pending: _, ...rest } = known;
+      return s.deleted ? [] : rest;
+    });
     return 'done';
   });
 }
@@ -166,19 +201,5 @@ export interface OpenSet {
   readonly own?: string;
   readonly items: readonly GearItem[];
 }
-const OPEN_KEY = 'set';
-
-export function rememberSet(set: OpenSet | null): void {
-  try {
-    if (set) sessionStorage.setItem(OPEN_KEY, JSON.stringify(set));
-    else sessionStorage.removeItem(OPEN_KEY);
-  } catch {}
-}
-
-export function rememberedSet(): OpenSet | null {
-  try {
-    return JSON.parse(sessionStorage.getItem(OPEN_KEY) ?? 'null') as OpenSet | null;
-  } catch {
-    return null;
-  }
-}
+export const rememberSet = (set: OpenSet | null) => keepInTab('set', JSON.stringify(set));
+export const rememberedSet = () => JSON.parse(keptInTab('set') || 'null') as OpenSet | null;

@@ -1,6 +1,6 @@
 import type { WeaponDataset, ResolvedMod } from '../data/types';
-import { accepted, findHeldById, findOnRare } from './affixes';
-import { readPlan, planToHash, type Plan, type PlanNote } from './planLink';
+import { accepted, findHeldById, findOnRare, kindsFor } from './affixes';
+import { planFromHash, planToHash, type Plan, type PlanNote } from './planLink';
 
 /** Rules for saved items that the page and the server share. */
 export const MAX_NAME = 60;
@@ -26,6 +26,26 @@ export interface GearItem {
   readonly stamp: string;
 }
 
+/** What GET /api/sets answers with. */
+export interface SharedSet {
+  readonly code: string;
+  readonly name: string;
+  readonly updated: string;
+  readonly items: readonly GearItem[];
+}
+export interface SharedItem extends GearItem {
+  readonly set: { readonly code: string; readonly name: string };
+}
+export interface Page<T> {
+  readonly found: readonly T[];
+  readonly next: string | null;
+}
+/** Null for the kind that a request for more of the other leaves out. */
+export interface Found {
+  readonly sets: Page<SharedSet> | null;
+  readonly items: Page<SharedItem> | null;
+}
+
 export interface OpenedPlan {
   readonly plan: Plan;
   readonly note: PlanNote | null;
@@ -36,8 +56,9 @@ export interface OpenedPlan {
 }
 
 export function openPlan(data: WeaponDataset, hash: string): OpenedPlan {
-  const { plan, note, kinds } = readPlan(data, hash);
+  const { plan, note } = planFromHash(data, hash);
   if (!plan.base) return { plan, note, wants: [], stamp: '' };
+  const kinds = kindsFor(data, plan.base.id, plan.ilvl);
   const picked = plan.picks.flatMap((p) => {
     const kind = kinds.find((k) => k.key === p.key);
     return kind ? [{ kind, mod: accepted(kind, p.minReq).slice(-1)[0] }] : [];

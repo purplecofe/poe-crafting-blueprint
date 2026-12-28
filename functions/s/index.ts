@@ -7,7 +7,7 @@ interface Statement {
 /** The part of Cloudflare's D1 binding used here; the full types clash with the DOM lib the app is checked against. */
 export interface Env {
   /** Missing until the database is bound in the Pages settings. */
-  readonly LINKS?: { prepare(sql: string): Statement; batch(statements: Statement[]): Promise<unknown> };
+  readonly LINKS?: { prepare(sql: string): Statement; batch(statements: Statement[]): Promise<{ readonly results: unknown[] }[]> };
 }
 
 const ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
@@ -27,11 +27,19 @@ export async function digest(text: string): Promise<string> {
   return code;
 }
 
-/** POST /s with a plan fragment: answers with its code. */
-export async function onRequestPost({ request, env }: { request: Request; env: Env }): Promise<Response> {
-  if (!env.LINKS) return new Response('Short links are not set up', { status: 503 });
+/** The database, or the refusal for a request that cannot have it. */
+export function databaseFor({ request, env }: { request: Request; env: Env }): NonNullable<Env['LINKS']> | Response {
+  if (!env.LINKS) return new Response('The database is not set up', { status: 503 });
   // The rate limiting rule belongs to the site's own domain, and pages.dev addresses would get around it.
   if (new URL(request.url).hostname.endsWith('.pages.dev')) return new Response('Use the main site', { status: 403 });
+  return env.LINKS;
+}
+
+/** POST /s with a plan fragment: answers with its code. */
+export async function onRequestPost(context: { request: Request; env: Env }): Promise<Response> {
+  const { request } = context;
+  const db = databaseFor(context);
+  if (db instanceof Response) return db;
   if (Number(request.headers.get('content-length')) > MAX_PLAN) return new Response('Plan too long', { status: 413 });
   const plan = await request.text();
   if (plan.length > MAX_PLAN) return new Response('Plan too long', { status: 413 });
@@ -41,8 +49,8 @@ export async function onRequestPost({ request, env }: { request: Request; env: E
   // A code already taken by another plan is left alone; this plan gets a longer one.
   for (let length = MIN_CODE; length <= MAX_CODE; length++) {
     const code = full.slice(0, length);
-    await env.LINKS.prepare('INSERT INTO links (code, plan) VALUES (?, ?) ON CONFLICT (code) DO NOTHING').bind(code, plan).run();
-    if ((await env.LINKS.prepare('SELECT plan FROM links WHERE code = ?').bind(code).first('plan')) === plan) return new Response(code);
+    await db.prepare('INSERT INTO links (code, plan) VALUES (?, ?) ON CONFLICT (code) DO NOTHING').bind(code, plan).run();
+    if ((await db.prepare('SELECT plan FROM links WHERE code = ?').bind(code).first('plan')) === plan) return new Response(code);
   }
   return new Response('No free code', { status: 500 });
 }

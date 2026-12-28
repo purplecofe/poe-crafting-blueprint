@@ -1,21 +1,21 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import { useWords } from '../i18n';
-import { itemsPathFor } from '../i18n/locale';
+import { itemsPathFor, sharedSetUrl } from '../i18n/locale';
 import { cleanName, MAX_ITEMS, MAX_NAME, type GearItem } from './gear';
 import {
-  LibraryError, readLibrary, removeItem, removeSet, renameSet, saveItem, setVisibility, syncSet,
+  LibraryError, loadLibrary, removeItem, removeSet, renameSet, saveItem, setVisibility, syncSet,
   type LibraryProblem, type Place, type SavedSet, type SyncResult, type Visibility,
 } from './library';
 
+const openModal = (dialog: HTMLDialogElement | null) => {
+  if (dialog && !dialog.open) dialog.showModal();
+};
+
 export function Dialog({ title, onClose, children }: { title: ReactNode; onClose: () => void; children: ReactNode }) {
   const { m } = useWords();
-  const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
-  useEffect(() => {
-    if (!ref.current!.open) ref.current!.showModal();
-  }, []);
   return (
-    <dialog ref={ref} aria-labelledby={id} onClose={onClose}>
+    <dialog ref={openModal} aria-labelledby={id} onClose={onClose}>
       <header>
         <h2 id={id}>{title}</h2>
         <button type="button" className="x" aria-label={m.close} title={m.close} onClick={onClose}>✕</button>
@@ -29,46 +29,39 @@ export function Dialog({ title, onClose, children }: { title: ReactNode; onClose
  * Runs a change to the library and then sends it to the shared copies. The two can fail apart from each other:
  * a `problem` means nothing was saved, `failed` that it was saved here but not shared.
  */
-export function useLibraryChange(onChange: () => void) {
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<LibraryProblem | null>(null);
-  const [result, setResult] = useState<{ readonly ids: readonly string[]; readonly sync: SyncResult } | null>(null);
+export function useLibraryChange() {
+  const [state, setState] = useState<{ busy: boolean; ids: readonly string[]; problem?: LibraryProblem; sync?: SyncResult }>({ busy: false, ids: [] });
   /** Answers whether the change is stored in this browser. */
   const run = async (edit: () => readonly string[]): Promise<boolean> => {
-    setBusy(true);
-    setProblem(null);
-    setResult(null);
+    setState({ busy: true, ids: [] });
     try {
       const ids = edit();
-      onChange();
       const syncs: SyncResult[] = [];
       for (const id of ids) syncs.push(await syncSet(id));
-      setResult({ ids, sync: syncs.find((s) => s !== 'done') ?? 'done' });
+      setState({ busy: false, ids, sync: syncs.find((s) => s !== 'done') ?? 'done' });
       return true;
     } catch (e) {
-      if (!(e instanceof LibraryError)) throw e;
-      setProblem(e.code);
+      const known = e instanceof LibraryError;
+      setState({ busy: false, ids: [], ...(known && { problem: e.code }) });
+      if (!known) throw e;
       return false;
-    } finally {
-      setBusy(false);
-      onChange();
     }
   };
-  return { busy, problem, result, run };
+  return { ...state, run };
 }
 type Change = ReturnType<typeof useLibraryChange>;
 
 /** What went wrong with the last change, with a way to send it again. */
 export function ChangeProblem({ change, stopping }: { change: Change; stopping?: boolean }) {
   const { library } = useWords().m;
-  const { problem, result, busy, run } = change;
+  const { problem, ids, sync, busy, run } = change;
   if (problem) return <p role="alert" className="bad">{library.problem[problem]}</p>;
-  if (!result || result.sync === 'done') return null;
-  if (result.sync === 'removed') return <p role="alert" className="bad">{library.takenDown}</p>;
+  if (!sync || sync === 'done') return null;
+  if (sync === 'removed') return <p role="alert" className="bad">{library.takenDown}</p>;
   return (
     <div role="alert">
       <p className="bad">{stopping ? library.notStopped : library.notShared}</p>
-      <button type="button" className="b" disabled={busy} onClick={() => run(() => result.ids)}>{library.retry}</button>
+      <button type="button" className="b" disabled={busy} onClick={() => run(() => ids)}>{library.retry}</button>
     </div>
   );
 }
@@ -77,26 +70,19 @@ const LOOSE = 'loose';
 const NEW = 'new';
 
 /** Saves a plan under a name, or with `from` renames, moves or deletes one that is saved already. */
-export function SaveDialog({ item, set, from, onClose, onChange = () => {} }: {
+export function SaveDialog({ item, set, from, onClose }: {
   item: GearItem;
   /** Id of the set chosen at first. */
   set?: string;
   from?: { readonly set: string; readonly item: string };
   onClose: () => void;
-  onChange?: () => void;
 }) {
   const { locale, m } = useWords();
   const { library } = m;
-  const change = useLibraryChange(onChange);
-  const [saved] = useState((): { sets: readonly SavedSet[]; problem: LibraryProblem | null } => {
-    try {
-      return { sets: readLibrary().filter((s) => !s.deleted), problem: null };
-    } catch (e) {
-      if (e instanceof LibraryError) return { sets: [], problem: e.code };
-      throw e;
-    }
-  });
-  const named = saved.sets.filter((s) => s.name);
+  const change = useLibraryChange();
+  // As it was when this opened: afterwards the item itself would count as one with the same name.
+  const [saved] = useState(loadLibrary);
+  const named = saved.sets.filter((s) => s.name && !s.deleted);
   const [name, setName] = useState(item.name);
   const [choice, setChoice] = useState(named.some((s) => s.id === set) ? set! : LOOSE);
   const [setNameText, setSetName] = useState('');
@@ -105,7 +91,7 @@ export function SaveDialog({ item, set, from, onClose, onChange = () => {} }: {
   const newSet = cleanName(setNameText);
   const target =
     choice === LOOSE
-      ? saved.sets.find((s) => !s.name && s.id === from?.set)
+      ? saved.sets.find((s) => !s.name && !s.deleted && s.id === from?.set)
       : named.find((s) => (choice === NEW ? s.name === newSet : s.id === choice));
   const others = target?.items.filter((i) => i.id !== from?.item) ?? [];
   const replaces = others.some((i) => i.name === finalName);
@@ -119,7 +105,7 @@ export function SaveDialog({ item, set, from, onClose, onChange = () => {} }: {
     void change.run(() => saveItem({ ...item, name: finalName }, place, from));
   };
 
-  if (change.result?.sync === 'done') {
+  if (change.sync === 'done') {
     return (
       <Dialog title={library.saved} onClose={onClose}>
         <p><bdi>{finalName}</bdi></p>
@@ -158,7 +144,7 @@ export function SaveDialog({ item, set, from, onClose, onChange = () => {} }: {
         {saved.problem && !change.problem && <p className="bad">{library.problem[saved.problem]}</p>}
         <ChangeProblem change={change} />
         <div className="line">
-          {from && <DeleteButton busy={change.busy} onDelete={() => change.run(() => { removeItem(from.set, from.item); return [from.set]; }).then((ok) => ok && onClose())} />}
+          {from && <DeleteButton busy={change.busy} onDelete={() => change.run(() => removeItem(from.set, from.item)).then((ok) => ok && onClose())} />}
           <button className="b good" disabled={!ready}>
             {change.busy ? library.working : target && target.visibility !== 'me' ? library.saveAndShare : library.save}
           </button>
@@ -179,9 +165,9 @@ function DeleteButton({ busy, onDelete }: { busy: boolean; onDelete: () => void 
   );
 }
 
-export function SetDialog({ set, onClose, onChange, onDeleted }: { set: SavedSet; onClose: () => void; onChange: () => void; onDeleted: () => void }) {
-  const { library } = useWords().m;
-  const change = useLibraryChange(onChange);
+export function SetDialog({ set, onClose }: { set: SavedSet; onClose: () => void }) {
+  const { locale, m: { library } } = useWords();
+  const change = useLibraryChange();
   const [name, setName] = useState(set.name);
   const finalName = cleanName(name);
   return (
@@ -189,7 +175,7 @@ export function SetDialog({ set, onClose, onChange, onDeleted }: { set: SavedSet
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (finalName) void change.run(() => { renameSet(set.id, finalName); return [set.id]; });
+          if (finalName) void change.run(() => renameSet(set.id, finalName));
         }}
       >
         <label>
@@ -197,9 +183,9 @@ export function SetDialog({ set, onClose, onChange, onDeleted }: { set: SavedSet
           <input autoFocus required maxLength={MAX_NAME} value={name} onChange={(e) => setName(e.target.value)} />
         </label>
         <ChangeProblem change={change} />
-        {change.result?.sync === 'done' && <p role="status">{library.saved}</p>}
+        {change.sync === 'done' && <p role="status">{library.saved}</p>}
         <div className="line">
-          <DeleteButton busy={change.busy} onDelete={() => change.run(() => { removeSet(set.id); return [set.id]; }).then((ok) => ok && onDeleted())} />
+          <DeleteButton busy={change.busy} onDelete={() => change.run(() => removeSet(set.id)).then((ok) => ok && location.assign(`${itemsPathFor(locale)}?mine`))} />
           <button className="b good" disabled={!finalName || change.busy}>{change.busy ? library.working : library.save}</button>
         </div>
       </form>
@@ -207,15 +193,14 @@ export function SetDialog({ set, onClose, onChange, onDeleted }: { set: SavedSet
   );
 }
 
-export function ShareDialog({ set, onClose, onChange }: { set: SavedSet; onClose: () => void; onChange: () => void }) {
+export function ShareDialog({ set, onClose }: { set: SavedSet; onClose: () => void }) {
   const { locale, m } = useWords();
   const { library } = m;
-  const change = useLibraryChange(onChange);
+  const change = useLibraryChange();
   const [choice, setChoice] = useState<Visibility>(set.visibility);
   const [copied, setCopied] = useState(false);
   const live = set.visibility !== 'me' && !set.pending && set.code;
-  // Without the language path, the link opens in the language of whoever receives it.
-  const link = `${location.origin}${itemsPathFor('zh')}?s=${set.code}`;
+  const link = sharedSetUrl(set.code!);
   return (
     <Dialog title={<bdi>{library.shareTitle(set.name || set.items[0].name)}</bdi>} onClose={onClose}>
       <fieldset className="who">
@@ -229,7 +214,7 @@ export function ShareDialog({ set, onClose, onChange }: { set: SavedSet; onClose
       {set.name && choice !== 'me' && <p className="note">{library.keepsUpdating}</p>}
       <ChangeProblem change={change} stopping={set.visibility === 'me'} />
       {choice !== set.visibility && (
-        <button type="button" className="b good" disabled={change.busy} onClick={() => change.run(() => { setVisibility(set.id, choice); return [set.id]; })}>
+        <button type="button" className="b good" disabled={change.busy} onClick={() => change.run(() => setVisibility(set.id, choice))}>
           {change.busy ? library.working : library.apply[choice]}
         </button>
       )}
@@ -237,11 +222,11 @@ export function ShareDialog({ set, onClose, onChange }: { set: SavedSet; onClose
       {choice === set.visibility && live && (
         <>
           {/* Always on screen, in case the browser does not allow copying. */}
-          <input readOnly aria-label={library.copySet} value={link} onFocus={(e) => e.target.select()} />
+          <input readOnly aria-label={m.copyLink} value={link} onFocus={(e) => e.target.select()} />
           <div className="line">
             <a className="b" href={`${itemsPathFor(locale)}?s=${set.code}`}>{library.preview}</a>
             <button type="button" className="b good" onClick={() => navigator.clipboard.writeText(link).then(() => setCopied(true), () => {})}>
-              {copied ? m.copied : library.copySet}
+              {copied ? m.copied : m.copyLink}
             </button>
           </div>
         </>

@@ -10,12 +10,11 @@ small { display: block; font-weight: 400; font-size: 14px; color: #b8b5ae; }
 /* `topBar` in ui/canvas.ts must match this height. */
 #top { position: fixed; inset: 0 0 auto; z-index: 1; height: 48px; display: flex; align-items: center; gap: 16px; padding: 0 12px; background: #050505; font-size: 15px; }
 #top .site { display: flex; align-items: center; gap: 6px; font-weight: 900; font-size: 17px; white-space: nowrap; min-width: 0; }
-#top .site img { width: 36px; height: 36px; flex: none; }
+#top :is(.site img, .logo) { width: 36px; height: 36px; flex: none; }
 #top .site span { overflow: hidden; text-overflow: ellipsis; }
 #top .acts :is(button, .btn) { padding: 6px 12px; min-height: 40px; border-radius: 10px; white-space: nowrap; }
 #top .acts :is(button:not(:disabled), .btn):hover { background: #2a2a2c; }
 #top button:disabled { color: #8b8983; }
-#top .logo { width: 36px; height: 36px; flex: none; }
 .tabs { display: flex; gap: 2px; padding: 3px; border-radius: 12px; background: #1d1e20; flex: none; }
 .tabs :is(a, button) { display: flex; align-items: center; min-height: 36px; padding: 4px 16px; border-radius: 9px; color: #b8b5ae; text-decoration: none; white-space: nowrap; }
 .tabs [aria-current=page] { background: #e6e4de; color: #111; }
@@ -53,8 +52,7 @@ small { display: block; font-weight: 400; font-size: 14px; color: #b8b5ae; }
 
 dialog { margin: auto; width: min(460px, calc(100vw - 16px)); max-height: calc(100dvh - 32px); padding: 18px; border: 1px solid #55565a; border-radius: 16px; background: #050505; color: inherit; box-shadow: 0 20px 60px #000d; }
 dialog::backdrop { background: #000a; }
-dialog, dialog form { gap: 14px; }
-dialog[open], dialog form { display: grid; }
+dialog[open], dialog form { display: grid; gap: 14px; }
 dialog header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 dialog h2 { font-size: 20px; min-width: 0; overflow-wrap: anywhere; }
 dialog label { display: grid; gap: 4px; font-size: 15px; }

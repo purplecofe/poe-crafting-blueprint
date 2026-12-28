@@ -82,7 +82,9 @@ export function readings(raw: string): readonly Query[] {
   const full = read(true);
   // "Lightning Spear" is a skill as well as a spear, so try without a class. Last, only the words we know.
   const known = { cls: full.cls, words: full.words.filter((w) => w.length > 1) };
-  return [full, read(false), ...(known.cls || known.words.length ? [known] : [])];
+  // A reading equal to an earlier one would find nothing again.
+  const shorter = known.words.length < full.words.length && (known.cls || known.words.length);
+  return [full, ...(full.cls ? [read(false)] : []), ...(shorter ? [known] : [])];
 }
 
 /** Words to look for in the name of a set. */

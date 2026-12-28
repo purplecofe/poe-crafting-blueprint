@@ -9,6 +9,9 @@ const STORAGE_KEY = 'locale';
 export const pathFor = (locale: Locale) => (locale === 'en' ? EN_PATH : '/');
 export const faqPathFor = (locale: Locale) => `${pathFor(locale)}faq/`;
 export const itemsPathFor = (locale: Locale) => `${pathFor(locale)}items/`;
+/** Without the language path, a link opens in the language of whoever receives it. */
+export const sharedSetUrl = (code: string) => `${location.origin}${itemsPathFor('zh')}?s=${code}`;
+export const REPO_URL = 'https://github.com/purplecofe/poe-crafting-blueprint';
 
 export interface Visit {
   readonly saved: string | null;

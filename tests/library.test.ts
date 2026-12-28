@@ -58,8 +58,8 @@ describe('shared sets', () => {
     const plans = [BOW, BOW_2, RARE_BOW, AMULET];
     const code = await codeIn(await put(share({ visibility: 'link', items: plans.map((p, i) => item(`n${i}`, p)) })));
     expect(code).toMatch(/^\w{16}$/);
-    const set = (await (await get(`s=${code}`)).json()) as { name: string; listed: boolean; items: { plan: string; stamp: string }[] };
-    expect(set).toMatchObject({ name: '閃電箭 銳眼', listed: false });
+    const set = (await (await get(`s=${code}`)).json()) as { name: string; items: { plan: string; stamp: string }[] };
+    expect(set).toMatchObject({ name: '閃電箭 銳眼' });
     expect(set.items.map((i) => i.plan)).toEqual(plans);
     for (const i of set.items) expect(staleness(openPlan(dataset, i.plan), i)).toBeNull();
     expect((await get('s=0000000000000000')).status).toBe(404);

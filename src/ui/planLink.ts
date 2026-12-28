@@ -1,4 +1,3 @@
-import { resolveWeaponPool } from '../data/loader';
 import {
   ALL_MECHANISMS_ENABLED,
   canStartFromMagic,
@@ -8,10 +7,10 @@ import {
   profileOfBase,
   type CurrencyTier,
   type MechanismId,
+  type ResolvedMod,
   type WeaponBase,
   type WeaponDataset,
 } from '../data/types';
-import { DEFAULT_COMMUNITY_OVERLAY } from '../data/weightOverlay';
 import {
   CURRENCY_GROUP_ORDER,
   CURRENCY_ITEMS_BY_GROUP,
@@ -20,7 +19,7 @@ import {
   offSetFromGoal,
   type CurrencyGroupId,
 } from '../rules/mechanicsRegistry';
-import { accepted, buildKinds, canTarget, clashWith, findHeldById, fitRare, type AffixKind, type MagicPlan, type ModSource, type Pick, type RarePlan } from './affixes';
+import { accepted, kindsFor, canTarget, clashWith, findHeldById, fitRare, type AffixKind, type MagicPlan, type ModSource, type Pick, type RarePlan } from './affixes';
 import type { ItemLock, ItemRejection } from './itemText';
 
 /** Everything the player chose; enough to solve the same route again. */
@@ -100,22 +99,23 @@ export function planToHash(plan: Plan, kinds: readonly AffixKind[]): string {
   return `#${q.toString().replace(/%2F/g, '/').replace(/%2C/g, ',').replace(/%3A/g, ':').replace(/%2B/g, '+')}`;
 }
 
-const RETURN_KEY = 'plan';
-
-/** Keep the plan's fragment while the player reads the FAQ in the same tab. Storage throws when site data is blocked. */
-export function rememberPlan(hash: string): void {
+/** Kept while this tab is open. Storage throws when site data is blocked. */
+export function keepInTab(key: string, value: string): void {
   try {
-    sessionStorage.setItem(RETURN_KEY, hash);
+    sessionStorage.setItem(key, value);
   } catch {}
 }
-
-export function rememberedPlan(): string {
+export function keptInTab(key: string): string {
   try {
-    return sessionStorage.getItem(RETURN_KEY) ?? '';
+    return sessionStorage.getItem(key) ?? '';
   } catch {
     return '';
   }
 }
+
+/** Keep the plan's fragment while the player reads another page in the same tab. */
+export const rememberPlan = (hash: string) => keepInTab('plan', hash);
+export const rememberedPlan = () => keptInTab('plan');
 
 /** What a paste did, or why the plan is not what the player asked for. */
 export type PlanNote =
@@ -128,22 +128,15 @@ export type PlanNote =
 
 /** Links are hand-editable and outlive data syncs, so anything that no longer fits is dropped with a note. */
 export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; note: PlanNote | null } {
-  const { plan, note } = readPlan(data, hash);
-  return { plan, note };
-}
-
-/** Also returns the kinds it looked up, which cost half the time of reading a plan. */
-export function readPlan(data: WeaponDataset, hash: string): { plan: Plan; note: PlanNote | null; kinds: readonly AffixKind[] } {
   const q = new URLSearchParams(hash.replace(/^#/, ''));
   const baseId = q.get('base');
-  if (!baseId) return { plan: DEFAULT_PLAN, note: null, kinds: [] };
+  if (!baseId) return { plan: DEFAULT_PLAN, note: null };
   const base = data.bases.find((b) => b.id === ID_PREFIX + baseId);
-  if (!base) return { plan: DEFAULT_PLAN, note: { code: 'baseGone' }, kinds: [] };
+  if (!base) return { plan: DEFAULT_PLAN, note: { code: 'baseGone' } };
 
   const level = Number(q.get('ilvl') ?? DEFAULT_PLAN.ilvl);
   const ilvl = Number.isInteger(level) && level >= 1 && level <= MAX_ITEM_LEVEL ? level : DEFAULT_PLAN.ilvl;
-  const pool = resolveWeaponPool(data, base.id, ilvl, DEFAULT_COMMUNITY_OVERLAY);
-  const kinds = buildKinds(pool);
+  const kinds = kindsFor(data, base.id, ilvl);
   const profile = profileOfBase(base);
   let rare: RarePlan | null = null;
   let rareLost = 0;
@@ -176,9 +169,10 @@ export function readPlan(data: WeaponDataset, hash: string): { plan: Plan; note:
     const rawIds = rawBlue.split(',').filter(Boolean);
     const canHold = canStartFromMagic(profile);
     const room = { ...profile.magicLimits };
-    const keptMods: typeof pool.prefixes[number][] = [];
+    const rollable = kinds.flatMap((k) => (k.source === 'roll' ? k.tiers : []));
+    const keptMods: ResolvedMod[] = [];
     for (const rawId of rawIds) {
-      const mod = canHold ? (pool.prefixes.find((m) => m.id === rawId) ?? pool.suffixes.find((m) => m.id === rawId)) : undefined;
+      const mod = canHold ? rollable.find((m) => m.id === rawId) : undefined;
       if (!mod || room[mod.side] <= 0 || keptMods.some((existing) => modsShareGroup(existing, mod))) {
         magicLost++;
         continue;
@@ -215,6 +209,5 @@ export function readPlan(data: WeaponDataset, hash: string): { plan: Plan; note:
       ...(rare ? { rare } : {}),
     },
     note: lost ? { code: 'affixesLost', count: lost } : null,
-    kinds,
   };
 }

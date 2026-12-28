@@ -22,8 +22,8 @@ import {
 } from './data/types';
 import { DEFAULT_COMMUNITY_OVERLAY } from './data/weightOverlay';
 import type { ErrorDetail } from './errors';
-import { LocaleProvider, useWords, WORDS } from './i18n';
-import { faqPathFor, HTML_LANG, initialLocale, pathFor, saveLocale, type Locale } from './i18n/locale';
+import { LocaleProvider, usePageLocale, useWords } from './i18n';
+import { faqPathFor, pathFor, type Locale } from './i18n/locale';
 import {
   abyssBoneToggleId,
   CURRENCY_GROUP_ORDER,
@@ -1151,8 +1151,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
 }
 
 export function App() {
-  const [locale, setLocale] = useState(initialLocale);
-  const { m } = WORDS[locale];
+  const [locale, setLocale] = usePageLocale((m) => m.title);
   /** A new `id` remounts the planner, which then reads its plan from the address bar. */
   const [session, setSession] = useState<{ id: number; canUndo: boolean; note: PlanNote | null }>({ id: 0, canUndo: false, note: null });
 
@@ -1171,11 +1170,6 @@ export function App() {
     setSession((s) => ({ id: s.id + 1, canUndo: changed || s.canUndo, note }));
   }, []);
 
-  useEffect(() => {
-    document.documentElement.lang = HTML_LANG[locale];
-    document.title = m.title;
-  }, [locale, m]);
-
   return (
     <LocaleProvider value={locale}>
       <WithDataset>
@@ -1186,10 +1180,7 @@ export function App() {
             canUndo={session.canUndo}
             importNote={session.note}
             onGo={go}
-            onLocale={(next) => {
-              saveLocale(next);
-              setLocale(next);
-            }}
+            onLocale={setLocale}
           />
         )}
       </WithDataset>

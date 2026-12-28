@@ -11,6 +11,7 @@ import { CURRENCY_ITEMS_BY_GROUP, CURRENCY_TOGGLES } from '../src/rules/mechanic
 import type { ResolvedGoalContext } from '../src/rules/transitionEngine';
 import { STEP_IDS, actionMaterials, extractRouteMap, type OutcomeText, type RouteMaterial, type RouteSlot } from '../src/solver/routeMap';
 import { clashWith, defaultMinReq, kindsFor, matchesSearch, toTarget, type AffixKind } from '../src/ui/affixes';
+import { pageHtml } from '../src/pages';
 import { dataset, solveGoal } from './fixtures';
 
 const CJK = /[\p{Script=Han}\u3000-\u303f]/u;
@@ -241,7 +242,7 @@ describe('choosing a language', () => {
     for (const locale of LOCALES) {
       const { m } = WORDS[locale];
       for (const [path, title, page] of [[pathFor(locale), m.title, ''], [faqPathFor(locale), m.faq.title, 'faq/'], [itemsPathFor(locale), m.library.title, 'items/']]) {
-        const html = fs.readFileSync(`.${path}index.html`, 'utf8');
+        const html = pageHtml(`${path}index.html`) ?? fs.readFileSync(`.${path}index.html`, 'utf8');
         expect(html).toContain(`<title>${title}</title>`);
         for (const url of [
           `rel="canonical" href="https://poeblueprint.com${path}"`,
@@ -253,8 +254,8 @@ describe('choosing a language', () => {
         expect(sitemap).toContain(`<loc>https://poeblueprint.com${path}</loc>`);
         if (locale === 'en') expect(html).not.toMatch(CJK);
       }
-      expect(fs.readFileSync(`.${faqPathFor(locale)}index.html`, 'utf8')).toContain(`name="description" content="${m.faq.description}"`);
-      expect(fs.readFileSync(`.${itemsPathFor(locale)}index.html`, 'utf8')).toContain(`name="description" content="${m.library.description}"`);
+      expect(pageHtml(`${faqPathFor(locale)}index.html`)).toContain(`name="description" content="${m.faq.description}"`);
+      expect(pageHtml(`${itemsPathFor(locale)}index.html`)).toContain(`name="description" content="${m.library.description}"`);
     }
   });
 
