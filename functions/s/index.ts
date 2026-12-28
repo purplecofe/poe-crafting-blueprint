@@ -1,24 +1,26 @@
+interface Statement {
+  bind(...values: (string | number)[]): Statement;
+  run(): Promise<unknown>;
+  first<T>(column: string): Promise<T | null>;
+  all<T>(): Promise<{ readonly results: T[] }>;
+}
 /** The part of Cloudflare's D1 binding used here; the full types clash with the DOM lib the app is checked against. */
 export interface Env {
   /** Missing until the database is bound in the Pages settings. */
-  readonly LINKS?: {
-    prepare(sql: string): {
-      bind(...values: string[]): { run(): Promise<unknown>; first<T>(column: string): Promise<T | null> };
-    };
-  };
+  readonly LINKS?: { prepare(sql: string): Statement; batch(statements: Statement[]): Promise<unknown> };
 }
 
 const ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 const MIN_CODE = 7;
 const MAX_CODE = 40;
 /** The longest of 1,200 sampled plans was about 410 characters. */
-const MAX_PLAN = 1024;
+export const MAX_PLAN = 1024;
 /** What `planToHash` writes, without the `#`. Only this is stored, so a short link cannot lead to another site. */
-const PLAN = /^base=[\w/%]+&ilvl=\d{1,3}(&(mods|off|orb|blue|rare)=[\w/,:%+.-]*)*$/;
+export const PLAN = /^base=[\w/%]+&ilvl=\d{1,3}(&(mods|off|orb|blue|rare)=[\w/,:%+.-]*)*$/;
 
-/** Base-62 SHA-256: the same plan always gets the same code. */
-async function digest(plan: string): Promise<string> {
-  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(plan)));
+/** Base-62 SHA-256: the same text always gets the same code. */
+export async function digest(text: string): Promise<string> {
+  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
   let n = bytes.reduce((sum, b) => sum * 256n + BigInt(b), 0n);
   let code = '';
   for (; code.length < MAX_CODE; n /= 62n) code += ALPHABET[Number(n % 62n)];

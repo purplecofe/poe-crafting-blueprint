@@ -6,7 +6,7 @@ import type { FaqItem, FaqPart, FaqTable } from '../i18n/zh';
 import { rememberedPlan } from './planLink';
 import { LanguageButton } from './topbar';
 
-const REPO_URL = 'https://github.com/purplecofe/poe-crafting-blueprint';
+export const REPO_URL = 'https://github.com/purplecofe/poe-crafting-blueprint';
 const LINKS = {
   issues: { href: `${REPO_URL}/issues`, name: 'GitHub Issues' },
   source: { href: REPO_URL, name: 'GitHub' },

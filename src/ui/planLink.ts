@@ -128,11 +128,17 @@ export type PlanNote =
 
 /** Links are hand-editable and outlive data syncs, so anything that no longer fits is dropped with a note. */
 export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; note: PlanNote | null } {
+  const { plan, note } = readPlan(data, hash);
+  return { plan, note };
+}
+
+/** Also returns the kinds it looked up, which cost half the time of reading a plan. */
+export function readPlan(data: WeaponDataset, hash: string): { plan: Plan; note: PlanNote | null; kinds: readonly AffixKind[] } {
   const q = new URLSearchParams(hash.replace(/^#/, ''));
   const baseId = q.get('base');
-  if (!baseId) return { plan: DEFAULT_PLAN, note: null };
+  if (!baseId) return { plan: DEFAULT_PLAN, note: null, kinds: [] };
   const base = data.bases.find((b) => b.id === ID_PREFIX + baseId);
-  if (!base) return { plan: DEFAULT_PLAN, note: { code: 'baseGone' } };
+  if (!base) return { plan: DEFAULT_PLAN, note: { code: 'baseGone' }, kinds: [] };
 
   const level = Number(q.get('ilvl') ?? DEFAULT_PLAN.ilvl);
   const ilvl = Number.isInteger(level) && level >= 1 && level <= MAX_ITEM_LEVEL ? level : DEFAULT_PLAN.ilvl;
@@ -209,5 +215,6 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
       ...(rare ? { rare } : {}),
     },
     note: lost ? { code: 'affixesLost', count: lost } : null,
+    kinds,
   };
 }

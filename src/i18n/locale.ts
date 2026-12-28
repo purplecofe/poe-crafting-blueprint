@@ -8,6 +8,7 @@ const STORAGE_KEY = 'locale';
 /** Each language has its own static page, so crawlers and link previews get the right one without running scripts. */
 export const pathFor = (locale: Locale) => (locale === 'en' ? EN_PATH : '/');
 export const faqPathFor = (locale: Locale) => `${pathFor(locale)}faq/`;
+export const itemsPathFor = (locale: Locale) => `${pathFor(locale)}items/`;
 
 export interface Visit {
   readonly saved: string | null;

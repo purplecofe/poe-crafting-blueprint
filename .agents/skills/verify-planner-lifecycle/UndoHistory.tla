@@ -5,6 +5,7 @@ EXTENDS Naturals, Sequences
 \*   - Planner: the 300 ms effect that writes link with history.replaceState
 \*   - App go(): "Start over" and a pasted item, which push a history entry and remount Planner
 \*   - Planner undo() (history.back()) and the popstate listener, which remounts Planner on location.hash
+\*   - links to another plan in the page: the items of the opened set (OpenedSet in src/ui/opened.tsx)
 
 Plans == {"none", "A", "B"}
 MaxEntries == 3
@@ -103,6 +104,21 @@ BrowserGoesBack ==
        ELSE UNCHANGED <<plan, restored>>
   /\ UNCHANGED <<hist, left, ignored>>
 
+\* The browser adds an entry for the link and fires popstate in the same task, so no timer runs in between, and
+\* the remount drops an edit that was not written yet. A link to the hash already in the address changes nothing here.
+OpenLink ==
+  /\ travel = "none"
+  /\ at > 0
+  /\ at < MaxEntries
+  /\ \E p \in Plans \ {"none", hist[at]} :
+       /\ plan' = p
+       /\ hist' = Append(SubSeq(hist, 1, at), p)
+       /\ left' = Append(SubSeq(left, 1, at), p)
+  /\ at' = at + 1
+  /\ canUndo' = FALSE
+  /\ urlTimer' = TRUE
+  /\ UNCHANGED <<travel, restored, ignored>>
+
 LeftSite ==
   /\ at = 0
   /\ UNCHANGED vars
@@ -113,6 +129,7 @@ Next ==
   \/ GoToPlan
   \/ PressUndo
   \/ BrowserGoesBack
+  \/ OpenLink
   \/ LeftSite
 
 Spec == Init /\ [][Next]_vars

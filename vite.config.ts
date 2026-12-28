@@ -35,11 +35,11 @@ const statusScreens: Plugin = {
   }),
 };
 
-/** The planner needs the data before it can draw. Without this the download waits until the scripts have run. */
+/** The planner and the item library need the data before they can draw. Without this the download waits until the scripts have run. */
 const preloadData: Plugin = {
   name: 'preload-data',
   transformIndexHtml: (_, { path }) =>
-    path === '/index.html' || path === '/en/index.html'
+    /^\/(en\/)?(items\/)?index\.html$/.test(path)
       ? [{ tag: 'link', attrs: { rel: 'preload', as: 'fetch', crossorigin: true, href: dataUrl }, injectTo: 'head' }]
       : [],
 };
@@ -74,7 +74,7 @@ export default defineConfig({
   },
   build: {
     target: 'es2022',
-    // The planner and the FAQ each have one static page per language. Cloudflare Pages serves 404.html for unknown paths.
-    rollupOptions: { input: ['index.html', 'en/index.html', 'faq/index.html', 'en/faq/index.html', '404.html'] },
+    // The planner, the item library and the FAQ each have one static page per language. Cloudflare Pages serves 404.html for unknown paths.
+    rollupOptions: { input: ['index.html', 'en/index.html', 'items/index.html', 'en/items/index.html', 'faq/index.html', 'en/faq/index.html', '404.html'] },
   },
 });

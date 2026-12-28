@@ -47,12 +47,12 @@ const checkCanvas = (name, runs) =>
 const site = await serve(dist);
 
 // Alone, because a busy computer makes a fast load slow.
-for (const path of ['/', '/en/', '/faq/']) {
+for (const path of ['/', '/en/', '/faq/', '/items/']) {
   const { cold, warm } = await loads(site.url + path, 'fast', path === '/' ? 10 : 3);
   for (const [cache, runs] of Object.entries({ cold, warm })) {
     const shown = runs.filter((r) => r.blueprint.frames || r.blueprint.ticks);
     check(`${path} fast network, ${cache} cache: the blueprint is in no frame (app at ${range(runs.map((r) => r.app))})`, !shown.length, `it showed in ${shown.length} of ${runs.length} loads, for ${range(shown.map((r) => r.blueprint.ms))}`);
-    if (path !== '/faq/') checkCanvas(`${path} fast network, ${cache} cache`, runs);
+    if (path === '/' || path === '/en/') checkCanvas(`${path} fast network, ${cache} cache`, runs);
   }
 }
 

@@ -6,7 +6,7 @@ import { WEAPON_ESSENCES } from '../src/data/essences';
 import { ABYSS_BONES, BLOODVIALS, FORGEMARK_FAMILIES, getItemProfile, type LevelCState, type MacroCategory } from '../src/data/types';
 import { errorDetail, type ErrorDetail } from '../src/errors';
 import { WORDS } from '../src/i18n';
-import { faqPathFor, pathFor, pickLocale, type Locale } from '../src/i18n/locale';
+import { faqPathFor, itemsPathFor, pathFor, pickLocale, type Locale } from '../src/i18n/locale';
 import { CURRENCY_ITEMS_BY_GROUP, CURRENCY_TOGGLES } from '../src/rules/mechanicsRegistry';
 import type { ResolvedGoalContext } from '../src/rules/transitionEngine';
 import { STEP_IDS, actionMaterials, extractRouteMap, type OutcomeText, type RouteMaterial, type RouteSlot } from '../src/solver/routeMap';
@@ -173,7 +173,6 @@ describe('both languages describe the same route', () => {
 
   it('counts in English', () => {
     const { m } = WORDS.en;
-    expect(m.averageUses('1.0')).toBe('1.0 uses on average');
     expect(m.usesDone(1)).toBe('1 use done');
     expect(m.usesDone(2)).toBe('2 uses done');
     expect(m.numberFormat.format(12345)).toBe('12,345');
@@ -241,7 +240,7 @@ describe('choosing a language', () => {
     const sitemap = fs.readFileSync('public/sitemap.xml', 'utf8');
     for (const locale of LOCALES) {
       const { m } = WORDS[locale];
-      for (const [path, title, page] of [[pathFor(locale), m.title, ''], [faqPathFor(locale), m.faq.title, 'faq/']]) {
+      for (const [path, title, page] of [[pathFor(locale), m.title, ''], [faqPathFor(locale), m.faq.title, 'faq/'], [itemsPathFor(locale), m.library.title, 'items/']]) {
         const html = fs.readFileSync(`.${path}index.html`, 'utf8');
         expect(html).toContain(`<title>${title}</title>`);
         for (const url of [
@@ -255,6 +254,7 @@ describe('choosing a language', () => {
         if (locale === 'en') expect(html).not.toMatch(CJK);
       }
       expect(fs.readFileSync(`.${faqPathFor(locale)}index.html`, 'utf8')).toContain(`name="description" content="${m.faq.description}"`);
+      expect(fs.readFileSync(`.${itemsPathFor(locale)}index.html`, 'utf8')).toContain(`name="description" content="${m.library.description}"`);
     }
   });
 

@@ -19,8 +19,9 @@ An interactive **Path of Exile 2** crafting route planner powered by an in-brows
 - **Interactive Route Mind Map**: Visualizes every crafting state, branching outcome, hit probability, expected steps, and an aggregated currency shopping list. Automatically adapts to a scrolling outline on mobile viewports (`<= 760px`).
 - **Follow-Along Mode**: Click through outcomes as you craft in-game to track your current state along the optimal policy.
 - **Shareable Plan Links**: Encodes your base, item level, target affixes, and method limits in the URL hash for bookmarking. **Copy link** turns it into a short link, or copies the full link if the service is unavailable.
+- **Saved Items and Builds**: Name an item, file it under a build, and keep it in your browser. A build can be shared as a whole, by link or with everyone; **Items** (`/items/`, `/en/items/`) searches the public ones by build, item, modifier or class. Items a game update has changed are marked before you open them.
 - **Help and FAQ Page**: `/faq/` and `/en/faq/` explain the planner, its accuracy, and what is not supported yet.
-- **Client-Side Solver**: Runs entirely in the browser via a Web Worker — no accounts or API keys required. The only server code creates and opens short links.
+- **Client-Side Solver**: Runs entirely in the browser via a Web Worker — no accounts or API keys required. Server code only handles short links and the builds players choose to share.
 
 ## How It Works
 
@@ -71,17 +72,22 @@ npm run sync-data
 
 ## Deployment
 
-The app is a static SPA for **Cloudflare Pages** (or any static host, without short links):
+The app is a static SPA for **Cloudflare Pages** (or any static host, without short links and shared builds):
 
 - **Build command**: `npm run build`
 - **Build output directory**: `dist`
 - **Node version**: `22` (configured in `.node-version`)
 - **Headers & caching**: configured in `public/_headers`
-- **Short links** (optional; without them, **Copy link** copies the full link): `functions/s/` runs as Pages Functions with a D1 database.
+- **Short links and shared builds** (optional; without them, **Copy link** copies the full link and items can only be saved in the browser): `functions/` runs as Pages Functions with a D1 database.
   1. `npx wrangler d1 create poe-short-links`
-  2. `npx wrangler d1 execute poe-short-links --remote --file functions/schema.sql`
+  2. `npx wrangler d1 execute poe-short-links --remote --file functions/schema.sql`. Run it again before deploying a version that changes the file; it only adds what is missing and leaves existing links alone.
   3. In the Pages project, add a D1 binding named `LINKS` under **Settings > Bindings**, then redeploy.
-  4. On your own domain, add a WAF rate limiting rule for `http.request.uri.path in {"/s" "/s/"}`, so that nobody can use up the daily write quota. `*.pages.dev` addresses have no such rule, so they create no short links and copy the full link.
+  4. On your own domain, add a WAF rate limiting rule for `http.request.uri.path in {"/s" "/s/" "/api/sets" "/api/sets/"}`, for example 20 requests per 10 seconds per IP, so that nobody can use up the daily D1 quota, which short links and shared builds use together. The Free plan has one such rule, so edit the existing one if it only covers `/s`. Searching sends up to 3 requests a second while someone types. `*.pages.dev` addresses have no such rule, so they create no short links and share nothing.
+  5. To take down a shared build, find the code after `?s=` in the reported link and run the following. Its owner cannot publish it again under that link.
+
+     ```bash
+     npx wrangler d1 execute poe-short-links --remote --command "DELETE FROM items WHERE set_id = (SELECT id FROM sets WHERE code = '<code>'); UPDATE sets SET visibility = 'removed', name = '', search = '' WHERE code = '<code>';"
+     ```
 
 GitHub Actions (`.github/workflows/ci.yml`) runs `typecheck`, `test`, and `build` automatically on pushes and pull requests.
 

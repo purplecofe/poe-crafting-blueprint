@@ -20,7 +20,8 @@
 - **使用說明與常見問題**：`/faq/` 與 `/en/faq/` 說明操作方式、數字的準確度，以及還沒支援的功能。
 - **跟著做模式（Follow-Along）**：實際在遊戲中點裝時，可直接點擊對應結果追蹤目前所處的步驟與最佳下一步。
 - **可分享的計畫連結**：底材、物等、目標詞綴與機制限制都會即時同步到網址 `#` 片段中，可直接收藏；「複製連結」會換成短網址，服務無法使用時則複製完整連結。
-- **純前端運算**：所有計算都在瀏覽器的 Web Worker 內完成，不需要帳號或 API 金鑰。伺服器端程式只負責建立與開啟短網址。
+- **儲存裝備與流派**：替裝備取名、歸到某個流派，存在自己的瀏覽器。整套可以用連結分享，也可以公開；**裝備庫**（`/items/`、`/en/items/`）能用流派、裝備名稱、詞綴或類別搜尋別人公開的裝備。改版後失效或有變的裝備，打開前就會標明。
+- **純前端運算**：所有計算都在瀏覽器的 Web Worker 內完成，不需要帳號或 API 金鑰。伺服器端程式只處理短網址，以及玩家主動分享的裝備。
 
 ## 運作原理
 
@@ -71,17 +72,22 @@ npm run sync-data
 
 ## 部署方式
 
-本專案為純靜態單頁應用（SPA），可直接部署至 **Cloudflare Pages**，或任意靜態網站託管平台（沒有短網址）：
+本專案為純靜態單頁應用（SPA），可直接部署至 **Cloudflare Pages**，或任意靜態網站託管平台（沒有短網址，也不能分享整套）：
 
 - **Build command**：`npm run build`
 - **Build output directory**：`dist`
 - **Node 版本**：`22`（已設定於 `.node-version`）
 - **快取與安全標頭**：已設定於 `public/_headers`
-- **短網址**（選用；沒有設定時，「複製連結」會複製完整連結）：`functions/s/` 以 Pages Functions 執行，資料存在 D1。
+- **短網址與分享**（選用；沒有設定時，「複製連結」會複製完整連結，裝備只能存在瀏覽器）：`functions/` 以 Pages Functions 執行，資料存在 D1。
   1. `npx wrangler d1 create poe-short-links`
-  2. `npx wrangler d1 execute poe-short-links --remote --file functions/schema.sql`
+  2. `npx wrangler d1 execute poe-short-links --remote --file functions/schema.sql`。之後的版本若改了這個檔案，部署前要再執行一次；它只會補上缺少的資料表，不會動到既有的短網址。
   3. 在 Pages 專案的 **Settings > Bindings** 新增 D1 binding，名稱為 `LINKS`，然後重新部署。
-  4. 在自己的網域新增 WAF rate limiting rule，條件為 `http.request.uri.path in {"/s" "/s/"}`，避免有人用光每日寫入額度。`*.pages.dev` 無法套用這條規則，所以不會建立短網址，只會複製完整連結。
+  4. 在自己的網域新增 WAF rate limiting rule，條件為 `http.request.uri.path in {"/s" "/s/" "/api/sets" "/api/sets/"}`，例如每個 IP 10 秒 20 次，避免有人用光 D1 的每日額度；短網址與分享共用這份額度。免費方案只有一條規則，如果現有的只涵蓋 `/s`，請直接修改它。玩家打字搜尋時，每秒最多送出約 3 個請求。`*.pages.dev` 無法套用這條規則，所以不會建立短網址，也不能分享。
+  5. 要下架別人分享的內容時，從回報的連結取出 `?s=` 後面的代碼，執行下面的指令。原作者無法再用同一個連結公開。
+
+     ```bash
+     npx wrangler d1 execute poe-short-links --remote --command "DELETE FROM items WHERE set_id = (SELECT id FROM sets WHERE code = '<代碼>'); UPDATE sets SET visibility = 'removed', name = '', search = '' WHERE code = '<代碼>';"
+     ```
 
 GitHub Actions（`.github/workflows/ci.yml`）會在每次 push 與 Pull Request 時自動執行 `typecheck`、`test` 與 `build`。
 
