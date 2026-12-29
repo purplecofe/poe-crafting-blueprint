@@ -5,7 +5,7 @@ import { useWords, type Messages } from '../i18n';
 import type { ModName, TargetName } from '../i18n/zh';
 import { getEssenceNameZh, type EssenceTier } from '../rules/mechanicsRegistry';
 import type { RouteOutcome, RouteSituation, RouteStep } from '../solver/routeMap';
-import { accepted, defaultMinReq, essenceFor, matchesSearch, rollChance, SOURCES_OF, type AffixKind, type ModSource, type Pick } from './affixes';
+import { accepted, defaultMinReq, essenceFor, lineCount, matchesSearch, rollChance, SOURCES_OF, type AffixKind, type ModSource, type Pick } from './affixes';
 
 export const pct = (p: number) => {
   const v = p * 100;
@@ -144,7 +144,7 @@ export function AffixPicker({ kinds, side, chosen, blocked, itemClass, disabledE
           return (
             <li key={k.key}>
               <button disabled={!!why} onClick={() => onAdd(k)} title={textOf(k.tiers[0])}>
-                <span className="nm">{k.label[locale]}</span>
+                <span className="nm">{k.label[locale]}{lineCount(k) > 1 && <small>{m.oneModifier(lineCount(k))}</small>}</span>
                 {why && <small>{why}</small>}
                 {!why && ess && <Img path={getEssenceIconPath(ess.name)} alt={m.canUseEssence(nameOf(essence(ess.name)))} />}
                 {!why && k.source === 'roll' && <em>{pct(chance)}</em>}
@@ -247,6 +247,7 @@ export function HeldAffixPicker({ kinds, side, title, targets, blocked, onPick, 
                 <li key={k.key}>
                   <button disabled={!!why} onClick={() => onPick(k)} title={textOf(k.tiers[0])}>
                     {k.label[locale]}
+                    {lineCount(k) > 1 && <small>{m.oneModifier(lineCount(k))}</small>}
                     {(why || k.source !== 'roll') && <small>{why ?? m.sources[k.source]}</small>}
                   </button>
                 </li>

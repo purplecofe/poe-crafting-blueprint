@@ -282,6 +282,8 @@ export const zh = {
   remove: (affix: string) => `移除${affix}`,
   lowestTier: '最低接受階級',
   atLeast: (affix: string) => `最低 ${affix}`,
+  /** For a modifier the game prints on several lines. */
+  oneModifier: (lines: number) => `這是同一條詞，遊戲裡分成 ${lines} 行`,
   sideFull: (side: AffixSide) => `${SIDE[side]}已滿`,
   sameGroup: (other: string) => `和「${other}」不能並存`,
   oneAbyss: '一件只能有一條深淵詞',
@@ -333,6 +335,7 @@ export const zh = {
   askHeldMod: (side: AffixSide) => `這件藍裝的${SIDE[side]}是？`,
   startFrom: '起手裝備',
   startFresh: (baseRarity: 0 | 1): string => (baseRarity === 1 ? '藍裝' : '白裝或藍裝'),
+  haveRare: '手上是黃裝，先點「黃裝」。',
   heldHintRare: '把這件黃裝現有的詞全部填上，再勾選要留的。',
   rareOnlyBase: '這個底子只有黃裝，做壞了沒有底子可以換，所以只列不會做壞的做法。',
   askHeldRare: (side: AffixSide) => `這件黃裝的${SIDE[side]}是？`,
@@ -454,6 +457,11 @@ export const zh = {
           '可以。直接貼上，或選底子後點「黃裝」，把現有的詞全部填上，並標出哪條是破裂、深淵或工藝詞。接著勾選要留的詞，預設都不留，再選想加上的詞。',
           '做法會比較從這件做和從新底子重做各要幾手，不值得留就會直接說。有些底子只有黃裝，做壞了沒得換，這時只會列出不會做壞的做法。',
           '畫面會先給出估計的手數，再用模擬校正，通常幾秒到一分鐘。'
+        ),
+        lines: faq(
+          '為什麼找不到單獨的「護甲值」和「閃避值」？',
+          '遊戲裡一條詞可能分成好幾行。護甲與閃避的混合底子上，「+護甲值」和「+閃避值」是同一條前綴，清單裡寫成「護甲值 + 閃避值」。這種詞都會標出是同一條。',
+          '想知道自己裝備上哪幾行是同一條，用 Ctrl+Alt+C 複製，每條詞都有自己的標題。'
         ),
         limits: faq(
           '不想用某些通貨怎麼辦？',
