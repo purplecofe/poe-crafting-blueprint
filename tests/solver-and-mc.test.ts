@@ -667,6 +667,6 @@ describe('Warping Runes and 7-mod (3P+4S) crafting: 50,000-trial concrete MC bac
       expect(mc.missingPolicyHits).toBe(0);
       expect(mc.timeoutCount).toBe(0);
       expect(Math.abs(mc.gapPct)).toBeLessThan(3);
-    }, 60000);
+    });
   }
 });
