@@ -164,6 +164,7 @@ input::placeholder { color: #aaa8a2; opacity: 1; }
 .affixes em { font-style: normal; color: #f5b91e; font-variant-numeric: tabular-nums; }
 .affixes li button:disabled .nm { color: #8b8984; }
 .affixes li small { font-size: 13px; max-width: 46%; }
+.affixes li .nm small { max-width: none; }
 .affixes p { margin-top: 10px; font-weight: 400; font-size: 14px; color: #b8b5ae; }
 .picked { width: 360px; padding-right: 48px; background: #0c2c40; }
 :is(.picked, .held) .x { position: absolute; right: 6px; top: 6px; width: 36px; height: 36px; text-align: center; border-radius: 9px; }

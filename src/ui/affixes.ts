@@ -81,6 +81,9 @@ function nameZh(textZh: string): string {
     .join(' + ');
 }
 
+/** Lines the game prints for one modifier; "+# to Armour" and "+# to Evasion Rating" can be a single prefix. */
+export const lineCount = (kind: AffixKind) => kind.tiers[0].text.split(' / ').length;
+
 /** The format the trade site uses: "#% increased Attack Speed". */
 const nameEn = (text: string) => text.replace(/\(?\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?\)?/g, '#').replaceAll(' / ', ', ');
 

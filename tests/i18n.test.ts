@@ -10,7 +10,7 @@ import { faqPathFor, pathFor, pickLocale, type Locale } from '../src/i18n/locale
 import { CURRENCY_ITEMS_BY_GROUP, CURRENCY_TOGGLES } from '../src/rules/mechanicsRegistry';
 import type { ResolvedGoalContext } from '../src/rules/transitionEngine';
 import { STEP_IDS, actionMaterials, extractRouteMap, type OutcomeText, type RouteMaterial, type RouteSlot } from '../src/solver/routeMap';
-import { clashWith, defaultMinReq, kindsFor, matchesSearch, toTarget, type AffixKind } from '../src/ui/affixes';
+import { clashWith, defaultMinReq, kindsFor, lineCount, matchesSearch, toTarget, type AffixKind } from '../src/ui/affixes';
 import { dataset, solveGoal } from './fixtures';
 
 const CJK = /[\p{Script=Han}\u3000-\u303f]/u;
@@ -326,4 +326,15 @@ it('leaves no Chinese wording outside the catalog and the game data', () => {
     visit(source);
   }
   expect(found).toEqual([]);
+});
+
+it('counts the lines the game prints for one modifier', () => {
+  const base = dataset.bases.find((b) => b.name === 'Vagabond Armour')!;
+  const lines = Object.fromEntries(kindsOf(base.id).filter((k) => k.source === 'roll' && k.side === 'P').map((k) => [k.label.en, lineCount(k)]));
+  expect(lines).toMatchObject({
+    '+# to Armour, +# to Evasion Rating': 2,
+    '#% increased Armour and Evasion': 1,
+    '#% increased Armour and Evasion, +# to Armour, +# to Evasion Rating': 3,
+  });
+  expect(lines).not.toHaveProperty('+# to Armour');
 });

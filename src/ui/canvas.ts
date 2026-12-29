@@ -140,7 +140,7 @@ export function useCanvas(narrow: boolean) {
     [narrow]
   );
 
-  /** Nudge the camera just enough to show `el` with the node it hangs from. */
+  /** Nudge the camera just enough to show `el` with the node it hangs from, and the top of the hero if both fit. */
   const reveal = useCallback(
     (el: Element | null, instant = false) => {
       if (!el || narrow) return;
@@ -148,7 +148,11 @@ export function useCanvas(narrow: boolean) {
       const c = cam.current;
       const z = Math.min(c.z, (innerWidth - 40) / (b.w + 250));
       const left = Math.max(20, c.x + b.l * c.z);
-      const top = Math.min(Math.max(TOP_BAR + 20, c.y + b.t * c.z), Math.max(TOP_BAR + 20, innerHeight - bottomBar() - 10 - b.h * z));
+      const lowest = Math.max(TOP_BAR + 20, innerHeight - bottomBar() - 10 - b.h * z);
+      let top = Math.min(Math.max(TOP_BAR + 20, c.y + b.t * c.z), lowest);
+      // A long panel pushes the hero under the top bar, where its starting item cannot be clicked.
+      const hero = world.current!.querySelector('#hero');
+      if (hero) top = Math.min(Math.max(top, TOP_BAR + 20 + (b.t - box(hero).t) * z), lowest);
       const x = Math.min(left, innerWidth - 20 - (b.w + 250) * z) - b.l * z;
       const y = top - b.t * z;
       if (Math.abs(x - c.x) + Math.abs(y - c.y) < 1 && z === c.z) return;

@@ -254,6 +254,7 @@ export const en: Messages = {
   remove: (affix) => `Remove ${affix}`,
   lowestTier: 'Lowest tier to accept',
   atLeast: (affix) => `At least ${affix}`,
+  oneModifier: (lines) => `One modifier, shown on ${lines} lines in game`,
   sideFull: (side) => `No open ${SIDE[side]}`,
   sameGroup: (other) => `Cannot be combined with ${other}`,
   oneAbyss: 'Only one desecrated modifier per item',
@@ -305,6 +306,7 @@ export const en: Messages = {
   askHeldMod: (side) => `Which ${SIDE[side]} does it have?`,
   startFrom: 'Starting item',
   startFresh: (baseRarity) => (baseRarity === 1 ? 'Magic' : 'Normal or Magic'),
+  haveRare: 'Have a Rare item? Choose "Rare" first.',
   heldHintRare: 'Fill in every modifier on this Rare item, then tick the ones to keep.',
   rareOnlyBase: 'This base is always Rare. A ruined one cannot be replaced, so only routes that cannot ruin it are shown.',
   askHeldRare: (side) => `Which ${SIDE[side]} does this Rare item have?`,
@@ -427,6 +429,11 @@ export const en: Messages = {
           'Yes. Paste it, or pick its base and choose "Rare", then fill in every modifier and mark which is fractured, desecrated or crafted. Tick the ones to keep (none are ticked at first) and pick what to add.',
           'The planner compares working on it with starting over from a fresh base, and says so when the item is not worth keeping. Some bases are always Rare. A ruined one cannot be replaced, so only routes that cannot ruin it are shown.',
           'An estimate shows first, then a simulation sharpens the count, usually within a few seconds to a minute.'
+        ),
+        lines: faq(
+          'Why can I not find "+# to Armour" and "+# to Evasion Rating" separately?',
+          'One modifier can show as several lines in game. On a base with both Armour and Evasion, the two are a single prefix, listed as "+# to Armour, +# to Evasion Rating". The list says so under every modifier like this.',
+          'To see which lines belong together on your own item, copy it with Ctrl+Alt+C: each modifier gets its own header.'
         ),
         limits: faq(
           'What if I do not want to use some currency?',

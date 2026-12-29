@@ -905,6 +905,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                         <div className="tools" role="group" aria-label={m.startFrom}>
                           <button className="chip" aria-pressed={!rare} onClick={() => rare && startFresh()}>{m.startFresh(profile.minRarity)}</button>
                           <button className="chip" aria-pressed={!!rare} onClick={() => rare || startRare()}>{m.rarity[2]}</button>
+                          {!rare && <small>{m.haveRare}</small>}
                         </div>
                       )}
                     {(rare || canStartMagic) && (
