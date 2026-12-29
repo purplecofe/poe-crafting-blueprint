@@ -1339,4 +1339,47 @@ describe('Omen of Greater Exaltation (B3) and per-currency toggles', () => {
       other: fire,
     });
   });
+
+  it('uses generic tier descriptions for flexible pool kinds', () => {
+    const resKinds = kindsFor(dataset, 'Metadata/Items/Armours/BodyArmours/FourBodyDex10Endgame', 82);
+    const anyRes = resKinds.find((k) => k.pool?.id === 'any_res')!;
+    expect(anyRes.tiers.length).toBeGreaterThan(0);
+    for (const t of anyRes.tiers) {
+      expect(t.text).toContain('Elemental Resistance');
+      expect(t.text).not.toContain('Fire');
+      expect(t.textZh).toContain('元素抗性');
+      expect(t.textZh).not.toContain('火焰');
+    }
+
+    const amuletKinds = kindsFor(dataset, 'Metadata/Items/Amulets/FourAmulet8', 82);
+    const anyAttr3 = amuletKinds.find((k) => k.pool?.id === 'any_attr')!;
+    expect(anyAttr3.tiers.length).toBeGreaterThan(0);
+    for (const t of anyAttr3.tiers) {
+      expect(t.text).toContain('Attribute');
+      expect(t.text).not.toContain('Strength');
+      expect(t.textZh).toContain('屬性');
+      expect(t.textZh).not.toContain('力量');
+    }
+
+    const strDexKinds = kindsFor(dataset, 'Metadata/Items/Armours/Gloves/FourGlovesStrDex4Endgame', 82);
+    const anyAttrStrDex = strDexKinds.find((k) => k.pool?.id === 'any_attr')!;
+    expect(anyAttrStrDex.tiers.length).toBeGreaterThan(0);
+    for (const t of anyAttrStrDex.tiers) {
+      expect(t.text).toContain('Str/Dex');
+      expect(t.text).not.toMatch(/\b(Strength|Dexterity|Intelligence)\b/);
+      expect(t.textZh).toContain('力量/敏捷');
+      expect(t.textZh).not.toMatch(/點(力量|敏捷|智慧)$/);
+    }
+
+    const dexIntBase = dataset.bases.find((b) => b.defenceArchetype === 'dex_int')!;
+    const dexIntKinds = kindsFor(dataset, dexIntBase.id, 82);
+    const anyAttrDexInt = dexIntKinds.find((k) => k.pool?.id === 'any_attr')!;
+    expect(anyAttrDexInt.tiers.length).toBeGreaterThan(0);
+    for (const t of anyAttrDexInt.tiers) {
+      expect(t.text).toContain('Dex/Int');
+      expect(t.text).not.toMatch(/\b(Strength|Dexterity|Intelligence)\b/);
+      expect(t.textZh).toContain('敏捷/智慧');
+      expect(t.textZh).not.toMatch(/點(力量|敏捷|智慧)$/);
+    }
+  });
 });
