@@ -1,4 +1,5 @@
 import { expectedPoolSymEssenceCost } from '../data/prices';
+import { hoursOf } from '../data/effort';
 import { getPoolCounts } from '../data/pools';
 import type { CostModel } from '../data/types';
 import { AppError } from '../errors';
@@ -8,9 +9,12 @@ import { actionMaterials } from './routeMap';
 
 export type ActionCostFn = (stateId: number, actionIdx: number) => number;
 
+/** Whether the action takes a fresh base, which is paid for here rather than when the old one is thrown away. */
+const takesBase = (s: number, name: string) => s === 0 && /^NEW_(MAGIC_)?BASE/.test(name);
+
 /**
- * Per-(state, action) consumable cost function excluding base item cost.
- * Warping Runes are charged once per fresh base at state 0's start action (all orb tiers of
+ * Money per (state, action): consumables, plus `basePrice` for a fresh base.
+ * The base and its Warping Runes are charged at state 0's start action (all orb tiers of
  * `NEW_BASE_TRANSMUTE` plus `NEW_MAGIC_BASE`), so white starts pay on entry and every restart,
  * while Magic/Rare starts only pay when restarting.
  */
@@ -18,7 +22,7 @@ export function buildActionCostFn(graph: MdpGraph, costModel?: CostModel): Actio
   if (!costModel || costModel.mode === 'steps') {
     return (s, a) => (graph.actionsByState[s][a].isRestart ? 0 : 1);
   }
-  const { prices } = costModel;
+  const { prices, basePrice = 0 } = costModel;
   const { ctx } = graph;
   const requirePrice = (name: string): number => {
     const p = prices[name];
@@ -27,7 +31,7 @@ export function buildActionCostFn(graph: MdpGraph, costModel?: CostModel): Actio
     }
     return p;
   };
-  const runeCost = ctx.pool.runes.reduce((sum, r) => sum + requirePrice(r.name), 0);
+  const freshCost = ctx.pool.runes.reduce((sum, r) => sum + requirePrice(r.name), basePrice);
 
   const cache: Float64Array[] = new Array(graph.numStates);
   for (let s = 0; s < graph.numStates; s++) {
@@ -41,7 +45,7 @@ export function buildActionCostFn(graph: MdpGraph, costModel?: CostModel): Actio
         continue;
       }
       if (act.name === 'NEW_MAGIC_BASE') {
-        row[a] = s === 0 ? runeCost : 0;
+        row[a] = takesBase(s, act.name) ? freshCost : 0;
         continue;
       }
       const parsed = parseAction(act.name);
@@ -56,12 +60,20 @@ export function buildActionCostFn(graph: MdpGraph, costModel?: CostModel): Actio
           sum += requirePrice(m.name);
         }
       }
-      if (s === 0 && parsed.baseKey === 'NEW_BASE_TRANSMUTE') {
-        sum += runeCost;
-      }
+      if (takesBase(s, act.name)) sum += freshCost;
       row[a] = sum;
     }
     cache[s] = row;
   }
   return (s, a) => cache[s][a];
+}
+
+/** What cost mode minimizes: `money` plus the player's time. */
+export function withTime(graph: MdpGraph, money: ActionCostFn, { timeValue = 0 }: CostModel): ActionCostFn {
+  const use = timeValue * hoursOf(1, 0);
+  const base = timeValue * hoursOf(0, 1);
+  return (s, a) => {
+    const { isRestart, name } = graph.actionsByState[s][a];
+    return isRestart ? 0 : money(s, a) + use + (takesBase(s, name) ? base : 0);
+  };
 }

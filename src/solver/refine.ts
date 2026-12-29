@@ -40,7 +40,7 @@ export function refineSteps(graph: MdpGraph, sol: SolverSolution, opts: RefineOp
   const isCost = sol.mode === 'cost';
   const errorTarget = isCost ? COST_REFINE_ERROR : REFINE_ERROR;
   const minTrials = isCost ? COST_MIN_TRIALS : MIN_TRIALS;
-  const values = isCost ? sol.V : sol.stepV;
+  const values = isCost ? sol.costV : sol.stepV;
   const until = performance.now() + budgetMs;
   let batch = 0;
   const run = (trials: number) =>

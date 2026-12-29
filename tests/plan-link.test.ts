@@ -44,10 +44,18 @@ describe('plan links', () => {
     expect(hash).not.toContain('mode=');
     expect(planFromHash(data, hash)).toEqual({ plan, note: null });
 
-    const costPlan: Plan = { ...plan, mode: 'cost' };
-    const costHash = planToHash(costPlan, kinds);
-    expect(costHash).toContain('mode=cost');
-    expect(planFromHash(data, costHash)).toEqual({ plan: costPlan, note: null });
+    // Links from when `cost` was the only priced mode open in the one that replaced it.
+    for (const [mode, code] of [['thrifty', 'thrifty'], ['balanced', 'cost'], ['fast', 'fast']] as const) {
+      const costPlan: Plan = { ...plan, mode, basePrice: 2.5 };
+      const costHash = planToHash(costPlan, kinds);
+      expect(costHash).toContain(`mode=${code}&baseprice=2.5`);
+      expect(planFromHash(data, costHash)).toEqual({ plan: costPlan, note: null });
+    }
+    expect(planToHash({ ...plan, mode: 'balanced', basePrice: 1 }, kinds)).not.toContain('baseprice');
+    expect(planToHash({ ...plan, mode: 'steps', basePrice: 2.5 }, kinds)).toBe(hash);
+    for (const bad of ['-1', 'x', '', 'Infinity']) {
+      expect(planFromHash(data, `${hash}&mode=cost&baseprice=${bad}`).plan).toEqual({ ...plan, mode: 'balanced' });
+    }
   });
 
   it('round-trips individual disabled currencies and compact inverted essence groups', () => {

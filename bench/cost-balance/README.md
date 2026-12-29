@@ -1,11 +1,11 @@
 # Cost balance experiment
 
-Cost mode charges market prices only, so white bases and the player's time are free and the solver spends them
+Cost mode first charged market prices only, so white bases and the player's time were free and the solver spent them
 without limit: `phys_bow_4` averages 72 Divine but 46,599 actions and 45,583 bases. This folder compares fixes.
-Nothing in the app uses it.
+The app now uses the recommended one (`src/data/effort.ts`), and `tests/balanced-routes.test.ts` guards it.
 
 - `run.ts`: the experiment, with the app's own solver and the independent Monte Carlo.
-- `prices.json`: the poe.ninja snapshot used (2026-12-29).
+- `prices.json`: the poe.ninja snapshot used (2026-12-29). The test above reads it too.
 - `results.json`: what each policy spends on nine goals. `hours` assumes 5 s per action and 20 s per white base.
   Both are assumptions; no measured source was found.
 
@@ -21,7 +21,7 @@ node /tmp/cost-balance.mjs phys_bow_4 prices.json out.json # about 1 to 8 minute
 | `phys_bow_4` | Divine | Actions | Bases |
 |---|---:|---:|---:|
 | Fewest actions | 880 | 156 | 20 |
-| Money only (today) | 72 | 46,599 | 45,583 |
+| Money only (before) | 72 | 46,599 | 45,583 |
 | A: time costs 10 Divine per hour | 283 | 1,297 | 1,045 |
 | **A: time costs 30 Divine per hour** | **410** | **447** | **155** |
 | B: least time within +50% of the cheapest | 101 | 21,900 | 20,838 |

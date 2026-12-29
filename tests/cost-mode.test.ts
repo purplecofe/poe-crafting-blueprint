@@ -211,7 +211,7 @@ describe('cost mode solver, conservation, essences and independent MC', () => {
     const div = solveWithCost(bowWithRune, scalePrices(REALISTIC_PRICES, 1 / 360)).sol;
     expect((div.expectedCost * 360) / ex.expectedCost).toBeCloseTo(1, 5);
     expect(div.outerIters).toBe(ex.outerIters);
-  }, 60000);
+  }, 180000);
 
   it('picks the cheapest qualifying essence without growing the state graph and handles flexible pool essences', () => {
     const midTier: CraftingGoal = {

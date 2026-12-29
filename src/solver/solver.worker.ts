@@ -4,12 +4,12 @@ import { resolveWeaponPool } from '../data/loader';
 import { AppError, errorDetail, type ErrorDetail } from '../errors';
 import type { CraftingGoal, ResolvedWeaponPool, SpawnWeightOverlay, WeaponDataset } from '../data/types';
 import { FORGET_AFTER, resolveGoalContext, type ResolvedGoalContext } from '../rules/transitionEngine';
-import { buildActionCostFn } from './actionCost';
-import { solveMdp, type SolverSolution } from './howardSolver';
+import type { SolverSolution } from './howardSolver';
 import { buildMdpGraph, type MdpGraph } from './mdpGraph';
 import { runConcreteMonteCarlo, type MonteCarloReport } from './monteCarlo';
 import { refineSteps, type RefinedCount } from './refine';
-import { extractRouteMap, type RouteMap } from './routeMap';
+import type { RouteMap } from './routeMap';
+import { solveRoute } from './solveRoute';
 import { extractPolicyGraph, type PolicyGraphModel } from './policyGraphExtractor';
 
 export type WorkerRequest =
@@ -93,17 +93,14 @@ function essencesMatch(a: ResolvedGoalContext, b: ResolvedGoalContext): boolean 
   return true;
 }
 
-function solveAndPost(graph: MdpGraph, goal: CraftingGoal, warmPolicy?: Int32Array) {
-  const mode = goal.costModel?.mode ?? 'steps';
-  const costOf = buildActionCostFn(graph, goal.costModel);
-  const sol = solveMdp(graph, { restartPenalty: goal.restartPenalty, costOf, mode, warmPolicy });
+function solveAndPost(graph: MdpGraph, warmPolicy?: Int32Array) {
+  const { sol, route } = solveRoute(graph, warmPolicy);
   const model = extractPolicyGraph(graph, sol, null);
 
   lastCtx = graph.ctx;
   lastGraph = graph;
   lastSol = sol;
 
-  const route = extractRouteMap(graph, sol, graph.startId, costOf);
   const response: WorkerResponse = { type: 'SOLVED', model, route };
   self.postMessage(response);
   try {
@@ -125,7 +122,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
       if (!graph.isGoal.includes(1)) {
         throw new AppError({ code: graph.ctx.rareStart && !graph.ctx.canRestart ? 'noSafeRoute' : 'unreachable' });
       }
-      solveAndPost(graph, msg.goal);
+      solveAndPost(graph);
       return;
     }
 
@@ -143,7 +140,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
       if (!graph.isGoal.includes(1)) {
         throw new AppError({ code: graph.ctx.rareStart && !graph.ctx.canRestart ? 'noSafeRoute' : 'unreachable' });
       }
-      solveAndPost(graph, msg.goal, reused ? lastSol.policy : undefined);
+      solveAndPost(graph, reused ? lastSol.policy : undefined);
       return;
     }
 

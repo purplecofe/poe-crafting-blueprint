@@ -17,7 +17,7 @@ import {
 import { DES_PLAIN_TARGET, desJunkOf, FRAC_DEAD, fracJunkOf, getStateCountsC, type ResolvedGoalContext } from '../rules/transitionEngine';
 import type { ActionCostFn } from './actionCost';
 import type { SolverSolution } from './howardSolver';
-import type { MdpGraph } from './mdpGraph';
+import type { CompiledAction, MdpGraph } from './mdpGraph';
 
 /*
  * Turns a solved policy into "you have this → do this → if you get X, do Y" branches.
@@ -138,13 +138,19 @@ export interface RouteStep {
 export interface MagicRouteInfo {
   /** Infinity when there is no fresh base to start over with. */
   readonly freshSteps: number;
-  /** Whether a fresh base takes fewer uses, so the item is not worth working on. */
+  /** Money from a fresh base: 0 in steps mode, Infinity when there is none. */
+  readonly freshCost: number;
+  /** What the route minimizes, from a fresh base: uses, or money and time together. */
+  readonly freshTotal: number;
+  /** Whether a fresh base is the better start, so the item is not worth working on. */
   readonly discardFirst: boolean;
 }
 
 export interface RareRouteInfo extends MagicRouteInfo {
   /** Uses when the item is worked on for at least one more step, whatever `discardFirst` says. */
   readonly keepSteps: number;
+  readonly keepCost: number;
+  readonly keepTotal: number;
 }
 
 export interface RouteMap {
@@ -157,6 +163,7 @@ export interface RouteMap {
   /** Minimum non-unique rarity of the base item (0 = white base, 1 = Magic base). */
   readonly baseRarity: 0 | 1;
   readonly expectedSteps: number;
+  /** Money, fresh bases included; 0 in steps mode. */
   readonly expectedCost: number;
   readonly startSituationId: string | null;
   readonly restartSituationId: string | null;
@@ -721,10 +728,14 @@ export function extractRouteMap(
   graph: MdpGraph,
   sol: SolverSolution,
   startId = graph.startId,
-  costOf?: ActionCostFn
+  costOf?: ActionCostFn,
+  /** The part of `costOf` that is money, when it also counts time. */
+  moneyOf = costOf
 ): RouteMap {
   const { ctx } = graph;
-  const valV = sol.mode === 'cost' ? sol.V : sol.stepV;
+  const isCost = sol.mode === 'cost';
+  const valV = isCost ? sol.costV : sol.stepV;
+  const totalV = isCost ? sol.V : sol.stepV;
   const actionOf = (s: number) => graph.actionsByState[s][sol.policy[s]];
 
   const totalVisits = new Float64Array(graph.numStates);
@@ -747,7 +758,7 @@ export function extractRouteMap(
       totalTime[s] = occB.time[s] + whiteBases * (occW.time[s] + timeOffset * occW.visits[s]);
     }
     bases = whiteBases;
-    start = { freshSteps: valV[0], discardFirst };
+    start = { freshSteps: sol.stepV[0], freshCost: isCost ? sol.costV[0] : 0, freshTotal: totalV[0], discardFirst };
   } else {
     const occ = occupancyFrom(graph, sol, 0);
     const ownItem = (ctx.rareStart ?? ctx.magicStart) !== null;
@@ -757,7 +768,7 @@ export function extractRouteMap(
       totalVisits[s] = occ.visits[s] * items;
       totalTime[s] = occ.time[s] * items;
     }
-    start = ownItem ? { freshSteps: Infinity, discardFirst: false } : null;
+    start = ownItem ? { freshSteps: Infinity, freshCost: Infinity, freshTotal: Infinity, discardFirst: false } : null;
   }
 
   // One situation = items that look alike to the player and share the best action.
@@ -877,13 +888,23 @@ export function extractRouteMap(
     steps.set(d.stepId, step);
   }
 
-  const keepSteps = () =>
-    Math.min(
-      ...graph.actionsByState[startId]
-        .map((a, idx) => ({ a, idx }))
-        .filter(({ a }) => !a.isRestart)
-        .map(({ a, idx }) => a.targets.reduce((sum, t, i) => sum + a.probs[i] * valV[t], costOf ? costOf(startId, idx) : 1))
-    );
+  /** The best action that keeps the item, and what following the route after it takes. */
+  const keep = () => {
+    const after = (a: CompiledAction, values: Float64Array, own: number) =>
+      a.targets.reduce((sum, t, i) => sum + a.probs[i] * values[t], own);
+    let best = { keepSteps: Infinity, keepCost: Infinity, keepTotal: Infinity };
+    graph.actionsByState[startId].forEach((a, idx) => {
+      if (a.isRestart) return;
+      const keepTotal = after(a, totalV, costOf ? costOf(startId, idx) : 1);
+      if (keepTotal >= best.keepTotal) return;
+      best = {
+        keepSteps: after(a, sol.stepV, 1),
+        keepCost: isCost && moneyOf ? after(a, sol.costV, moneyOf(startId, idx)) : 0,
+        keepTotal,
+      };
+    });
+    return best;
+  };
   const startSituationId = situationOf.get(startId) ?? situationOf.get(0) ?? null;
   const restartSituationId = situationOf.get(0) ?? null;
   const startStepId = startSituationId ? drafts.get(startSituationId)!.stepId : null;
@@ -921,12 +942,12 @@ export function extractRouteMap(
     bases,
     ...(runes.length > 0 ? { runes } : {}),
     baseRarity: ctx.profile.minRarity,
-    expectedSteps: sol.mode === 'steps' ? valV[startId] : 0,
-    expectedCost: sol.mode === 'cost' ? valV[startId] : 0,
+    expectedSteps: sol.stepV[startId],
+    expectedCost: isCost ? sol.costV[startId] : 0,
     startSituationId,
     restartSituationId,
     magic: ctx.rareStart ? null : start,
-    rare: ctx.rareStart && start ? { ...start, keepSteps: keepSteps() } : null,
+    rare: ctx.rareStart && start ? { ...start, ...keep() } : null,
     ...(ctx.pools.length > 0
       ? {
           poolGroups: Object.fromEntries(

@@ -151,7 +151,7 @@ export function runConcreteMonteCarlo(
      * whatever V is, but trials differ far less because V already explains most of the luck.
      */
     values?: ArrayLike<number>;
-    /** When provided with `mode: 'cost'`, measures independent concrete consumable cost instead of action count. */
+    /** When provided with `mode: 'cost'`, measures the money spent instead of the action count. Time is not included. */
     costModel?: CostModel;
   } = {}
 ): MonteCarloReport {
@@ -921,7 +921,7 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
     if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) throw new Error(`Missing MC price for ${name}`);
     return v;
   };
-  const runeCost = costPrices ? ctx.pool.runes.reduce((sum, r) => sum + priceOf(r.name), 0) : 0;
+  const freshCost = costPrices ? ctx.pool.runes.reduce((sum, r) => sum + priceOf(r.name), opts.costModel!.basePrice ?? 0) : 0;
   const OMEN_COST_BY_CODE: Readonly<Partial<Record<number, readonly string[]>>> = costPrices
     ? {
         6: ['Omen of Sinistral Exaltation'],
@@ -941,7 +941,7 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
     : {};
   const concreteActionCost = (name: string, code: number, arg: number, extra: number): number => {
     if (!costPrices || code === 0) return code === 0 ? 0 : 1;
-    if (code === 36) return rarity === 0 ? runeCost : 0;
+    if (code === 36) return rarity === 0 ? freshCost : 0;
     const parsed = parseAction(name);
     let total = 0;
     for (const omenName of OMEN_COST_BY_CODE[code] ?? []) total += priceOf(omenName);
@@ -951,7 +951,7 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
     }
     if (parsed.family) {
       total += priceOf(TIER_PREFIX_EN[parsed.tier] + ORB_BASE_EN[parsed.family]);
-      if (code === 1 && rarity === 0) total += runeCost;
+      if (code === 1 && rarity === 0) total += freshCost;
       return total;
     }
     if (code === 32) {

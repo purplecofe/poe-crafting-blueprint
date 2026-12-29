@@ -10,10 +10,10 @@ import {
   type CraftingRuneId,
   type CurrencyTier,
   type MechanismId,
-  type OptimizeMode,
   type WeaponBase,
   type WeaponDataset,
 } from '../data/types';
+import { DEFAULT_BASE_PRICE, isBasePrice, type PlanMode } from '../data/effort';
 import { DEFAULT_COMMUNITY_OVERLAY } from '../data/weightOverlay';
 import {
   CURRENCY_GROUP_ORDER,
@@ -41,7 +41,9 @@ export interface Plan {
   /** Active Warping Runes socketed into the base item. */
   readonly runes?: readonly CraftingRuneId[];
   /** Optimization objective ('steps' omitted in links to keep existing links unchanged). */
-  readonly mode?: OptimizeMode;
+  readonly mode?: PlanMode;
+  /** Exalted Orbs for one fresh base, when it is not the default. Only used with prices. */
+  readonly basePrice?: number;
 }
 
 export const offSetOfPlan = (plan: { readonly mechs: Plan['mechs']; readonly disabled?: Plan['disabled'] }) =>
@@ -56,6 +58,8 @@ export const DEFAULT_PLAN: Plan = {
   magic: null,
 };
 
+/** `cost` was the only priced mode at first, so it stays the code of the one that replaced it. */
+const MODE_CODE = { thrifty: 'thrifty', balanced: 'cost', fast: 'fast' } as const;
 const ID_PREFIX = 'Metadata/';
 /** One letter after the modifier id; none for `plain`. An unread modifier is a bare `-`. */
 const SOURCE_CODE: Readonly<Record<ModSource, string>> = { plain: '', fractured: ':f', desecrated: ':d', crafted: ':c' };
@@ -112,7 +116,10 @@ export function planToHash(plan: Plan, kinds: readonly AffixKind[]): string {
     q.set('rare', [...plan.rare.mods.map((x) => x.modId + SOURCE_CODE[x.source]), ...plan.rare.unread.map(() => UNREAD)].join(','));
   }
   if (plan.runes?.length) q.set('runes', plan.runes.join(','));
-  if (plan.mode === 'cost') q.set('mode', 'cost');
+  if (plan.mode && plan.mode !== 'steps') {
+    q.set('mode', MODE_CODE[plan.mode]);
+    if (plan.basePrice !== undefined && plan.basePrice !== DEFAULT_BASE_PRICE) q.set('baseprice', String(plan.basePrice));
+  }
   return `#${q.toString().replace(/%2F/g, '/').replace(/%2C/g, ',').replace(/%3A/g, ':').replace(/%2B/g, '+')}`;
 }
 
@@ -238,7 +245,9 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
   }
   const { mechs, disabled } = normalizeOffSet(offSet);
   const orb = q.get('orb');
-  const mode: OptimizeMode = q.get('mode') === 'cost' ? 'cost' : 'steps';
+  const mode = (Object.keys(MODE_CODE) as (keyof typeof MODE_CODE)[]).find((k) => MODE_CODE[k] === q.get('mode'));
+  const rawPrice = q.get('baseprice');
+  const basePrice = mode && rawPrice && isBasePrice(Number(rawPrice)) && Number(rawPrice) !== DEFAULT_BASE_PRICE ? Number(rawPrice) : undefined;
   const lost = ids.length - picks.length + magicLost + rareLost;
   return {
     plan: {
@@ -251,7 +260,8 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
       magic,
       ...(rare ? { rare } : {}),
       ...(runeIds.length ? { runes: runeIds } : {}),
-      ...(mode === 'cost' ? { mode } : {}),
+      ...(mode ? { mode } : {}),
+      ...(basePrice !== undefined ? { basePrice } : {}),
     },
     note: lost ? { code: 'affixesLost', count: lost } : null,
   };

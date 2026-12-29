@@ -671,6 +671,10 @@ export interface PriceSnapshot {
 export interface CostModel {
   readonly mode: OptimizeMode;
   readonly prices: PriceBook;
+  /** What one fresh base costs, in Exalted Orbs. */
+  readonly basePrice?: number;
+  /** What an hour of the player's time is worth, in Exalted Orbs. Without it, a route may use bases by the ten thousand. */
+  readonly timeValue?: number;
 }
 
 export interface CraftingGoal {

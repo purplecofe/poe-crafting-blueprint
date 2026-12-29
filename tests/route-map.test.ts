@@ -337,7 +337,7 @@ describe('Magic-item starting route maps', () => {
     const { graph, sol, map } = solveMagicRoute(fixture, magicStart);
     expect(sol.converged).toBe(true);
     expect(graph.actionsByState.flat().some((a) => a.isRestart)).toBe(false);
-    expect(map.magic).toEqual({ freshSteps: Infinity, discardFirst: false });
+    expect(map.magic).toMatchObject({ freshSteps: Infinity, discardFirst: false });
     expect(map.bases).toBe(0);
     expect(map.steps.flatMap((s) => s.situations.flatMap((x) => x.outcomes)).some((o) => o.kind === 'restart')).toBe(false);
     assertBellmanAndUses(map);

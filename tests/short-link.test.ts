@@ -50,7 +50,7 @@ describe('short links', () => {
     const runePlan = 'base=Items/Armours/Gloves/FourGlovesDex6Endgame&ilvl=82&mods=pool:resc:4:FireResist6&runes=kolr,serle';
     expect((await create(runePlan)).status).toBe(200);
 
-    const costPlan = `${runePlan}&mode=cost`;
+    const costPlan = `${runePlan}&mode=cost&baseprice=2.5`;
     expect((await create(costPlan)).status).toBe(200);
   });
 

@@ -6,7 +6,9 @@ export interface SolverSolution {
   readonly mode: OptimizeMode;
   readonly restartPenalty: number;
   readonly objective: number;
+  /** Actions of the policy, whatever it minimizes. */
   readonly expectedSteps: number;
+  /** Money the policy spends; 0 in steps mode. */
   readonly expectedCost: number;
   readonly expectedRestarts: number;
   /** Proven limit on how much more this policy costs than the best one, as a share of the cost. */
@@ -17,8 +19,12 @@ export interface SolverSolution {
   readonly totalMatVecs: number;
   readonly solveMs: number;
   readonly nanCount: number;
+  /** What the policy minimizes, from each state on. In cost mode this includes the player's time. */
   readonly V: Float64Array;
+  /** Actions from each state on. */
   readonly stepV: Float64Array;
+  /** Money from each state on; the same as `V` when no `moneyOf` was given. */
+  readonly costV: Float64Array;
   readonly policy: Int32Array;
   readonly policyNames: readonly string[];
 }
@@ -549,11 +555,15 @@ export function solveMdp(
   {
     restartPenalty = 0,
     costOf,
+    moneyOf,
     mode = 'steps',
     warmPolicy,
   }: {
     restartPenalty?: number;
+    /** What to minimize; one per action when omitted. */
     costOf?: ActionCostFn;
+    /** The part of `costOf` that is money, when it also counts time. */
+    moneyOf?: ActionCostFn;
     mode?: OptimizeMode;
     warmPolicy?: Int32Array;
   } = {}
@@ -639,15 +649,16 @@ export function solveMdp(
   const stepV =
     mode === 'steps'
       ? Float64Array.from(chosen.V, (_, s) => (graph.isGoal[s] ? 0 : (steps[s] + (1 - win[s]) * expectedNorm) * cScale))
-      : scaledV;
+      : valuesUnder(graph, chosen.policy, () => 1);
+  const costV = moneyOf ? valuesUnder(graph, chosen.policy, moneyOf) : scaledV;
   let nanCount = 0;
   for (const v of scaledV) if (!Number.isFinite(v) || v < -1e-4) nanCount++;
   return {
     mode,
     restartPenalty,
     objective: chosen.value.objective * cScale,
-    expectedSteps: mode === 'steps' ? expectedTotal : 0,
-    expectedCost: mode === 'cost' ? expectedTotal : 0,
+    expectedSteps: mode === 'steps' ? expectedTotal : stepV[0],
+    expectedCost: mode === 'cost' ? (moneyOf ? costV[0] : expectedTotal) : 0,
     expectedRestarts: (1 - win[0]) / win[0],
     gap,
     converged: gap <= MAX_GAP && chosen.value.converged,
@@ -657,9 +668,23 @@ export function solveMdp(
     nanCount,
     V: scaledV,
     stepV,
+    costV,
     policy: chosen.policy,
     policyNames: policyNamesOf(graph, chosen.policy),
   };
+}
+
+/** What `policy` costs from each state on when its actions cost `costOf`, whatever it was chosen for. */
+function valuesUnder(graph: MdpGraph, policy: Int32Array, costOf: ActionCostFn): Float64Array {
+  const costs = graph.actionsByState.map((acts, s) => Float64Array.from(acts, (act, a) => (act.isRestart ? 0 : costOf(s, a))));
+  // Scaled like the main solve, so that the linear solver's stopping check stays relative.
+  let scale = Infinity;
+  for (const row of costs) for (const c of row) if (c > 0 && c < scale) scale = c;
+  if (!Number.isFinite(scale)) return new Float64Array(graph.numStates);
+  for (const row of costs) for (let a = 0; a < row.length; a++) row[a] /= scale;
+  const { steps, win } = evalPolicy(graph, policy, costs, 0, EVAL_TOL);
+  const fromFresh = steps[0] / win[0];
+  return Float64Array.from(steps, (v, s) => (graph.isGoal[s] ? 0 : (v + (1 - win[s]) * fromFresh) * scale));
 }
 
 /** Switch every state to its best action under V and return the dimensionless relative gap bound `eps`. */
