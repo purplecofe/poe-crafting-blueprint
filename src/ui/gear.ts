@@ -1,5 +1,5 @@
-import type { WeaponDataset, ResolvedMod } from '../data/types';
-import { accepted, findHeldById, findOnRare, kindsFor } from './affixes';
+import type { AffixSide, WeaponDataset, ResolvedMod } from '../data/types';
+import { accepted, effectiveGroups, findHeldById, findOnRare, kindsFor, poolMatchesMod, slotsOf, type AffixKind, type Pick as AffixPick } from './affixes';
 import { planFromHash, planToHash, type Plan, type PlanNote } from './planLink';
 
 /** Rules for saved items that the page and the server share. */
@@ -46,28 +46,54 @@ export interface Found {
   readonly items: Page<SharedItem> | null;
 }
 
+export interface Want {
+  readonly key: string;
+  readonly side: AffixSide;
+  /** The lowest tier they accept. A flexible target has one for each modifier that counts. */
+  readonly mods: readonly ResolvedMod[];
+  readonly flexible: { readonly label: AffixKind['label']; readonly count: number; readonly chaos: boolean } | null;
+}
+
 export interface OpenedPlan {
   readonly plan: Plan;
   readonly note: PlanNote | null;
-  /** The modifiers the player wants, each at the lowest tier they accept. */
-  readonly wants: readonly ResolvedMod[];
+  readonly wants: readonly Want[];
   /** Changes when the plan would now mean something else, even if every id still exists. */
   readonly stamp: string;
+}
+
+function lowestAccepted(kind: AffixKind, pick: AffixPick): ResolvedMod[] {
+  if (!kind.pool) return accepted(kind, pick.minReq).slice(-1);
+  const lowest = new Map<string, ResolvedMod>();
+  for (const mod of [...kind.tiers, ...kind.pool.memberTiers, ...kind.pool.extraTiers]) {
+    const known = lowest.get(mod.primaryGroup);
+    if (poolMatchesMod(kind, pick, mod) && (!known || mod.requiredLevel < known.requiredLevel)) lowest.set(mod.primaryGroup, mod);
+  }
+  return [...lowest.values()];
 }
 
 export function openPlan(data: WeaponDataset, hash: string): OpenedPlan {
   const { plan, note } = planFromHash(data, hash);
   if (!plan.base) return { plan, note, wants: [], stamp: '' };
   const kinds = kindsFor(data, plan.base.id, plan.ilvl);
-  const picked = plan.picks.flatMap((p) => {
-    const kind = kinds.find((k) => k.key === p.key);
-    return kind ? [{ kind, mod: accepted(kind, p.minReq).slice(-1)[0] }] : [];
+  const picked = plan.picks.flatMap((pick) => {
+    const kind = kinds.find((k) => k.key === pick.key);
+    return kind ? [{ kind, pick }] : [];
   });
-  // What a Magic start already has is wanted too, unless the player picked another tier for it.
+  // What a Magic start already has is wanted too, unless the player picked another tier for it or a flexible target takes it.
   const held = (plan.magic?.modIds ?? []).flatMap((id) => findHeldById(kinds, id) ?? []);
-  const wants = [...held.filter((h) => !picked.some((p) => p.kind === h.kind)), ...picked].map((x) => x.mod);
+  const taken = (h: AffixKind) => picked.some((p) => p.kind === h || (p.kind.pool && [...effectiveGroups(p.kind, p.pick)].some((g) => h.groups.has(g))));
+  const wants: Want[] = [
+    ...held.filter((h) => !taken(h.kind)).map((h) => ({ key: h.kind.key, side: h.kind.side, mods: [h.mod], flexible: null })),
+    ...picked.map(({ kind, pick }) => ({
+      key: kind.key,
+      side: kind.side,
+      mods: lowestAccepted(kind, pick),
+      flexible: kind.pool ? { label: kind.label, count: slotsOf(pick), chaos: pick.includeChaos === true } : null,
+    })),
+  ];
   const start = [...held, ...(plan.rare?.mods ?? []).flatMap((x) => findOnRare(kinds, x.modId) ?? [])].map((h) => h.mod);
-  const meaning = [planToHash(plan, kinds), ...[...wants, ...start].map((x) => `${x.requiredLevel} ${x.text}`)].join('\n');
+  const meaning = [planToHash(plan, kinds), ...[...wants.flatMap((w) => w.mods), ...start].map((x) => `${x.requiredLevel} ${x.text}`)].join('\n');
   // FNV-1a: this only has to notice a data change, not resist anyone.
   let n = 0x811c9dc5;
   for (let i = 0; i < meaning.length; i++) n = Math.imul(n ^ meaning.charCodeAt(i), 0x01000193);

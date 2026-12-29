@@ -401,3 +401,131 @@ describe('Magic-item starting route maps', () => {
     assertBellmanAndUses(withoutOmens.map);
   });
 });
+
+describe('Flexible resistance and attribute pool route maps', () => {
+  const poolCases: readonly GoalFixture[] = [
+    {
+      id: 'corsair_any_res_t2',
+      title: 'Corsair Coat 3P + Defl + Any 2 of 4 Res T2+',
+      description: '',
+      baseId: 'Metadata/Items/Armours/BodyArmours/FourBodyDex10Endgame',
+      ilvl: 82,
+      targets: [
+        t('BaseLocalDefences', 'P', 75),
+        t('DefencesPercent', 'P', 65),
+        t('BaseLocalDefencesAndDefencePercent', 'P', 60),
+        t('EvasionAppliesToDeflection', 'S', 66),
+        { id: 'pool|S|any_res', label: 'Any Resistance', side: 'S', isDesecrated: false, group: 'FireResistance', minReq: 71, pool: { id: 'any_res', count: 2, includeChaos: true } },
+      ],
+    },
+    {
+      id: 'corsair_any_res_t3_essence',
+      title: 'Corsair Coat 1P + Defl + Any 2 of 4 Res T3+ (Magic FireResist7)',
+      description: '',
+      baseId: 'Metadata/Items/Armours/BodyArmours/FourBodyDex10Endgame',
+      ilvl: 82,
+      targets: [
+        t('BaseLocalDefences', 'P', 60),
+        t('EvasionAppliesToDeflection', 'S', 48),
+        { id: 'pool|S|any_res', label: 'Any Resistance', side: 'S', isDesecrated: false, group: 'FireResistance', minReq: 60, pool: { id: 'any_res', count: 2, includeChaos: true } },
+      ],
+      magicStart: { modIds: ['FireResist7'] },
+    },
+    {
+      id: 'amulet_any_attr_desecrated',
+      title: 'Amulet Life + Any 2 Attr + Desecrated Aura',
+      description: '',
+      baseId: 'Metadata/Items/Amulets/FourAmulet8',
+      ilvl: 82,
+      targets: [
+        t('IncreasedLife', 'P', 54),
+        { id: 'pool|S|any_attr', label: 'Any Attribute', side: 'S', isDesecrated: false, group: 'Strength', minReq: 66, pool: { id: 'any_attr', count: 2 } },
+        { id: 'aura', label: '光環效果', side: 'S', isDesecrated: true, group: 'AuraEffect', modId: 'AbyssModAmuletAmanamuSuffixAuraMagnitude', minReq: 65 },
+      ],
+    },
+    {
+      id: 'gloam_ring_dual_pools',
+      title: 'Gloam Ring Life + Any 2 Res (incl Chaos) + Any 1 Attr',
+      description: '',
+      baseId: 'Metadata/Items/Rings/FourRingLake2',
+      ilvl: 86,
+      targets: [
+        t('IncreasedLife', 'P', 46),
+        { id: 'pool|S|any_res', label: 'Any Resistance', side: 'S', isDesecrated: false, group: 'FireResistance', minReq: 71, pool: { id: 'any_res', count: 2, includeChaos: true } },
+        { id: 'pool|S|any_attr', label: 'Any Attribute', side: 'S', isDesecrated: false, group: 'Strength', minReq: 66, pool: { id: 'any_attr', count: 1 } },
+      ],
+    },
+    {
+      id: 'gloam_ring_desecrated_fire7',
+      title: 'Gloam Ring Rare desecrated FireResist7 -> Life + Any 2 Res',
+      description: '',
+      baseId: 'Metadata/Items/Rings/FourRingLake2',
+      ilvl: 86,
+      targets: [
+        t('IncreasedLife', 'P', 54),
+        { id: 'pool|S|any_res', label: 'Any Resistance', side: 'S', isDesecrated: false, group: 'FireResistance', minReq: 71, pool: { id: 'any_res', count: 2 } },
+      ],
+      rareStart: { modIds: ['FireResist7', 'IncreasedLife7'], desecrated: 'FireResist7' },
+    },
+    {
+      id: 'gloves_str_dex_any_attr2_t74',
+      title: 'Gloves Str/Dex Life + Any 2 Attr T74+',
+      description: '',
+      baseId: 'Metadata/Items/Armours/Gloves/FourGlovesStrDex4Endgame',
+      ilvl: 82,
+      targets: [
+        t('IncreasedLife', 'P', 54),
+        { id: 'pool|S|any_attr', label: 'Any Attribute', side: 'S', isDesecrated: false, group: 'Strength', minReq: 74, pool: { id: 'any_attr', count: 2 } },
+      ],
+    },
+    {
+      id: 'helmet_ilvl50_any_res2',
+      title: 'Helmet ilvl 50 Life + Any 2 Res minReq 48',
+      description: '',
+      baseId: 'Metadata/Items/Armours/Helmets/FourHelmetStrInt8',
+      ilvl: 50,
+      targets: [
+        t('IncreasedLife', 'P', 16),
+        { id: 'pool|S|any_res', label: 'Any Resistance', side: 'S', isDesecrated: false, group: 'FireResistance', minReq: 48, pool: { id: 'any_res', count: 2 } },
+      ],
+    },
+  ];
+
+  for (const c of poolCases) {
+    it(`${c.id}: reconciles, avoids look-alike collisions, and never gets stuck`, () => {
+      const { ctx, graph, sol } = solveGoal(c);
+      const map = extractRouteMap(graph, sol);
+      const situations = map.steps.flatMap((s) => s.situations);
+      const ids = new Set(situations.map((s) => s.id));
+      for (const s of situations) {
+        if (s.rarity > 0) {
+          const limits = s.rarity === 2 ? ctx.profile.rareLimits : ctx.profile.magicLimits;
+          expect(s.board.prefixes.length).toBe(limits.P);
+          expect(s.board.suffixes.length).toBe(limits.S);
+        }
+        expect(s.outcomes.reduce((a, o) => a + o.prob, 0)).toBeCloseTo(1, 6);
+        for (const o of s.outcomes) if (o.nextSituationId) expect(ids.has(o.nextSituationId)).toBe(true);
+        const after = s.outcomes.reduce((a, o) => a + o.prob * o.remaining, 0);
+        expect((after + 1) / s.remaining).toBeCloseTo(1, 2);
+      }
+      const looks = new Map<string, Set<string>>();
+      for (const s of situations) {
+        const look = s.id.split('|')[0];
+        const shown = JSON.stringify([s.rarity, s.board, look.split('.').at(-1)]);
+        looks.set(shown, (looks.get(shown) ?? new Set()).add(look));
+      }
+      expect([...looks.values()].filter((x) => x.size > 1).map((x) => [...x])).toEqual([]);
+      if (c.id === 'corsair_any_res_t3_essence') {
+        expect(map.shopping.some((m) => m.nameZh === '未持有的高階火/冰/電精髓任選一顆')).toBe(true);
+        expect(map.shopping.some((m) => m.name === 'Any unheld Greater Fire/Cold/Lightning Res Essence')).toBe(true);
+      }
+      const mc = runConcreteMonteCarlo(ctx, graph, sol.policyNames, sol.stepV[graph.startId], {
+        trials: 5000,
+        seed: 20261229,
+        maxStepsPerTrial: 8000,
+      });
+      expect(mc.missingPolicyHits).toBe(0);
+      expect(mc.timeoutCount).toBe(0);
+    });
+  }
+});

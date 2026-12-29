@@ -32,6 +32,9 @@ describe('short links', () => {
 
     const finePlan = `${PLAN.replace('off=omens', 'off=essences,+essence_perfect,omen_greater_exalt,chaos')}`;
     expect((await create(finePlan)).status).toBe(200);
+
+    const poolPlan = 'base=Items/Armours/BodyArmours/FourBodyDex10Endgame&ilvl=82&mods=EvasionGrantsDeflection5,pool:resc:2:FireResist7';
+    expect((await create(poolPlan)).status).toBe(200);
   });
 
   it('never overwrites a code taken by another plan', async () => {

@@ -1,16 +1,19 @@
 import { CURRENCY_ICON_PATHS as ICON, getEssenceIconPath } from '../data/assets';
+import { WEAPON_ESSENCES } from '../data/essences';
+import { desPoolHitOf, desPoolJunkOf, fracPoolOf, getPoolCounts, type DesPoolJamKind } from '../data/pools';
 import type { AffixSide, LevelCState } from '../data/types';
 import {
   getEssenceNameZh,
   ORB_BASE_EN,
   ORB_BASE_ZH,
   parseAction,
+  poolEssenceName,
   STEP_IDS,
   TIER_PREFIX_EN,
   TIER_PREFIX_ZH,
   type StepId,
 } from '../rules/mechanicsRegistry';
-import { desJunkOf, FRAC_DEAD, fracJunkOf, getStateCountsC, type ResolvedGoalContext } from '../rules/transitionEngine';
+import { DES_PLAIN_TARGET, desJunkOf, FRAC_DEAD, fracJunkOf, getStateCountsC, type ResolvedGoalContext } from '../rules/transitionEngine';
 import type { SolverSolution } from './howardSolver';
 import type { MdpGraph } from './mdpGraph';
 
@@ -28,32 +31,48 @@ export interface RouteMaterial {
   readonly iconPath: string;
 }
 
+export type TargetRef = number | { readonly target: number; readonly variant: 'sym' | 'extra' | 'extra2' };
+
 /** Targets are referred to by their index in the solved goal. */
 export type RouteSlot =
-  | { readonly kind: 'hit' | 'locked' | 'blocker'; readonly target: number }
+  | {
+      readonly kind: 'hit' | 'locked' | 'blocker' | 'lockedBlocker';
+      readonly target: number;
+      readonly variant?: 'sym' | 'extra' | 'extra2';
+      readonly desecrated?: true;
+    }
   | { readonly kind: 'junk' | 'lockedJunk' | 'empty'; readonly side: AffixSide }
-  | { readonly kind: 'abyssJunk'; readonly blocks: number | null }
+  | {
+      readonly kind: 'abyssJunk';
+      readonly blocks: number | null;
+      readonly poolJam?: { readonly target: number; readonly kind: DesPoolJamKind };
+    }
   /** Junk the player's Rare item came with, so it can be named. */
   | { readonly kind: 'ownJunk' | 'lockedOwnJunk'; readonly modId: string };
 
 export type OutcomeText =
   | { readonly type: 'lockedBlocker' }
-  | { readonly type: 'lockedTarget'; readonly target: number }
+  | { readonly type: 'lockedPoolBlocker'; readonly target: TargetRef }
+  | { readonly type: 'lockedTarget'; readonly target: TargetRef }
   | { readonly type: 'lockedJunk'; readonly side: AffixSide }
-  | { readonly type: 'gainedAndLost'; readonly gained: readonly number[]; readonly lost: readonly number[] }
-  | { readonly type: 'gainedAndBlocked'; readonly gained: readonly number[]; readonly blocked: readonly number[] }
+  | { readonly type: 'gainedAndLost'; readonly gained: readonly TargetRef[]; readonly lost: readonly TargetRef[] }
+  | { readonly type: 'gainedAndBlocked'; readonly gained: readonly TargetRef[]; readonly blocked: readonly TargetRef[] }
   | {
       readonly type: 'gained';
       readonly via: 'roll' | 'essence' | 'abyss' | 'forgemark' | 'bloodmark';
-      readonly gained: readonly number[];
+      readonly gained: readonly TargetRef[];
       readonly replaced: AffixSide | null;
       readonly junk?: AffixSide;
     }
-  | { readonly type: 'lostToBlocker'; readonly lost: readonly number[] }
-  | { readonly type: 'blocked'; readonly targets: readonly number[]; readonly junk?: AffixSide }
-  | { readonly type: 'unblocked'; readonly targets: readonly number[] }
-  | { readonly type: 'lost'; readonly lost: readonly number[]; readonly added: AffixSide | null }
-  | { readonly type: 'abyssMissed'; readonly blocks: number | null }
+  | { readonly type: 'lostToBlocker'; readonly lost: readonly TargetRef[] }
+  | { readonly type: 'blocked'; readonly targets: readonly TargetRef[]; readonly junk?: AffixSide }
+  | { readonly type: 'unblocked'; readonly targets: readonly TargetRef[] }
+  | { readonly type: 'lost'; readonly lost: readonly TargetRef[]; readonly added: AffixSide | null }
+  | {
+      readonly type: 'abyssMissed';
+      readonly blocks: TargetRef | null;
+      readonly poolJam?: { readonly target: number; readonly kind: DesPoolJamKind };
+    }
   | { readonly type: 'removedJunk'; readonly side: AffixSide | null }
   | { readonly type: 'swappedJunk'; readonly removed: AffixSide; readonly added: AffixSide }
   | { readonly type: 'addedTwoJunk'; readonly p: number; readonly s: number }
@@ -137,6 +156,8 @@ export interface RouteMap {
   readonly restartSituationId: string | null;
   readonly magic: MagicRouteInfo | null;
   readonly rare: RareRouteInfo | null;
+  /** Pool member grouping as resolved by the solver, keyed by target index. */
+  readonly poolGroups?: Readonly<Record<number, { readonly sym: readonly string[]; readonly extra: string | null; readonly extra2: string | null }>>;
 }
 
 const ANNUL: RouteMaterial = { name: 'Orb of Annulment', nameZh: '無效石', iconPath: ICON.annul };
@@ -189,7 +210,7 @@ export function actionMaterials(
   ctx: ResolvedGoalContext
 ): readonly RouteMaterial[] {
   const base = stepOf(action);
-  const { targetIdx, family, tier } = parseAction(action);
+  const { targetIdx, extraSlot, family, tier } = parseAction(action);
   const lead = OMEN[base] ?? [];
   if (family === 'forgemark') {
     const spec = ctx.profile.forgemark[tier];
@@ -206,6 +227,30 @@ export function actionMaterials(
   if (base === 'FRACTURE') return [{ name: 'Fracturing Orb', nameZh: '破裂石', iconPath: ICON.fracture }];
   if (base.endsWith('ANNUL')) return [...lead, ANNUL];
   if (base.startsWith('ESSENCE')) {
+    const pool = ctx.targets[targetIdx]?.pool;
+    if (pool) {
+      if (extraSlot === 2 && pool.extra2Essence) {
+        const name = pool.extra2Essence.name;
+        const ess = WEAPON_ESSENCES.find((e) => e.name === name);
+        return [...lead, { name, nameZh: ess?.nameZh ?? name, iconPath: getEssenceIconPath(name) }];
+      }
+      if (extraSlot === 1 && pool.extraEssence) {
+        const name = pool.extraEssence.name;
+        const ess = WEAPON_ESSENCES.find((e) => e.name === name);
+        return [...lead, { name, nameZh: ess?.nameZh ?? name, iconPath: getEssenceIconPath(name) }];
+      }
+      if (pool.symEssenceTier && pool.symEssences.length > 0) {
+        const symGroups = pool.symMembers.map((m) => m.group);
+        return [
+          ...lead,
+          {
+            name: poolEssenceName(pool.symEssenceTier, 'en', symGroups),
+            nameZh: poolEssenceName(pool.symEssenceTier, 'zh', symGroups),
+            iconPath: getEssenceIconPath(pool.symEssences[0].name),
+          },
+        ];
+      }
+    }
     const name = ctx.targets[targetIdx].essence?.name;
     return [...lead, { name: name ?? 'Essence', nameZh: getEssenceNameZh(name), iconPath: getEssenceIconPath(name) }];
   }
@@ -228,17 +273,86 @@ export function actionMaterials(
 }
 
 function boardOf(st: LevelCState, ctx: ResolvedGoalContext): RouteBoard {
+  const fp = fracPoolOf(st.fracId);
+  const dph = desPoolHitOf(st.desSlot);
   const side = (s: 'P' | 'S'): RouteSlot[] => {
     const out: RouteSlot[] = [];
     for (const t of ctx.targets) {
+      if (t.pool) continue;
       if (t.side !== s || (st.mask & (1 << t.idx)) === 0) continue;
-      out.push({ kind: st.fracId === t.idx ? 'locked' : 'hit', target: t.idx });
+      if (st.fracId === t.idx) {
+        out.push({ kind: 'locked', target: t.idx });
+      } else if (st.desSlot === DES_PLAIN_TARGET && ctx.desPlainTarget === t.idx) {
+        out.push({ kind: 'hit', target: t.idx, desecrated: true });
+      } else {
+        out.push({ kind: 'hit', target: t.idx });
+      }
+    }
+    if (s === 'S') {
+      for (const p of ctx.pools) {
+        const pc = getPoolCounts(st.poolBits, p.poolIdx);
+        const symLocked = fp?.poolIdx === p.poolIdx && fp.kind === 0 ? 1 : 0;
+        const symDes = dph?.poolIdx === p.poolIdx && dph.slot === 0 ? 1 : 0;
+        for (let i = 0; i < pc.symHave; i++) {
+          if (i < symLocked) {
+            out.push({ kind: 'locked', target: p.targetIdx, variant: 'sym' });
+          } else if (symDes > 0 && i === pc.symHave - 1) {
+            out.push({ kind: 'hit', target: p.targetIdx, variant: 'sym', desecrated: true });
+          } else {
+            out.push({ kind: 'hit', target: p.targetIdx, variant: 'sym' });
+          }
+        }
+        if (pc.extraHave > 0) {
+          if (fp?.poolIdx === p.poolIdx && fp.kind === 2) {
+            out.push({ kind: 'locked', target: p.targetIdx, variant: 'extra' });
+          } else if (dph?.poolIdx === p.poolIdx && dph.slot === 1) {
+            out.push({ kind: 'hit', target: p.targetIdx, variant: 'extra', desecrated: true });
+          } else {
+            out.push({ kind: 'hit', target: p.targetIdx, variant: 'extra' });
+          }
+        }
+        if (pc.extra2Have > 0) {
+          if (fp?.poolIdx === p.poolIdx && fp.kind === 4) {
+            out.push({ kind: 'locked', target: p.targetIdx, variant: 'extra2' });
+          } else if (dph?.poolIdx === p.poolIdx && dph.slot === 2) {
+            out.push({ kind: 'hit', target: p.targetIdx, variant: 'extra2', desecrated: true });
+          } else {
+            out.push({ kind: 'hit', target: p.targetIdx, variant: 'extra2' });
+          }
+        }
+      }
     }
     let junk = s === 'P' ? st.lowP + st.highP : st.lowS + st.highS;
     for (const t of ctx.targets) {
-      if (ctx.blockerSide[t.idx] !== s || (st.blk & (1 << t.idx)) === 0) continue;
+      if (t.pool || ctx.blockerSide[t.idx] !== s || (st.blk & (1 << t.idx)) === 0) continue;
       out.push({ kind: 'blocker', target: t.idx });
       junk--;
+    }
+    if (s === 'S') {
+      for (const p of ctx.pools) {
+        const pc = getPoolCounts(st.poolBits, p.poolIdx);
+        const symBlkLocked = fp?.poolIdx === p.poolIdx && fp.kind === 1 ? 1 : 0;
+        for (let i = 0; i < pc.symBlk; i++) {
+          out.push({ kind: i < symBlkLocked ? 'lockedBlocker' : 'blocker', target: p.targetIdx, variant: 'sym' });
+          junk--;
+        }
+        if (pc.extraBlk > 0) {
+          out.push({
+            kind: fp?.poolIdx === p.poolIdx && fp.kind === 3 ? 'lockedBlocker' : 'blocker',
+            target: p.targetIdx,
+            variant: 'extra',
+          });
+          junk--;
+        }
+        if (pc.extra2Blk > 0) {
+          out.push({
+            kind: fp?.poolIdx === p.poolIdx && fp.kind === 5 ? 'lockedBlocker' : 'blocker',
+            target: p.targetIdx,
+            variant: 'extra2',
+          });
+          junk--;
+        }
+      }
     }
     ctx.known.forEach(({ mod }, i) => {
       if (mod.side !== s || !(((st.known ?? 0) >> i) & 1)) return;
@@ -254,6 +368,16 @@ function boardOf(st: LevelCState, ctx: ResolvedGoalContext): RouteBoard {
       out.push({ kind: 'abyssJunk', blocks: abyss.jams >= 0 ? abyss.jams : null });
       junk--;
     }
+    const dpj = s === 'S' ? desPoolJunkOf(st.desSlot) : null;
+    if (dpj && junk > 0) {
+      const p = ctx.pools[dpj.poolIdx];
+      out.push({
+        kind: 'abyssJunk',
+        blocks: null,
+        poolJam: { target: p.targetIdx, kind: dpj.kind },
+      });
+      junk--;
+    }
     for (; junk > 0; junk--) out.push({ kind: 'junk', side: s });
     const room = (st.rarity === 2 ? ctx.profile.rareLimits : ctx.profile.magicLimits)[s];
     while (out.length < room) out.push({ kind: 'empty', side: s });
@@ -262,7 +386,18 @@ function boardOf(st: LevelCState, ctx: ResolvedGoalContext): RouteBoard {
   return { prefixes: side('P'), suffixes: side('S') };
 }
 
-const lowJunk = (st: LevelCState) => st.lowP + st.lowS - (fracJunkOf(st.fracId)?.isLow ? 1 : 0);
+const lowJunk = (st: LevelCState, ctx: ResolvedGoalContext) => {
+  const fp = fracPoolOf(st.fracId);
+  const lockedPoolLow =
+    fp && (fp.kind === 1 || fp.kind === 3 || fp.kind === 5)
+      ? fp.kind === 1
+        ? ctx.pools[fp.poolIdx]?.symBlockerIsLow
+        : fp.kind === 3
+        ? ctx.pools[fp.poolIdx]?.extraBlockerIsLow
+        : ctx.pools[fp.poolIdx]?.extra2BlockerIsLow
+      : false;
+  return st.lowP + st.lowS - (fracJunkOf(st.fracId)?.isLow || lockedPoolLow ? 1 : 0);
+};
 
 /** Junk below this level is what Omen of Whittling would remove first, so it can change the plan. */
 function lowJunkHint(counts: readonly number[], ctx: ResolvedGoalContext): LowJunk {
@@ -272,6 +407,8 @@ function lowJunkHint(counts: readonly number[], ctx: ResolvedGoalContext): LowJu
 /** What the player can see of an item. Whether junk is low is left out; the hint covers it. */
 const lookOf = (st: LevelCState) => {
   const abyss = desJunkOf(st.desSlot);
+  const dpj = desPoolJunkOf(st.desSlot);
+  const abyssTag = abyss ? `${abyss.side}${abyss.jams}` : dpj ? `P${dpj.poolIdx}${dpj.kind}` : st.desSlot;
   return [
     st.rarity,
     st.mask,
@@ -279,8 +416,9 @@ const lookOf = (st: LevelCState) => {
     st.lowS + st.highS,
     st.blk,
     fracJunkOf(st.fracId)?.side ?? st.fracId,
-    abyss ? `${abyss.side}${abyss.jams}` : st.desSlot,
+    abyssTag,
     st.craftedId,
+    ...(st.poolBits ? [`pb${st.poolBits}`] : []),
     ...(st.known ? [`k${st.known}`, st.kfrac ?? 0] : []),
   ].join('.');
 };
@@ -297,9 +435,23 @@ function outcomeOf(
   to: LevelCState,
   ctx: ResolvedGoalContext
 ): { text: OutcomeText; tone: RouteOutcome['tone'] } {
-  const targetsIn = (bits: number) => ctx.targets.filter((t) => bits & (1 << t.idx)).map((t) => t.idx);
+  const targetsIn = (bits: number): TargetRef[] =>
+    ctx.targets.filter((t) => !t.pool && bits & (1 << t.idx)).map((t) => t.idx);
   if (to.fracId === FRAC_DEAD) return { text: { type: 'lockedBlocker' }, tone: 'loss' };
   if (from.fracId === -1 && to.fracId !== -1) {
+    const fp = fracPoolOf(to.fracId);
+    if (fp) {
+      const p = ctx.pools[fp.poolIdx];
+      const variant = fp.kind === 0 || fp.kind === 1 ? 'sym' : fp.kind === 2 || fp.kind === 3 ? 'extra' : 'extra2';
+      const ref: TargetRef = { target: p.targetIdx, variant };
+      if (fp.kind === 1 || fp.kind === 3 || fp.kind === 5) {
+        return { text: { type: 'lockedPoolBlocker', target: ref }, tone: 'loss' };
+      }
+      if (base === 'FORGEMARK_S') {
+        return { text: { type: 'gained', via: 'forgemark', gained: [ref], replaced: 'S' }, tone: 'good' };
+      }
+      return { text: { type: 'lockedTarget', target: ref }, tone: 'good' };
+    }
     if (to.fracId < 100 && (base === 'FORGEMARK_P' || base === 'FORGEMARK_S' || base === 'BLOODMARK')) {
       const via = base === 'BLOODMARK' ? 'bloodmark' : 'forgemark';
       const replaced: AffixSide = base === 'FORGEMARK_P' ? 'P' : 'S';
@@ -309,43 +461,90 @@ function outcomeOf(
       ? { text: { type: 'lockedTarget', target: to.fracId }, tone: 'good' }
       : { text: { type: 'lockedJunk', side: fracJunkOf(to.fracId)?.side ?? 'S' }, tone: 'loss' };
   }
-  const gained = to.mask & ~from.mask;
-  const lost = from.mask & ~to.mask;
-  const jammed = to.blk & ~from.blk;
-  const freed = from.blk & ~to.blk & ~gained;
+  const gainedBits = to.mask & ~from.mask;
+  const lostBits = from.mask & ~to.mask;
+  const jammedBits = to.blk & ~from.blk;
+  const freedBits = from.blk & ~to.blk & ~gainedBits;
+  const gainedRefs: TargetRef[] = targetsIn(gainedBits);
+  const lostRefs: TargetRef[] = targetsIn(lostBits);
+  const blockedTargets: TargetRef[] = jammedBits ? targetsIn(jammedBits) : [];
+  const freedRefs: TargetRef[] = freedBits ? targetsIn(freedBits) : [];
+  let poolJammedS = 0;
+  for (const p of ctx.pools) {
+    const a = getPoolCounts(from.poolBits, p.poolIdx);
+    const b = getPoolCounts(to.poolBits, p.poolIdx);
+    for (let i = a.symHave; i < b.symHave; i++) gainedRefs.push({ target: p.targetIdx, variant: 'sym' });
+    for (let i = b.symHave; i < a.symHave; i++) lostRefs.push({ target: p.targetIdx, variant: 'sym' });
+    if (b.extraHave > a.extraHave) gainedRefs.push({ target: p.targetIdx, variant: 'extra' });
+    if (a.extraHave > b.extraHave) lostRefs.push({ target: p.targetIdx, variant: 'extra' });
+    if (b.extra2Have > a.extra2Have) gainedRefs.push({ target: p.targetIdx, variant: 'extra2' });
+    if (a.extra2Have > b.extra2Have) lostRefs.push({ target: p.targetIdx, variant: 'extra2' });
+    for (let i = a.symBlk; i < b.symBlk; i++) {
+      blockedTargets.push({ target: p.targetIdx, variant: 'sym' });
+      poolJammedS++;
+    }
+    if (b.extraBlk > a.extraBlk) {
+      blockedTargets.push({ target: p.targetIdx, variant: 'extra' });
+      poolJammedS++;
+    }
+    if (b.extra2Blk > a.extra2Blk) {
+      blockedTargets.push({ target: p.targetIdx, variant: 'extra2' });
+      poolJammedS++;
+    }
+    if (a.symBlk > b.symBlk && b.symHave <= a.symHave) freedRefs.push({ target: p.targetIdx, variant: 'sym' });
+    if (a.extraBlk > b.extraBlk && b.extraHave <= a.extraHave) freedRefs.push({ target: p.targetIdx, variant: 'extra' });
+    if (a.extra2Blk > b.extra2Blk && b.extra2Have <= a.extra2Have) freedRefs.push({ target: p.targetIdx, variant: 'extra2' });
+  }
+  const gained = gainedRefs.length > 0;
+  const lost = lostRefs.length > 0;
+  const jammed = blockedTargets.length > 0;
+  const freed = freedRefs.length > 0;
   const dP = to.lowP + to.highP - from.lowP - from.highP;
   const dS = to.lowS + to.highS - from.lowS - from.highS;
   const added = dP > 0 ? 'P' : dS > 0 ? 'S' : null;
   const removed = dP < 0 ? 'P' : dS < 0 ? 'S' : null;
-  const blockedTargets = jammed ? targetsIn(jammed) : [];
-  const plainP = Math.max(0, dP - blockedTargets.filter((i) => ctx.blockerSide[i] === 'P').length);
-  const plainS = Math.max(0, dS - blockedTargets.filter((i) => ctx.blockerSide[i] === 'S').length);
+  const fixedJammedP = targetsIn(jammedBits).filter((i) => typeof i === 'number' && ctx.blockerSide[i] === 'P').length;
+  const fixedJammedS = targetsIn(jammedBits).filter((i) => typeof i === 'number' && ctx.blockerSide[i] === 'S').length;
+  const plainP = Math.max(0, dP - fixedJammedP);
+  const plainS = Math.max(0, dS - fixedJammedS - poolJammedS);
   const extraJunk: AffixSide | null = plainP + plainS === 1 ? (plainP === 1 ? 'P' : 'S') : null;
   const isAbyss = base.startsWith('DESECRATE');
 
   if (gained && lost) {
-    return { text: { type: 'gainedAndLost', gained: targetsIn(gained), lost: targetsIn(lost) }, tone: 'loss' };
+    return { text: { type: 'gainedAndLost', gained: gainedRefs, lost: lostRefs }, tone: 'loss' };
   }
   if (gained && jammed) {
-    return { text: { type: 'gainedAndBlocked', gained: targetsIn(gained), blocked: blockedTargets }, tone: 'neutral' };
+    return { text: { type: 'gainedAndBlocked', gained: gainedRefs, blocked: blockedTargets }, tone: 'neutral' };
   }
   if (gained) {
     const via = base.startsWith('ESSENCE') ? 'essence' : isAbyss ? 'abyss' : 'roll';
     return {
-      text: { type: 'gained', via, gained: targetsIn(gained), replaced: removed, ...(extraJunk ? { junk: extraJunk } : {}) },
+      text: { type: 'gained', via, gained: gainedRefs, replaced: removed, ...(extraJunk ? { junk: extraJunk } : {}) },
       tone: 'good',
     };
   }
-  if (lost && jammed) return { text: { type: 'lostToBlocker', lost: targetsIn(lost) }, tone: 'loss' };
+  if (lost && jammed) return { text: { type: 'lostToBlocker', lost: lostRefs }, tone: 'loss' };
   if (jammed) {
     return {
       text: { type: 'blocked', targets: blockedTargets, ...(extraJunk ? { junk: extraJunk } : {}) },
       tone: 'loss',
     };
   }
-  if (freed && !lost) return { text: { type: 'unblocked', targets: targetsIn(freed) }, tone: 'good' };
-  if (lost) return { text: { type: 'lost', lost: targetsIn(lost), added }, tone: 'loss' };
+  if (freed && !lost) return { text: { type: 'unblocked', targets: freedRefs }, tone: 'good' };
+  if (lost) return { text: { type: 'lost', lost: lostRefs, added }, tone: 'loss' };
   if (isAbyss) {
+    const dpj = desPoolJunkOf(to.desSlot);
+    if (dpj) {
+      const p = ctx.pools[dpj.poolIdx];
+      return {
+        text: {
+          type: 'abyssMissed',
+          blocks: null,
+          poolJam: { target: p.targetIdx, kind: dpj.kind },
+        },
+        tone: 'loss',
+      };
+    }
     const blocks = desJunkOf(to.desSlot)?.jams ?? -1;
     return blocks >= 0
       ? { text: { type: 'abyssMissed', blocks }, tone: 'loss' }
@@ -573,7 +772,7 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = 
         const key = `${JSON.stringify(text)}|${kind}|${nextSituationId}`;
         const prev = merged.get(key);
         const total = (prev?.prob ?? 0) + prob;
-        lows.set(key, [...(lows.get(key) ?? []), lowJunk(graph.states[t])]);
+        lows.set(key, [...(lows.get(key) ?? []), lowJunk(graph.states[t], ctx)]);
         (removed.get(key) ?? removed.set(key, new Set()).get(key)!).add(removedOwn(graph.states[s], graph.states[t], ctx));
         merged.set(key, {
           id: prev?.id ?? `${d.id}>${merged.size}`,
@@ -605,7 +804,7 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = 
 
     let hint: LowJunk | null = null;
     if ((actionsByLook.get(lookOf(st))?.size ?? 0) > 1) {
-      hint = lowJunkHint(d.states.map((s) => lowJunk(graph.states[s])), ctx);
+      hint = lowJunkHint(d.states.map((s) => lowJunk(graph.states[s], ctx)), ctx);
     }
 
     const step = steps.get(d.stepId) ?? { situations: [], uses: 0, time: 0 };
@@ -660,6 +859,20 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = 
     restartSituationId,
     magic: ctx.rareStart ? null : start,
     rare: ctx.rareStart && start ? { ...start, keepSteps: keepSteps() } : null,
+    ...(ctx.pools.length > 0
+      ? {
+          poolGroups: Object.fromEntries(
+            ctx.pools.map((p) => [
+              p.targetIdx,
+              {
+                sym: p.symMembers.map((m) => m.group),
+                extra: p.extraMember?.group ?? null,
+                extra2: p.extra2Member?.group ?? null,
+              },
+            ])
+          ),
+        }
+      : {}),
   };
 }
 

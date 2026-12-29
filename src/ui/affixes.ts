@@ -1,10 +1,19 @@
 import type { Locale } from '../i18n/locale';
 import { resolveWeaponPool } from '../data/loader';
 import {
+  ATTR_GROUPS,
+  CHAOS_RES_GROUP,
+  chaosMinReqForEle,
+  ELE_RES_GROUPS,
+  poolCommonMaxReq,
+  resolvePoolMemberGroups,
+} from '../data/pools';
+import {
   canStartFromMagic,
   modsShareGroup,
   type AffixSide,
   type CraftingTargetSpec,
+  type FlexPoolId,
   type ItemCategoryProfile,
   type ResolvedMod,
   type RareStartSpec,
@@ -20,6 +29,14 @@ export type AffixSource = 'roll' | 'abyss' | 'essence' | 'bloodmark' | 'genesis'
 /** How a modifier got onto a Rare item, as far as it changes what can be done with it. */
 export type ModSource = 'plain' | 'fractured' | 'desecrated' | 'crafted';
 
+export interface FlexPoolKindMeta {
+  readonly id: FlexPoolId;
+  readonly symGroups: readonly string[];
+  readonly memberTiers: readonly ResolvedMod[];
+  readonly extraGroup: string | null;
+  readonly extraTiers: readonly ResolvedMod[];
+}
+
 /** One thing a player would call "an affix", with its tiers from best to worst. */
 export interface AffixKind {
   /** Independent of language, base and item level, so picks survive a change of any of them. */
@@ -30,13 +47,76 @@ export interface AffixKind {
   readonly groups: ReadonlySet<string>;
   readonly tiers: readonly ResolvedMod[];
   readonly sideWeight: number;
+  readonly pool?: FlexPoolKindMeta;
 }
 
 export interface Pick {
   readonly key: string;
   /** Lowest accepted tier is the one at this required level. */
   readonly minReq: number;
+  /** Only for flexible pools: required count of distinct members (1..3). */
+  readonly count?: number;
+  /** Only for `any_res`: also accept Chaos Resistance. */
+  readonly includeChaos?: boolean;
 }
+
+export const slotsOf = (pick?: Pick): number => pick?.count ?? 1;
+
+export const usedSlots = (items: readonly { readonly pick?: Pick }[]): number =>
+  items.reduce((sum, x) => sum + slotsOf(x.pick), 0);
+
+/**
+ * Entries in `chosen` that can block `kind`. For a flexible pool, auto-kept Magic modifiers
+ * (present in `chosen` but not explicit `picked`) whose group belongs to the pool are absorbed rather than blocking it.
+ */
+export function clashEntriesFor<T extends { readonly kind: AffixKind; readonly pick?: Pick }>(
+  kind: AffixKind,
+  chosen: readonly T[],
+  picked: readonly { readonly kind: AffixKind; readonly pick?: Pick }[],
+  pick?: Pick
+): readonly T[] {
+  if (!kind.pool) return chosen;
+  const explicitKeys = new Set(picked.map((p) => p.kind.key));
+  const myGroups = effectiveGroups(kind, pick);
+  return chosen.filter(
+    (c) => explicitKeys.has(c.kind.key) || ![...c.kind.groups].some((g) => myGroups.has(g))
+  );
+}
+
+/** Maximum slot count a pool target can expand to on its side, freeing auto-kept Magic modifiers it absorbs. */
+export function availablePoolSlots(
+  kind: AffixKind,
+  nextPick: Pick,
+  chosen: readonly { readonly kind: AffixKind; readonly pick?: Pick }[],
+  picked: readonly { readonly kind: AffixKind; readonly pick?: Pick }[],
+  maxSide: number
+): number {
+  const explicitKeys = new Set(picked.map((p) => p.kind.key));
+  const myGroups = effectiveGroups(kind, nextPick);
+  const others = chosen.filter((c) => {
+    if (c.kind.key === kind.key || c.kind.side !== kind.side) return false;
+    if (!explicitKeys.has(c.kind.key) && [...c.kind.groups].some((g) => myGroups.has(g))) return false;
+    return true;
+  });
+  return maxSide - usedSlots(others);
+}
+
+export const effectiveGroups = (kind: AffixKind, pick?: Pick): ReadonlySet<string> => {
+  if (kind.pool?.extraGroup && pick?.includeChaos) {
+    return new Set([...kind.groups, kind.pool.extraGroup]);
+  }
+  return kind.groups;
+};
+
+export const poolMatchesMod = (kind: AffixKind, pick: Pick, mod: ResolvedMod): boolean => {
+  if (!kind.pool) return false;
+  if (kind.groups.has(mod.primaryGroup)) return mod.requiredLevel >= pick.minReq;
+  if (kind.pool.extraGroup && pick.includeChaos && mod.primaryGroup === kind.pool.extraGroup) {
+    const min = chaosMinReqForEle(pick.minReq, kind.pool.extraTiers);
+    return min !== null && mod.requiredLevel >= min;
+  }
+  return false;
+};
 
 export interface MagicPlan {
   readonly modIds: readonly string[];
@@ -81,6 +161,9 @@ function nameZh(textZh: string): string {
     .join(' + ');
 }
 
+/** Lines the game prints for one modifier; "+# to Armour" and "+# to Evasion Rating" can be a single prefix. */
+export const lineCount = (kind: AffixKind) => kind.tiers[0].text.split(' / ').length;
+
 /** The format the trade site uses: "#% increased Attack Speed". */
 const nameEn = (text: string) => text.replace(/\(?\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?\)?/g, '#').replaceAll(' / ', ', ');
 
@@ -106,13 +189,82 @@ export function buildKinds(pool: ResolvedWeaponPool): AffixKind[] {
   add(pool.bloodmarkedSuffixes, 'bloodmark');
   add(pool.heldOnlyMods.filter((m) => m.domain === 'item'), 'genesis');
   add(pool.heldOnlyMods.filter((m) => m.domain === 'desecrated'), 'otherworldly');
-  return [...kinds.values()].map((k) => {
+  const out: AffixKind[] = [...kinds.values()].map((k) => {
     const tiers = k.tiers.sort((a, b) => b.requiredLevel - a.requiredLevel);
     const { text, textZh = text } = tiers[0];
     // With a single tier the numbers are part of what it is.
     const label = tiers.length === 1 ? { zh: textZh, en: text } : { zh: nameZh(textZh), en: nameEn(text) };
     return { ...k, label, tiers };
   });
+
+  const suffixWeight = pool.suffixes.reduce((s, m) => s + m.weight, 0);
+  const resDef = resolvePoolMemberGroups(pool, 'any_res', true);
+  if (resDef) {
+    const commonMax = poolCommonMaxReq(pool, ELE_RES_GROUPS);
+    const fireTiers = pool.suffixes
+      .filter((m) => m.primaryGroup === ELE_RES_GROUPS[0] && m.requiredLevel <= commonMax)
+      .sort((a, b) => b.requiredLevel - a.requiredLevel);
+    const eleSet = new Set<string>(ELE_RES_GROUPS);
+    const memberTiers = pool.suffixes.filter((m) => eleSet.has(m.primaryGroup));
+    const extraTiers = pool.suffixes
+      .filter((m) => m.primaryGroup === CHAOS_RES_GROUP)
+      .sort((a, b) => b.requiredLevel - a.requiredLevel);
+    if (fireTiers.length > 0) {
+      out.push({
+        key: 'pool|S|any_res',
+        label: { zh: '任意抗性', en: 'Any Resistance' },
+        side: 'S',
+        source: 'roll',
+        groups: eleSet,
+        tiers: fireTiers,
+        sideWeight: suffixWeight,
+        pool: {
+          id: 'any_res',
+          symGroups: ELE_RES_GROUPS,
+          memberTiers,
+          extraGroup: CHAOS_RES_GROUP,
+          extraTiers,
+        },
+      });
+    }
+  }
+  const attrAvail = ATTR_GROUPS.filter((g) => pool.suffixes.some((m) => m.primaryGroup === g));
+  if (attrAvail.length >= 2) {
+    const attrShortZh: Readonly<Record<string, string>> = { Strength: '力量', Dexterity: '敏捷', Intelligence: '智慧' };
+    const attrShortEn: Readonly<Record<string, string>> = { Strength: 'Str', Dexterity: 'Dex', Intelligence: 'Int' };
+    const commonMax = poolCommonMaxReq(pool, attrAvail);
+    const firstTiers = pool.suffixes
+      .filter((m) => m.primaryGroup === attrAvail[0] && m.requiredLevel <= commonMax)
+      .sort((a, b) => b.requiredLevel - a.requiredLevel);
+    const attrSet = new Set<string>(attrAvail);
+    const memberTiers = pool.suffixes.filter((m) => attrSet.has(m.primaryGroup));
+    const label =
+      attrAvail.length === ATTR_GROUPS.length
+        ? { zh: '任意屬性', en: 'Any Attribute' }
+        : {
+            zh: `任意屬性（${attrAvail.map((g) => attrShortZh[g] ?? g).join('/')}）`,
+            en: `Any Attribute (${attrAvail.map((g) => attrShortEn[g] ?? g).join('/')})`,
+          };
+    if (firstTiers.length > 0) {
+      out.push({
+        key: 'pool|S|any_attr',
+        label,
+        side: 'S',
+        source: 'roll',
+        groups: attrSet,
+        tiers: firstTiers,
+        sideWeight: suffixWeight,
+        pool: {
+          id: 'any_attr',
+          symGroups: attrAvail,
+          memberTiers,
+          extraGroup: null,
+          extraTiers: [],
+        },
+      });
+    }
+  }
+  return out;
 }
 
 /** Every affix a base can have at an item level. */
@@ -142,7 +294,17 @@ const isDesecrated = (kind: AffixKind) => kind.source === 'abyss' || kind.source
 export const accepted = (kind: AffixKind, minReq: number) => kind.tiers.filter((m) => m.requiredLevel >= minReq);
 
 /** Share of one random roll on this side, for orbs without a minimum modifier level. */
-export function rollChance(kind: AffixKind, minReq: number): number {
+export function rollChance(kind: AffixKind, minReq: number, includeChaos = false): number {
+  if (kind.pool) {
+    let w = kind.pool.memberTiers.reduce((a, m) => a + (m.requiredLevel >= minReq ? m.weight : 0), 0);
+    if (includeChaos && kind.pool.extraTiers.length > 0) {
+      const cMin = chaosMinReqForEle(minReq, kind.pool.extraTiers);
+      if (cMin !== null) {
+        w += kind.pool.extraTiers.reduce((a, m) => a + (m.requiredLevel >= cMin ? m.weight : 0), 0);
+      }
+    }
+    return kind.sideWeight > 0 ? w / kind.sideWeight : 0;
+  }
   const w = accepted(kind, minReq).reduce((a, m) => a + m.weight, 0);
   return kind.sideWeight > 0 ? w / kind.sideWeight : 0;
 }
@@ -174,14 +336,30 @@ export type Clash =
   | { readonly code: 'oneEssence' }
   | { readonly code: 'oneBloodmark' };
 
+export type ClashEntry = AffixKind | { readonly kind: AffixKind; readonly pick?: Pick };
+const asEntry = (e: ClashEntry): { readonly kind: AffixKind; readonly pick?: Pick } =>
+  'kind' in e ? e : { kind: e, pick: undefined };
+
 /** Why `kind` cannot join the affixes already chosen on one item, or null if it can. */
-export function clashWith(kind: AffixKind, chosen: readonly AffixKind[], profile: ItemCategoryProfile): Clash | null {
-  if (chosen.filter((c) => c.side === kind.side).length >= profile.rareLimits[kind.side]) return { code: 'sideFull', side: kind.side };
-  const clash = chosen.find((c) => overlaps(c, kind));
-  if (clash) return { code: 'sameGroup', other: clash };
-  if (isDesecrated(kind) && chosen.some(isDesecrated)) return { code: 'oneAbyss' };
-  if (kind.source === 'essence' && chosen.some((c) => c.source === 'essence')) return { code: 'oneEssence' };
-  if (kind.source === 'bloodmark' && chosen.some((c) => c.source === 'bloodmark')) return { code: 'oneBloodmark' };
+export function clashWith(
+  kind: AffixKind,
+  chosen: readonly ClashEntry[],
+  profile: ItemCategoryProfile,
+  slotsNeeded = 1,
+  pick?: Pick
+): Clash | null {
+  const entries = chosen.map(asEntry);
+  const used = entries.filter((c) => c.kind.side === kind.side).reduce((sum, c) => sum + slotsOf(c.pick), 0);
+  if (used + slotsNeeded > profile.rareLimits[kind.side]) return { code: 'sideFull', side: kind.side };
+  const myGroups = effectiveGroups(kind, pick);
+  const clash = entries.find((c) => {
+    const cg = effectiveGroups(c.kind, c.pick);
+    return [...cg].some((g) => myGroups.has(g));
+  });
+  if (clash) return { code: 'sameGroup', other: clash.kind };
+  if (isDesecrated(kind) && entries.some((c) => isDesecrated(c.kind))) return { code: 'oneAbyss' };
+  if (kind.source === 'essence' && entries.some((c) => c.kind.source === 'essence')) return { code: 'oneEssence' };
+  if (kind.source === 'bloodmark' && entries.some((c) => c.kind.source === 'bloodmark')) return { code: 'oneBloodmark' };
   return null;
 }
 
@@ -278,10 +456,25 @@ export function findHeld(kinds: readonly AffixKind[], side: AffixSide, modId: st
 }
 
 /** Whether a modifier already on the item can be a target of its own, next to the ones the player picked. */
-export const canKeep = (held: Held, picked: readonly AffixKind[], profile: ItemCategoryProfile) =>
-  clashWith(held.kind, picked, profile) === null;
+export function canKeep(held: Held, picked: readonly ClashEntry[], profile: ItemCategoryProfile) {
+  return clashWith(held.kind, picked, profile) === null;
+}
 
-export function toTarget(kind: AffixKind, minReq: number): CraftingTargetSpec {
+export function toTarget(kind: AffixKind, minReqOrPick: number | Pick): CraftingTargetSpec {
+  const minReq = typeof minReqOrPick === 'number' ? minReqOrPick : minReqOrPick.minReq;
+  const pick = typeof minReqOrPick === 'number' ? undefined : minReqOrPick;
+  if (kind.pool) {
+    const includeChaos = Boolean(pick?.includeChaos && kind.pool.extraGroup && kind.pool.extraTiers.length > 0);
+    return {
+      id: kind.key,
+      label: kind.label.en,
+      side: kind.side,
+      isDesecrated: false,
+      group: kind.tiers[0].primaryGroup,
+      minReq,
+      pool: { id: kind.pool.id, count: pick?.count ?? 1, ...(includeChaos ? { includeChaos: true } : {}) },
+    };
+  }
   return {
     id: kind.key,
     label: kind.label.en,
@@ -308,6 +501,23 @@ export function carryPicks(
   const dropped: AffixKind[] = [];
   for (const p of picks) {
     const kind = to.find((k) => k.key === p.key);
+    if (kind?.pool) {
+      const includeChaos = Boolean(p.includeChaos && kind.pool.extraGroup && kind.pool.extraTiers.length > 0);
+      const maxCount = Math.min(3, kind.pool.symGroups.length + (includeChaos ? 1 : 0), room[kind.side]);
+      if (maxCount >= 1) {
+        const count = Math.min(p.count ?? 1, maxCount);
+        room[kind.side] -= count;
+        kept.push({
+          key: p.key,
+          minReq: Math.min(p.minReq, kind.tiers[0].requiredLevel),
+          count,
+          ...(includeChaos ? { includeChaos: true } : {}),
+        });
+      } else {
+        dropped.push(kind);
+      }
+      continue;
+    }
     if (kind && room[kind.side] > 0) {
       room[kind.side]--;
       kept.push({ key: p.key, minReq: Math.min(p.minReq, kind.tiers[0].requiredLevel) });

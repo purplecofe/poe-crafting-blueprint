@@ -69,7 +69,7 @@ function withoutDeadEnds(actionsByState: readonly (readonly CompiledAction[])[],
   return { kept, actions: kept.map((s) => allowed[s].map((a) => ({ ...a, targets: a.targets.map((t) => idOf.get(t)!) }))) };
 }
 
-export function buildMdpGraph(ctx: ResolvedGoalContext, maxStates = 80000): MdpGraph {
+export function buildMdpGraph(ctx: ResolvedGoalContext, maxStates = 150000): MdpGraph {
   const t0 = performance.now();
   const keyToId = new Map<string, number>();
   const states: LevelCState[] = [];
@@ -82,7 +82,7 @@ export function buildMdpGraph(ctx: ResolvedGoalContext, maxStates = 80000): MdpG
       keyToId.set(key, id);
       states.push(state);
       stateKeys.push(key);
-      isGoalArr.push(isGoalStateC(state, ctx.fullMask));
+      isGoalArr.push(isGoalStateC(state, ctx.fullMask, ctx.pools));
     }
     return id;
   };

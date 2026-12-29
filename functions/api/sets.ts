@@ -60,7 +60,7 @@ function readItem(x: unknown) {
     plan,
     stamp,
     class: base?.itemClass ?? '',
-    facts: base ? [base.name, base.nameZh, meta!.name, meta!.nameZh, ...wants.flatMap((m) => [m.text, m.textZh ?? ''])] : [],
+    facts: base ? [base.name, base.nameZh, meta!.name, meta!.nameZh, ...wants.flatMap((w) => [w.flexible?.label.en ?? '', w.flexible?.label.zh ?? '', ...w.mods.flatMap((m) => [m.text, m.textZh ?? ''])])] : [],
   };
 }
 

@@ -134,7 +134,7 @@ describe('pasted item import', () => {
     [...firstOfClass, ...shared].forEach((base, i) => {
       const zh = i % 2 === 1;
       const ilvl = 82;
-      const kinds = kindsOf(base, ilvl).filter((k) => k.source === 'roll');
+      const kinds = kindsOf(base, ilvl).filter((k) => k.source === 'roll' && !k.pool);
       const profile = profileOfBase(base);
       const shield = ['TowerShield', 'Targe', 'CrestShield'].includes(base.itemClass);
       const meta = data.weaponClassMeta[base.itemClass];

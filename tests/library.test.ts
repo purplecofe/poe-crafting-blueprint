@@ -89,6 +89,23 @@ describe('shared sets', () => {
     expect((await search('便宜')).setNames).toEqual([]);
   });
 
+  it('reads a flexible target as any of its modifiers, not as the one its link names', async () => {
+    const plan = 'base=Items/Armours/BodyArmours/FourBodyDex10Endgame&ilvl=82&mods=EvasionGrantsDeflection5,pool:resc:2:FireResist7';
+    const opened = openPlan(dataset, plan);
+    const any = opened.wants.find((w) => w.flexible)!;
+    expect(any).toMatchObject({ side: 'S', flexible: { label: { en: 'Any Resistance' }, count: 2, chaos: true } });
+    expect(any.mods[0].id).toBe('FireResist7');
+    expect(any.mods.map((m) => m.primaryGroup).sort()).toEqual(['ChaosResistance', 'ColdResistance', 'FireResistance', 'LightningResistance']);
+    // The modifier a Magic start already has counts towards the target, so it is not wanted on top of it.
+    const magic = openPlan(dataset, `${plan}&blue=ColdResist8`);
+    expect(magic.plan.magic?.modIds).toEqual(['ColdResist8']);
+    expect(magic.wants).toEqual(opened.wants);
+
+    const { put, search } = open();
+    await put(share({ items: [item('抗性甲', plan)] }));
+    for (const q of ['任意抗性', 'any resistance', 'cold resistance', 'chaos resistance']) expect((await search(q)).itemNames, q).toEqual(['抗性甲']);
+  });
+
   it('replaces the whole set when it is sent again, and keeps the code', async () => {
     const { put, get, count } = open();
     const code = await codeIn(await put(share()));

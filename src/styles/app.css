@@ -237,6 +237,7 @@ input::placeholder { color: #aaa8a2; opacity: 1; }
 .affixes em { font-style: normal; color: #f5b91e; font-variant-numeric: tabular-nums; }
 .affixes li button:disabled .nm { color: #8b8984; }
 .affixes li small { font-size: 13px; max-width: 46%; }
+.affixes li .nm small { max-width: none; }
 .affixes p { margin-top: 10px; font-weight: 400; font-size: 14px; color: #b8b5ae; }
 .picked { width: 360px; padding-right: 48px; background: #0c2c40; }
 :is(.picked, .held) .x { position: absolute; right: 6px; top: 6px; width: 36px; height: 36px; text-align: center; border-radius: 9px; }
@@ -245,6 +246,7 @@ input::placeholder { color: #aaa8a2; opacity: 1; }
 .tiers button { min-width: 34px; min-height: 32px; text-align: center; font-size: 14px; border-radius: 7px; background: #06161f; color: #b8c6ce; }
 .tiers .on { background: #1d5c85; color: #fff; }
 .tiers [aria-pressed=true] { background: #63c4f2; color: #06202e; }
+.tiers button:disabled { opacity: 0.35; cursor: not-allowed; }
 .range { display: block; font-weight: 400; font-size: 15px; }
 .ess { display: flex; align-items: center; gap: 6px; font-size: 15px; color: #8fe0b2; margin-top: 4px; }
 .ess img { width: 28px; height: 28px; }

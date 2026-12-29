@@ -63,7 +63,13 @@ function Rows<T extends GearItem>({ data, items, from, more }: {
             <span>
               {base && <small>{nameOf(data.weaponClassMeta[base.itemClass])} · {nameOf(base)}</small>}
               <bdi>{item.name}</bdi>
-              {wants.map((w) => <span key={w.id} className={w.side === 'P' ? 'mod' : 'suf'}>{textOf(w)}</span>)}
+              {wants.map(({ key, side, mods, flexible }) => (
+                <span key={key} className={side === 'P' ? 'mod' : 'suf'}>
+                  {flexible
+                    ? [`${flexible.label[locale]} ×${flexible.count}`, ...(flexible.chaos ? [m.poolIncludeChaos] : []), m.atLeast(textOf(mods[0]))].join(' · ')
+                    : textOf(mods[0])}
+                </span>
+              ))}
               {stale && <span className="bad">{staleText(m, stale)}</span>}
             </span>
           </a>
