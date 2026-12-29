@@ -124,9 +124,9 @@ export function rememberKnown(known: number, kfrac: number, list: readonly Known
 /** Pieces of known junk that may go before the rest is forgotten, unless the state cap asks for less. */
 export const FORGET_AFTER = 2;
 /** desSlot code: the starting item's ordinary target was put there by a desecration. */
-export const DES_PLAIN_TARGET = 31;
+export const DES_PLAIN_TARGET = 35;
 /** craftedId code: the starting item's crafted modifier is not a target, and is still on it. */
-export const CRAFTED_JUNK = 6;
+export const CRAFTED_JUNK = 7;
 
 export type MagicModClass =
   | { readonly kind: 'target' | 'blocker'; readonly targetIdx: number }
@@ -194,7 +194,8 @@ export interface ResolvedGoalContext {
     history?: JunkHistory,
     known?: number,
     poolBits?: number,
-    desSlot?: number
+    desSlot?: number,
+    blk2?: number
   ): readonly RollOutcome[];
   getExpectedOpenWeight(
     mask: number,
@@ -206,7 +207,8 @@ export interface ResolvedGoalContext {
     history?: JunkHistory,
     known?: number,
     poolBits?: number,
-    desSlot?: number
+    desSlot?: number,
+    blk2?: number
   ): number;
   getDesUnveilDist(
     side: AffixSide,
@@ -228,19 +230,19 @@ export interface ResolvedGoalContext {
   getBloodmarkDist(targetIdx: number, mask: number, occupied?: number): readonly RollOutcome[];
 }
 
-/** desSlot codes for abyss junk: 3..30 = (side P/S, jams -1..5, isLow false/true). */
+/** desSlot codes for abyss junk: 3..34 = (side P/S, jams -1..6, isLow false/true). */
 export function desJunkCode(side: AffixSide, jams: number, isLow: boolean): number {
-  const half = jams < 0 ? (side === 'P' ? 0 : 1) : (side === 'P' ? 2 : 8) + jams;
+  const half = jams < 0 ? (side === 'P' ? 0 : 1) : (side === 'P' ? 2 : 9) + jams;
   return 3 + half * 2 + (isLow ? 1 : 0);
 }
 
 export function desJunkOf(desSlot: number): { side: AffixSide; jams: number; isLow: boolean } | null {
-  if (desSlot < 3 || desSlot === DES_PLAIN_TARGET || desSlot >= 32) return null;
+  if (desSlot < 3 || desSlot === DES_PLAIN_TARGET || desSlot >= 36) return null;
   const idx = desSlot - 3;
   const isLow = (idx & 1) === 1;
   const half = idx >> 1;
   if (half < 2) return { side: half === 0 ? 'P' : 'S', jams: -1, isLow };
-  return half < 8 ? { side: 'P', jams: half - 2, isLow } : { side: 'S', jams: half - 8, isLow };
+  return half < 9 ? { side: 'P', jams: half - 2, isLow } : { side: 'S', jams: half - 9, isLow };
 }
 
 /** fracId code for locked junk that blocks a target or fills the abyss slot: the base is dead. */
@@ -351,7 +353,7 @@ export function resolveGoalContext(
   goal: CraftingGoal,
   forgetAfter = FORGET_AFTER
 ): ResolvedGoalContext {
-  const profile = profileOfBase(pool.base);
+  const profile = profileOfBase(pool.base, pool.runes);
   const { P: maxP, S: maxS } = profile.rareLimits;
   const maxTotal = maxP + maxS;
   if (goal.targets.length === 0) {
@@ -648,6 +650,8 @@ export function resolveGoalContext(
     readonly targetWeight: number[];
     /** Weight of junk that would block the target. */
     readonly blockerWeight: number[];
+    /** Expected remaining blocker weight when one natural blocker is already held (multi-group targets). */
+    readonly blockerSecondWeight: number[];
     readonly poolWeights: readonly {
       readonly avgSymTW: number;
       readonly avgSymBW: number;
@@ -689,6 +693,21 @@ export function resolveGoalContext(
       blockerWeight: targets.map((t) =>
         t.pool ? 0 : mods[blockerSide[t.idx]].reduce((sum, m) => sum + (isBlocker(m, t) ? m.weight : 0), 0)
       ),
+      blockerSecondWeight: targets.map((t) => {
+        if (t.pool) return 0;
+        const byGrp = new Map<string, number>();
+        for (const m of mods[blockerSide[t.idx]]) {
+          if (!isBlocker(m, t)) continue;
+          byGrp.set(m.primaryGroup, (byGrp.get(m.primaryGroup) ?? 0) + m.weight);
+        }
+        let sumW = 0;
+        let sumW2 = 0;
+        for (const w of byGrp.values()) {
+          sumW += w;
+          sumW2 += w * w;
+        }
+        return sumW > 0 ? sumW - sumW2 / sumW : 0;
+      }),
       poolWeights: pools.map((p) => {
         const sumW = (list: readonly ResolvedMod[]) =>
           list.reduce((s, m) => s + (m.requiredLevel >= minLvl ? m.weight : 0), 0);
@@ -731,7 +750,8 @@ export function resolveGoalContext(
     history: JunkHistory = 'drawn',
     knownBits = 0,
     poolBits = 0,
-    desSlot = 0
+    desSlot = 0,
+    blk2 = 0
   ): { readonly dist: readonly RollOutcome[]; readonly openWeight: number } {
     const isP = side === 'P';
     const tp = getTierPool(minModLevel);
@@ -741,8 +761,11 @@ export function resolveGoalContext(
     const targetW = (t: ResolvedTarget) => (t.side === side ? tp.targetWeight[t.idx] : 0);
     const blockerW = (t: ResolvedTarget) => (blockerSide[t.idx] === side ? tp.blockerWeight[t.idx] : 0);
     const sideBits = onSide.reduce((a, t) => a | (1 << t.idx), 0);
-    const taken = (mask | blk) & sideBits;
-    const blockers = onSide.filter((t) => blockerSide[t.idx] === side && blk & (1 << t.idx)).length;
+    const blockers = onSide.reduce(
+      (sum, t) =>
+        sum + (blockerSide[t.idx] === side ? ((blk & (1 << t.idx)) ? 1 : 0) + ((blk2 & (1 << t.idx)) ? 1 : 0) : 0),
+      0
+    );
     const dpj = !isP ? desPoolJunkOf(desSlot) : null;
     let poolBlockers = 0;
     if (!isP) {
@@ -760,7 +783,7 @@ export function resolveGoalContext(
         held.filter((k) => k.mod.side === side).length
     );
     const poolKey = !isP && pools.length > 0 ? `:${poolBits}:${dpj ? desSlot : 0}` : '';
-    const cacheKey = `${tp.minModLevel}:${side}:${mask & sideBits}:${blk & sideBits}:${plainJunk}:${history}:${knownBits}${poolKey}`;
+    const cacheKey = `${tp.minModLevel}:${side}:${mask & sideBits}:${blk & sideBits}:${blk2 & sideBits}:${plainJunk}:${history}:${knownBits}${poolKey}`;
     const hit = rollDistCache.get(cacheKey);
     if (hit) return hit;
 
@@ -777,11 +800,20 @@ export function resolveGoalContext(
     let remaining = totalWeight;
     let open = 0;
     const free: ResolvedTarget[] = [];
+    const freeSecondBlk: { readonly t: ResolvedTarget; readonly weight: number }[] = [];
     for (const t of onSide) {
       for (const g of t.blockedGroups) targetGroups.add(g);
+      const bit = 1 << t.idx;
       const own = targetW(t) + blockerW(t);
-      if (taken & (1 << t.idx)) {
+      if ((mask & bit) !== 0 || (blk2 & bit) !== 0) {
         remaining -= own;
+      } else if ((blk & bit) !== 0) {
+        const secondW = blockerSide[t.idx] === side ? tp.blockerSecondWeight[t.idx] : 0;
+        remaining -= own - secondW;
+        if (secondW > 0) {
+          freeSecondBlk.push({ t, weight: secondW });
+          open += secondW;
+        }
       } else {
         free.push(t);
         open += own;
@@ -871,6 +903,9 @@ export function resolveGoalContext(
       push('target', targetW(t), { targetIdx: t.idx });
       push('blocker', blockerW(t), { targetIdx: t.idx });
     }
+    for (const fb of freeSecondBlk) {
+      push('blocker', fb.weight, { targetIdx: fb.t.idx });
+    }
     for (const po of poolOpen) {
       push('pool_sym_hit', po.symTW, { poolIdx: po.poolIdx });
       push('pool_sym_blk', po.symBW, { poolIdx: po.poolIdx });
@@ -900,9 +935,10 @@ export function resolveGoalContext(
     history: JunkHistory = 'drawn',
     knownBits = 0,
     poolBits = 0,
-    desSlot = 0
+    desSlot = 0,
+    blk2 = 0
   ): readonly RollOutcome[] {
-    return computeRollEntry(mask, otherP, otherS, side, minModLevel, blk, history, knownBits, poolBits, desSlot).dist;
+    return computeRollEntry(mask, otherP, otherS, side, minModLevel, blk, history, knownBits, poolBits, desSlot, blk2).dist;
   }
 
   function getExpectedOpenWeight(
@@ -915,9 +951,10 @@ export function resolveGoalContext(
     history: JunkHistory = 'drawn',
     knownBits = 0,
     poolBits = 0,
-    desSlot = 0
+    desSlot = 0,
+    blk2 = 0
   ): number {
-    return computeRollEntry(mask, otherP, otherS, side, minModLevel, blk, history, knownBits, poolBits, desSlot).openWeight;
+    return computeRollEntry(mask, otherP, otherS, side, minModLevel, blk, history, knownBits, poolBits, desSlot, blk2).openWeight;
   }
 
   const itemGroupSet = new Set<string>();
@@ -1329,7 +1366,7 @@ export function resolveGoalContext(
       const bit = 1 << t.idx;
       if (
         ((heldMask & bit) !== 0 && !t.isDesecrated && !t.isBloodmarked) ||
-        ((blk & bit) !== 0 && (!t.isDesecrated || t.blockedGroups.size === 1))
+        ((blk & bit) !== 0 && (!t.isDesecrated || t.blockedGroups.size === 1 || (((st?.blk2 ?? 0) & bit) !== 0)))
       ) {
         detTargets |= bit;
       }
@@ -1342,7 +1379,10 @@ export function resolveGoalContext(
         plain[field] = Math.max(0, plain[field] - 1);
       };
       for (const t of targets) {
-        if (!t.pool && (st.blk & (1 << t.idx)) !== 0) discount(blockerSide[t.idx], blockerIsLow[t.idx]);
+        if (t.pool) continue;
+        const bit = 1 << t.idx;
+        if ((st.blk & bit) !== 0) discount(blockerSide[t.idx], blockerIsLow[t.idx]);
+        if (((st.blk2 ?? 0) & bit) !== 0) discount(blockerSide[t.idx], blockerIsLow[t.idx]);
       }
       for (const p of pools) {
         const pc = getPoolCounts(poolBits, p.poolIdx);
@@ -1503,9 +1543,12 @@ export function resolveGoalContext(
       if (cls.kind === 'target') {
         state = { ...state, mask: state.mask | (1 << cls.targetIdx) };
       } else if (cls.kind === 'blocker') {
+        const bit = 1 << cls.targetIdx;
+        const nextBlk2 = (state.blk & bit) !== 0 ? (state.blk2 ?? 0) | bit : (state.blk2 ?? 0);
         state = {
           ...addJunk(state, mod.side, blockerIsLow[cls.targetIdx], 1),
-          blk: state.blk | (1 << cls.targetIdx),
+          blk: state.blk | bit,
+          ...(nextBlk2 ? { blk2: nextBlk2 } : {}),
         };
       } else {
         state = addJunk(state, mod.side, cls.kind === 'low', 1);
@@ -1613,9 +1656,12 @@ export function resolveGoalContext(
       } else if (isLocked && mod.domain === 'bloodmarked' && targets.some((t) => sharesGroup(mod, t))) {
         state = { ...addJunk(state, mod.side, isLow, 1), fracId: FRAC_DEAD };
       } else if (cls.kind === 'blocker') {
+        const bit = 1 << cls.targetIdx;
+        const nextBlk2 = (state.blk & bit) !== 0 ? (state.blk2 ?? 0) | bit : (state.blk2 ?? 0);
         state = {
           ...addJunk(state, mod.side, blockerIsLow[cls.targetIdx], 1),
-          blk: state.blk | (1 << cls.targetIdx),
+          blk: state.blk | bit,
+          ...(nextBlk2 ? { blk2: nextBlk2 } : {}),
           fracId: isLocked ? FRAC_DEAD : state.fracId,
         };
         if (isCrafted && trackCrafted) {
@@ -1747,7 +1793,8 @@ export function stateKeyC(st: LevelCState): string {
   if (st.rarity === 0) return 'S';
   const own = st.known ? `|k${st.known},${st.kfrac ?? 0}` : '';
   const pb = st.poolBits ? `|p${st.poolBits}` : '';
-  return `${st.rarity}|${st.mask}|${st.lowP}|${st.highP}|${st.lowS}|${st.highS}|${st.blk}|${st.fracId}|${st.desSlot}|${st.craftedId}${own}${pb}`;
+  const b2 = st.blk2 ? `|b2=${st.blk2}` : '';
+  return `${st.rarity}|${st.mask}|${st.lowP}|${st.highP}|${st.lowS}|${st.highS}|${st.blk}|${st.fracId}|${st.desSlot}|${st.craftedId}${own}${pb}${b2}`;
 }
 
 export function isGoalStateC(
@@ -1941,6 +1988,7 @@ export function enumerateActionsC(
       from.known ?? 0,
       from.poolBits ?? 0,
       from.desSlot,
+      from.blk2 ?? 0,
     ] as const;
 
   const updatePool = (
@@ -1977,8 +2025,13 @@ export function enumerateActionsC(
         return { state: { ...base, mask: base.mask | (1 << o.targetIdx!) }, prob: o.prob };
       }
       if (o.kind === 'blocker') {
+        const bit = 1 << o.targetIdx!;
         const junk = addJunk(base, side, ctx.blockerIsLow[o.targetIdx!], 1);
-        return { state: { ...junk, blk: base.blk | (1 << o.targetIdx!) }, prob: o.prob };
+        const nextBlk2 = (base.blk & bit) !== 0 ? (base.blk2 ?? 0) | bit : (base.blk2 ?? 0);
+        return {
+          state: { ...junk, blk: base.blk | bit, ...(nextBlk2 ? { blk2: nextBlk2 } : {}) },
+          prob: o.prob,
+        };
       }
       if (o.kind === 'pool_sym_hit') return { state: updatePool(base, o.poolIdx!, { symHave: 1 }), prob: o.prob };
       if (o.kind === 'pool_sym_blk') {
@@ -2068,7 +2121,10 @@ export function enumerateActionsC(
   const splitJunk = (base: LevelCState) => {
     const plain = { lowP: base.lowP, highP: base.highP, lowS: base.lowS, highS: base.highS };
     for (const t of targets) {
-      if (!t.pool && (base.blk & (1 << t.idx)) !== 0) plain[junkField(ctx.blockerSide[t.idx], ctx.blockerIsLow[t.idx])]--;
+      if (t.pool) continue;
+      const bit = 1 << t.idx;
+      const count = ((base.blk & bit) !== 0 ? 1 : 0) + (((base.blk2 ?? 0) & bit) !== 0 ? 1 : 0);
+      if (count > 0) plain[junkField(ctx.blockerSide[t.idx], ctx.blockerIsLow[t.idx])] -= count;
     }
     for (const p of pools) {
       const pc = getPoolCounts(base.poolBits, p.poolIdx);
@@ -2110,11 +2166,22 @@ export function enumerateActionsC(
     if (n > own.length) ways.push({ state: addJunk(base, side, isLow, -1), count: n - own.length, thinned: side });
     return ways;
   };
-  const dropBlocker = (base: LevelCState, t: ResolvedTarget): LevelCState => ({
-    ...addJunk(base, ctx.blockerSide[t.idx], ctx.blockerIsLow[t.idx], -1),
-    blk: base.blk & ~(1 << t.idx),
-    craftedId: base.craftedId === CRAFTED_JUNK && ctx.craftedBlocks === t.idx ? -1 : base.craftedId,
-  });
+  const dropBlocker = (base: LevelCState, t: ResolvedTarget, dropCrafted?: boolean): LevelCState => {
+    const bit = 1 << t.idx;
+    const hasTwo = ((base.blk2 ?? 0) & bit) !== 0;
+    const nextBlk2 = hasTwo ? (base.blk2! & ~bit) : (base.blk2 ?? 0);
+    const clearCrafted =
+      base.craftedId === CRAFTED_JUNK &&
+      ctx.craftedBlocks === t.idx &&
+      (dropCrafted !== undefined ? dropCrafted : !hasTwo);
+    const { blk2: _oldBlk2, ...rest } = base;
+    return {
+      ...addJunk(rest, ctx.blockerSide[t.idx], ctx.blockerIsLow[t.idx], -1),
+      blk: hasTwo ? base.blk : base.blk & ~bit,
+      ...(nextBlk2 ? { blk2: nextBlk2 } : {}),
+      craftedId: clearCrafted ? -1 : base.craftedId,
+    };
+  };
   /** Whether a desecration put target `i` on the item. */
   const isFromDes = (base: LevelCState, i: number) =>
     targets[i].isDesecrated || (base.desSlot === DES_PLAIN_TARGET && ctx.desPlainTarget === i);
@@ -2236,14 +2303,21 @@ export function enumerateActionsC(
       for (const t of targets) {
         if (t.pool) continue;
         const side = ctx.blockerSide[t.idx];
-        if ((base.blk & (1 << t.idx)) === 0 || skipsSide(side)) continue;
+        const bit = 1 << t.idx;
+        if ((base.blk & bit) === 0 || skipsSide(side)) continue;
         const isLow = ctx.blockerIsLow[t.idx];
-        buckets.push({
-          state: dropBlocker(base, t),
-          count: 1,
-          req: junkReq(isLow),
-          min: lowest(isLow),
-        });
+        const hasTwo = ((base.blk2 ?? 0) & bit) !== 0;
+        if (hasTwo && base.craftedId === CRAFTED_JUNK && ctx.craftedBlocks === t.idx) {
+          buckets.push({ state: dropBlocker(base, t, true), count: 1, req: junkReq(isLow), min: lowest(isLow) });
+          buckets.push({ state: dropBlocker(base, t, false), count: 1, req: junkReq(isLow), min: lowest(isLow) });
+        } else {
+          buckets.push({
+            state: dropBlocker(base, t),
+            count: hasTwo ? 2 : 1,
+            req: junkReq(isLow),
+            min: lowest(isLow),
+          });
+        }
       }
       if (!skipsSide('S')) {
         const fp = fracPoolOf(base.fracId);
@@ -2358,7 +2432,12 @@ export function enumerateActionsC(
     side: AffixSide
   ): readonly Removal[] => {
     for (const t of targets) {
-      if (t.pool || ctx.blockerSide[t.idx] !== side || (base.blk & (1 << t.idx)) === 0) continue;
+      const bit = 1 << t.idx;
+      if (t.pool || ctx.blockerSide[t.idx] !== side || (base.blk & bit) === 0) continue;
+      const hasTwo = ((base.blk2 ?? 0) & bit) !== 0;
+      if (hasTwo && base.craftedId === CRAFTED_JUNK && ctx.craftedBlocks === t.idx) {
+        return [{ state: dropBlocker(base, t, true), prob: 0.5 }, { state: dropBlocker(base, t, false), prob: 0.5 }];
+      }
       return [{ state: dropBlocker(base, t), prob: 1 }];
     }
     if (side === 'S') {
@@ -2404,7 +2483,7 @@ export function enumerateActionsC(
           if (gained !== 0) {
             return { state: { ...r.state, fracId: 31 - Math.clz32(gained) }, prob: r.prob };
           }
-          if (r.state.blk !== sac.state.blk) {
+          if (r.state.blk !== sac.state.blk || (r.state.blk2 ?? 0) !== (sac.state.blk2 ?? 0)) {
             return { state: { ...r.state, fracId: FRAC_DEAD }, prob: r.prob };
           }
           if (side === 'S' && r.state.poolBits !== sac.state.poolBits) {

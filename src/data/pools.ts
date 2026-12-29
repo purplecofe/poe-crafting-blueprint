@@ -223,23 +223,23 @@ export const DES_POOL_KINDS: readonly DesPoolJamKind[] = ['sym1', 'sym2', 'extra
 
 /**
  * `desSlot` codes for abyss junk overlapping a pool:
- * - Pool 0: 32..41 (5 kinds × 2 for isLow)
- * - Pool 1: 42..49 (4 kinds × 2 for isLow)
+ * - Pool 0: 36..45 (5 kinds × 2 for isLow)
+ * - Pool 1: 46..53 (4 kinds × 2 for isLow)
  */
 export const desPoolJunkCode = (poolIdx: number, kind: DesPoolJamKind, isLow: boolean): number => {
-  const base = poolIdx === 0 ? 32 : 42;
+  const base = poolIdx === 0 ? 36 : 46;
   return base + DES_POOL_KINDS.indexOf(kind) * 2 + (isLow ? 1 : 0);
 };
 
 export function desPoolJunkOf(
   desSlot: number
 ): { readonly poolIdx: number; readonly kind: DesPoolJamKind; readonly isLow: boolean } | null {
-  if (desSlot >= 32 && desSlot <= 41) {
-    const off = desSlot - 32;
+  if (desSlot >= 36 && desSlot <= 45) {
+    const off = desSlot - 36;
     return { poolIdx: 0, kind: DES_POOL_KINDS[off >> 1], isLow: (off & 1) === 1 };
   }
-  if (desSlot >= 42 && desSlot <= 49) {
-    const off = desSlot - 42;
+  if (desSlot >= 46 && desSlot <= 53) {
+    const off = desSlot - 46;
     return { poolIdx: 1, kind: DES_POOL_KINDS[off >> 1], isLow: (off & 1) === 1 };
   }
   return null;
@@ -247,15 +247,15 @@ export function desPoolJunkOf(
 
 /**
  * `desSlot` codes for a starting item's ordinary pool hit placed by desecration:
- * - Pool 0: 50..52 (slot 0=sym, 1=extra, 2=extra2)
- * - Pool 1: 53..54 (slot 0=sym, 1=extra)
+ * - Pool 0: 54..56 (slot 0=sym, 1=extra, 2=extra2)
+ * - Pool 1: 57..58 (slot 0=sym, 1=extra)
  */
 export const desPoolHitCode = (poolIdx: number, slot: PoolSlotKind): number =>
-  poolIdx === 0 ? 50 + slot : 53 + slot;
+  poolIdx === 0 ? 54 + slot : 57 + slot;
 
 export function desPoolHitOf(desSlot: number): { readonly poolIdx: number; readonly slot: PoolSlotKind } | null {
-  if (desSlot >= 50 && desSlot <= 52) return { poolIdx: 0, slot: (desSlot - 50) as PoolSlotKind };
-  if (desSlot >= 53 && desSlot <= 54) return { poolIdx: 1, slot: (desSlot - 53) as PoolSlotKind };
+  if (desSlot >= 54 && desSlot <= 56) return { poolIdx: 0, slot: (desSlot - 54) as PoolSlotKind };
+  if (desSlot >= 57 && desSlot <= 58) return { poolIdx: 1, slot: (desSlot - 57) as PoolSlotKind };
   return null;
 }
 

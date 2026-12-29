@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { getEssenceIconPath, getFallbackAssetUrl, getPrimaryAssetUrl } from '../data/assets';
 import { chaosMinReqForEle } from '../data/pools';
-import { requiredLevelOf, type AffixSide, type ResolvedMod, type WeaponBase } from '../data/types';
+import { requiredLevelOf, type AffixSide, type CraftingRuneMeta, type ResolvedMod, type WeaponBase } from '../data/types';
 import { useWords, type Messages } from '../i18n';
 import type { ModName, TargetName } from '../i18n/zh';
 import { getEssenceNameZh, poolEssenceName, type EssenceTier } from '../rules/mechanicsRegistry';
@@ -113,12 +113,13 @@ function Tiers({ kind, label, isOn, isPressed, onPick }: {
 
 const SOURCES = ['roll', 'essence', 'abyss', 'bloodmark'] as const;
 
-export function AffixPicker({ kinds, side, chosen, blocked, itemClass, disabledEssenceTiers, onAdd }: {
+export function AffixPicker({ kinds, side, chosen, blocked, itemClass, runes, disabledEssenceTiers, onAdd }: {
   kinds: readonly AffixKind[];
   side: AffixSide;
   chosen: readonly AffixKind[];
   blocked: (k: AffixKind) => string | null;
   itemClass: string;
+  runes?: readonly CraftingRuneMeta[];
   disabledEssenceTiers?: ReadonlySet<EssenceTier>;
   onAdd: (k: AffixKind) => void;
 }) {
@@ -142,10 +143,15 @@ export function AffixPicker({ kinds, side, chosen, blocked, itemClass, disabledE
       <ul>
         {list.map(({ k, chance, ess }) => {
           const why = blocked(k);
+          const rune = k.runeId ? runes?.find((r) => r.id === k.runeId) : undefined;
           return (
             <li key={k.key}>
               <button disabled={!!why} onClick={() => onAdd(k)} title={textOf(k.tiers[0])}>
-                <span className="nm">{k.label[locale]}{lineCount(k) > 1 && <small>{m.oneModifier(lineCount(k))}</small>}</span>
+                <span className="nm">
+                  {k.label[locale]}
+                  {rune && <small className="rune-tag">{nameOf(rune)}</small>}
+                  {lineCount(k) > 1 && <small>{m.oneModifier(lineCount(k))}</small>}
+                </span>
                 {why && <small>{why}</small>}
                 {!why && ess && <Img path={getEssenceIconPath(ess.name)} alt={m.canUseEssence(nameOf(essence(ess.name)))} />}
                 {!why && k.source === 'roll' && <em>{pct(chance)}</em>}
@@ -213,7 +219,7 @@ export function Picked({ kind, pick, itemClass, held, follows, pool, disabledEss
       {kind.pool && pool && onPick && (
         <div className="tools">
           <div className="tiers" role="group" aria-label={m.poolCount}>
-            {[1, 2, 3].map((n) => (
+            {Array.from({ length: Math.max(3, pool.maxCount) }, (_, i) => i + 1).map((n) => (
               <button
                 key={n}
                 type="button"

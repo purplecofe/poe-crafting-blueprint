@@ -12,6 +12,7 @@ import {
   canStartFromMagic,
   modsShareGroup,
   type AffixSide,
+  type CraftingRuneId,
   type CraftingTargetSpec,
   type FlexPoolId,
   type ItemCategoryProfile,
@@ -47,6 +48,7 @@ export interface AffixKind {
   readonly groups: ReadonlySet<string>;
   readonly tiers: readonly ResolvedMod[];
   readonly sideWeight: number;
+  readonly runeId?: CraftingRuneId;
   readonly pool?: FlexPoolKindMeta;
 }
 
@@ -173,10 +175,20 @@ export function buildKinds(pool: ResolvedWeaponPool): AffixKind[] {
     const weight = { P: 0, S: 0 };
     for (const m of mods) weight[m.side] += m.weight;
     for (const m of mods) {
-      const key = `${source}|${m.side}|${m.primaryGroup}|${m.stats.join('+')}`;
+      const runePart = source === 'roll' && m.runeId ? `:rune:${m.runeId}:${m.id.replace(/\d+$/, '')}` : '';
+      const key = `${source}|${m.side}|${m.primaryGroup}|${m.stats.join('+')}${runePart}`;
       let kind = kinds.get(key);
       if (!kind) {
-        kind = { key, label: { zh: '', en: '' }, side: m.side, source, groups: new Set(), tiers: [], sideWeight: weight[m.side] };
+        kind = {
+          key,
+          label: { zh: '', en: '' },
+          side: m.side,
+          source,
+          groups: new Set(),
+          tiers: [],
+          sideWeight: weight[m.side],
+          ...(source === 'roll' && m.runeId ? { runeId: m.runeId } : {}),
+        };
         kinds.set(key, kind);
       }
       kind.tiers.push(m);
@@ -278,9 +290,9 @@ export function buildKinds(pool: ResolvedWeaponPool): AffixKind[] {
   return out;
 }
 
-/** Every affix a base can have at an item level. */
-export const kindsFor = (data: WeaponDataset, baseId: string, ilvl: number) =>
-  buildKinds(resolveWeaponPool(data, baseId, ilvl, DEFAULT_COMMUNITY_OVERLAY));
+/** Every affix a base can have at an item level, with optional active Warping Runes. */
+export const kindsFor = (data: WeaponDataset, baseId: string, ilvl: number, runeIds?: readonly string[]) =>
+  buildKinds(resolveWeaponPool(data, baseId, ilvl, DEFAULT_COMMUNITY_OVERLAY, runeIds));
 
 /** An item can have one of these, but nothing the planner knows can add it, so it is only a target while the item has it. */
 export const isHeldOnly = (kind: AffixKind) => kind.source === 'genesis' || kind.source === 'otherworldly';
@@ -501,7 +513,7 @@ export function carryPicks(
     const kind = to.find((k) => k.key === p.key);
     if (kind?.pool) {
       const includeChaos = Boolean(p.includeChaos && kind.pool.extraGroup && kind.pool.extraTiers.length > 0);
-      const maxCount = Math.min(3, kind.pool.symGroups.length + (includeChaos ? 1 : 0), room[kind.side]);
+      const maxCount = Math.min(kind.pool.symGroups.length + (includeChaos ? 1 : 0), room[kind.side]);
       if (maxCount >= 1) {
         const count = Math.min(p.count ?? 1, maxCount);
         room[kind.side] -= count;

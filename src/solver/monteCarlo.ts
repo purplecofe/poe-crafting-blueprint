@@ -371,6 +371,8 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
   const expJamsS = compileExpJams(ctx.pool.suffixes);
 
   const usePools = ctx.pools.length > 0;
+  const multiBlkCount = ctx.targets.filter((t) => !t.pool && t.blockedGroups.size > 1).length;
+  const useBig = usePools || multiBlkCount > 1;
   const requiredS = ctx.targets.reduce((sum, t) => sum + (t.side === 'S' ? (t.pool ? t.pool.count : 1) : 0), 0);
   const poolDeadArr = ctx.pools.map((p) =>
     isFracDeadPoolBlocker(
@@ -395,10 +397,11 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
     fC: number,
     dS: number,
     b: number,
+    b2: number,
     cC: number,
     kn: number,
     kf: number
-  ) => (((((((((kn * 8 + kf) * 3 + r) * 64 + m) * 8 + lP) * 8 + hP) * 8 + lS) * 8 + hS) * 16 + fC) * 32 + dS) * 64 * 8 + b * 8 + cC;
+  ) => ((((((((((kn * 8 + kf) * 3 + r) * 128 + m) * 8 + lP) * 8 + hP) * 8 + lS) * 8 + hS) * 16 + fC) * 64 + dS) * 128 + b) * 32 + b2 * 16 + cC;
   const packCBig = (
     r: number,
     m: number,
@@ -409,23 +412,25 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
     fC: number,
     dS: number,
     b: number,
+    b2: number,
     cC: number,
     kn: number,
     kf: number,
     pb: number
   ): bigint => {
     let v = BigInt(pb);
-    v = (v << 6n) | BigInt(kn);
+    v = (v << 7n) | BigInt(kn);
     v = (v << 3n) | BigInt(kf);
     v = (v << 2n) | BigInt(r);
-    v = (v << 6n) | BigInt(m);
+    v = (v << 7n) | BigInt(m);
     v = (v << 3n) | BigInt(lP);
     v = (v << 3n) | BigInt(hP);
     v = (v << 3n) | BigInt(lS);
     v = (v << 3n) | BigInt(hS);
     v = (v << 5n) | BigInt(fC);
     v = (v << 6n) | BigInt(dS);
-    v = (v << 6n) | BigInt(b);
+    v = (v << 7n) | BigInt(b);
+    v = (v << 7n) | BigInt(b2);
     v = (v << 4n) | BigInt(cC);
     return v;
   };
@@ -438,7 +443,7 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
   const actMinLvl = new Int8Array(graph.numStates);
   for (let s = 0; s < graph.numStates; s++) {
     const st = graph.states[s];
-    if (usePools) {
+    if (useBig) {
       const idx =
         st.rarity === 0
           ? 0n
@@ -449,9 +454,10 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
               st.highP,
               st.lowS,
               st.highS,
-              encodeFracBig(st.fracId),
+              usePools ? encodeFracBig(st.fracId) : encodeFrac(st.fracId),
               st.desSlot,
               st.blk,
+              st.blk2 ?? 0,
               st.craftedId + 1,
               st.known ?? 0,
               st.known ? st.kfrac ?? 0 : 0,
@@ -472,6 +478,7 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
               encodeFrac(st.fracId),
               st.desSlot,
               st.blk,
+              (st.blk2 ?? 0) ? 1 : 0,
               st.craftedId + 1,
               st.known ?? 0,
               st.known ? st.kfrac ?? 0 : 0
@@ -522,6 +529,7 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
   let craftedSlot = -1;
   let mask = 0;
   let blk = 0;
+  let blk2 = 0;
   let lowP = 0;
   let highP = 0;
   let lowS = 0;
@@ -549,6 +557,7 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
     craftedSlot = -1;
     mask = 0;
     blk = 0;
+    blk2 = 0;
     lowP = 0;
     highP = 0;
     lowS = 0;
@@ -563,12 +572,12 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
   const knownFrac = () => (known && fracSlot >= 0 ? slotKnown[fracSlot] : 0);
   /** Graph state of the current item, or -1. */
   const stateNow = (): number => {
-    if (usePools) {
+    if (useBig) {
       return (
         slotOfBig.get(
           rarity === 0
             ? 0n
-            : packCBig(rarity, mask, lowP, highP, lowS, highS, fracCode, desSlot, blk, craftedCode, known, knownFrac(), poolBits)
+            : packCBig(rarity, mask, lowP, highP, lowS, highS, fracCode, desSlot, blk, blk2, craftedCode, known, knownFrac(), poolBits)
         ) ?? -1
       );
     }
@@ -576,7 +585,7 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
       slotOf.get(
         rarity === 0
           ? 0
-          : packC(rarity, mask, lowP, highP, lowS, highS, fracCode, desSlot, blk, craftedCode, known, knownFrac())
+          : packC(rarity, mask, lowP, highP, lowS, highS, fracCode, desSlot, blk, blk2 ? 1 : 0, craftedCode, known, knownFrac())
       ) ?? -1
     );
   };
@@ -623,7 +632,11 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
     slotKnown[pos] = 0;
     slotPoolIdx[pos] = pIdx;
     slotPoolRole[pos] = pRole;
-    if (!isDesFlag && isNatural(pool) && slotBlocks[pos] >= 0) blk |= 1 << slotBlocks[pos];
+    if (!isDesFlag && isNatural(pool) && slotBlocks[pos] >= 0) {
+      const bit = 1 << slotBlocks[pos];
+      if (blk & bit) blk2 |= bit;
+      else blk |= bit;
+    }
 
     const gs = pool.groupIds[modIdx];
     for (let k = 0; k < gs.length; k++) groupCnt[gs[k]]++;
@@ -724,7 +737,11 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
     const pIdx = slotPoolIdx[pos];
     const pRole = slotPoolRole[pos];
     const lo = slotIsLow[pos];
-    if (!isDesFlag && isNatural(pool) && slotBlocks[pos] >= 0) blk &= ~(1 << slotBlocks[pos]);
+    if (!isDesFlag && isNatural(pool) && slotBlocks[pos] >= 0) {
+      const bit = 1 << slotBlocks[pos];
+      if (blk2 & bit) blk2 &= ~bit;
+      else blk &= ~bit;
+    }
     if (ti >= 0) mask &= ~(1 << ti);
     else if (pRole === 1 || pRole === 3 || pRole === 5) bumpPoolBits(pIdx, pRole, -1);
     else {
@@ -865,6 +882,7 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
     const junk = slotsWhere((i) => slotSide[i] === side && slotTIdx[i] < 0 && slotPoolRole[i] !== 1 && slotPoolRole[i] !== 3 && slotPoolRole[i] !== 5);
     const least = Math.min(...junk.map(sacrificeRank));
     const equal = junk.filter((i) => sacrificeRank(i) === least);
+    if (equal.length > 1 && equal.includes(craftedSlot)) return equal;
     return equal.length > 1 && slotKnown[equal[0]] ? equal.filter((i) => slotKnown[i]) : equal.slice(0, 1);
   };
   /** Slot of the junk a mark replaces, or -1 if there is none. */
@@ -1064,7 +1082,7 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
     const slots = Array.from({ length: n }, (_, i) =>
       [slotPool[i], slotKnown[i], slotSide[i], slotSrc[i], slotIsDes[i], slotReq[i], slotTIdx[i], slotIsLow[i], slotBlocks[i], slotPoolIdx[i], slotPoolRole[i]] as const
     );
-    const old = [known, rarity, fracSlot, desSlotIdx, craftedSlot, mask, blk, lowP, highP, lowS, highS, fracCode, desSlot, craftedCode, pCnt, sCnt, poolBits];
+    const old = [known, rarity, fracSlot, desSlotIdx, craftedSlot, mask, blk, blk2, lowP, highP, lowS, highS, fracCode, desSlot, craftedCode, pCnt, sCnt, poolBits];
     const out = body();
     for (let i = 0; i < len; i++) for (const g of slotSrc[i].groupIds[slotPool[i]]) groupCnt[g]--;
     len = n;
@@ -1072,21 +1090,21 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
       [slotPool[i], slotKnown[i], slotSide[i], slotSrc[i], slotIsDes[i], slotReq[i], slotTIdx[i], slotIsLow[i], slotBlocks[i], slotPoolIdx[i], slotPoolRole[i]] = slot;
       for (const g of slotSrc[i].groupIds[slotPool[i]]) groupCnt[g]++;
     });
-    [known, rarity, fracSlot, desSlotIdx, craftedSlot, mask, blk, lowP, highP, lowS, highS, fracCode, desSlot, craftedCode, pCnt, sCnt, poolBits] = old;
+    [known, rarity, fracSlot, desSlotIdx, craftedSlot, mask, blk, blk2, lowP, highP, lowS, highS, fracCode, desSlot, craftedCode, pCnt, sCnt, poolBits] = old;
     return out;
   };
 
   /** `undoable` for a body that only adds modifiers, so those already there need no copy. */
   const undoAdded = (body: () => number): number => {
     const n = len;
-    const k = known, r = rarity, f = fracSlot, d = desSlotIdx, c = craftedSlot, m = mask, b = blk, lp = lowP, hp = highP,
+    const k = known, r = rarity, f = fracSlot, d = desSlotIdx, c = craftedSlot, m = mask, b = blk, b2 = blk2, lp = lowP, hp = highP,
       ls = lowS, hs = highS, fc = fracCode, ds = desSlot, cc = craftedCode, p = pCnt, q = sCnt, pb = poolBits;
     const out = body();
     while (len > n) {
       len--;
       for (const g of slotSrc[len].groupIds[slotPool[len]]) groupCnt[g]--;
     }
-    known = k; rarity = r; fracSlot = f; desSlotIdx = d; craftedSlot = c; mask = m; blk = b; lowP = lp; highP = hp;
+    known = k; rarity = r; fracSlot = f; desSlotIdx = d; craftedSlot = c; mask = m; blk = b; blk2 = b2; lowP = lp; highP = hp;
     lowS = ls; highS = hs; fracCode = fc; desSlot = ds; craftedCode = cc; pCnt = p; sCnt = q; poolBits = pb;
     return out;
   };
@@ -1161,7 +1179,7 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
     const add = () => meanAfterAdd(-1, minLvl);
     const essence = () => undoAdded(() => { addEssence(arg, extra); return valueNow(); });
     switch (code) {
-      case 0: return V![usePools ? slotOfBig.get(0n)! : slotOf.get(0)!];
+      case 0: return V![useBig ? slotOfBig.get(0n)! : slotOf.get(0)!];
       case 1: return undoable(() => { clearItem(); rarity = 1; return add(); });
       case 2: case 5: return add();
       case 3: return undoAdded(() => { rarity = 2; return add(); });
@@ -1369,7 +1387,7 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
                   addMod(vPool, picked, 0);
                   fracSlot = len - 1;
                   if (slotTIdx[fracSlot] === arg) {
-                    fracCode = encodeFrac(arg);
+                    fracCode = usePools ? encodeFracBig(arg) : encodeFrac(arg);
                   } else {
                     const mod = vialMods[vIdx][picked];
                     const blocksAnyUnheld = ctx.targets.some(

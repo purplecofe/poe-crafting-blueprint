@@ -149,6 +149,8 @@ export interface RouteMap {
   readonly steps: readonly RouteStep[];
   readonly shopping: readonly (RouteMaterial & { readonly count: number })[];
   readonly bases: number;
+  /** Expected Warping Rune copies consumed when restarting bases (count equals `bases`). */
+  readonly runes?: readonly (RouteMaterial & { readonly count: number })[];
   /** Minimum non-unique rarity of the base item (0 = white base, 1 = Magic base). */
   readonly baseRarity: 0 | 1;
   readonly expectedSteps: number;
@@ -327,6 +329,10 @@ function boardOf(st: LevelCState, ctx: ResolvedGoalContext): RouteBoard {
       if (t.pool || ctx.blockerSide[t.idx] !== s || (st.blk & (1 << t.idx)) === 0) continue;
       out.push({ kind: 'blocker', target: t.idx });
       junk--;
+      if (((st.blk2 ?? 0) & (1 << t.idx)) !== 0) {
+        out.push({ kind: 'blocker', target: t.idx });
+        junk--;
+      }
     }
     if (s === 'S') {
       for (const p of ctx.pools) {
@@ -415,6 +421,7 @@ const lookOf = (st: LevelCState) => {
     st.lowP + st.highP,
     st.lowS + st.highS,
     st.blk,
+    ...(st.blk2 ? [`b2${st.blk2}`] : []),
     fracJunkOf(st.fracId)?.side ?? st.fracId,
     abyssTag,
     st.craftedId,
@@ -463,8 +470,10 @@ function outcomeOf(
   }
   const gainedBits = to.mask & ~from.mask;
   const lostBits = from.mask & ~to.mask;
-  const jammedBits = to.blk & ~from.blk;
-  const freedBits = from.blk & ~to.blk & ~gainedBits;
+  const jammedBits1 = to.blk & ~from.blk;
+  const jammedBits2 = (to.blk2 ?? 0) & ~(from.blk2 ?? 0);
+  const jammedBits = jammedBits1 | jammedBits2;
+  const freedBits = (from.blk & ~to.blk & ~gainedBits) | ((from.blk2 ?? 0) & ~(to.blk2 ?? 0) & ~gainedBits);
   const gainedRefs: TargetRef[] = targetsIn(gainedBits);
   const lostRefs: TargetRef[] = targetsIn(lostBits);
   const blockedTargets: TargetRef[] = jammedBits ? targetsIn(jammedBits) : [];
@@ -503,8 +512,12 @@ function outcomeOf(
   const dS = to.lowS + to.highS - from.lowS - from.highS;
   const added = dP > 0 ? 'P' : dS > 0 ? 'S' : null;
   const removed = dP < 0 ? 'P' : dS < 0 ? 'S' : null;
-  const fixedJammedP = targetsIn(jammedBits).filter((i) => typeof i === 'number' && ctx.blockerSide[i] === 'P').length;
-  const fixedJammedS = targetsIn(jammedBits).filter((i) => typeof i === 'number' && ctx.blockerSide[i] === 'S').length;
+  const fixedJammedP =
+    targetsIn(jammedBits1).filter((i) => typeof i === 'number' && ctx.blockerSide[i] === 'P').length +
+    targetsIn(jammedBits2).filter((i) => typeof i === 'number' && ctx.blockerSide[i] === 'P').length;
+  const fixedJammedS =
+    targetsIn(jammedBits1).filter((i) => typeof i === 'number' && ctx.blockerSide[i] === 'S').length +
+    targetsIn(jammedBits2).filter((i) => typeof i === 'number' && ctx.blockerSide[i] === 'S').length;
   const plainP = Math.max(0, dP - fixedJammedP);
   const plainS = Math.max(0, dS - fixedJammedS - poolJammedS);
   const extraJunk: AffixSide | null = plainP + plainS === 1 ? (plainP === 1 ? 'P' : 'S') : null;
@@ -835,6 +848,16 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = 
   const stepOrder = (id: StepId, s: { uses: number; time: number }) =>
     id === startStepId ? -Infinity : s.time / s.uses;
 
+  const runes: (RouteMaterial & { count: number })[] = [];
+  if (ctx.pool.runes.length > 0 && bases > 1e-6) {
+    for (const r of ctx.pool.runes) {
+      const entry = { name: r.name, nameZh: r.nameZh, iconPath: r.iconPath, count: bases };
+      runes.push(entry);
+      const prev = shopping.get(r.name);
+      shopping.set(r.name, { ...entry, count: (prev?.count ?? 0) + bases });
+    }
+  }
+
   return {
     steps: [...steps.entries()]
       .sort(([idA, a], [idB, b]) => stepOrder(idA, a) - stepOrder(idB, b))
@@ -853,6 +876,7 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = 
       }),
     shopping: [...shopping.values()].sort((a, b) => b.count - a.count),
     bases,
+    ...(runes.length > 0 ? { runes } : {}),
     baseRarity: ctx.profile.minRarity,
     expectedSteps: sol.stepV[startId],
     startSituationId,
