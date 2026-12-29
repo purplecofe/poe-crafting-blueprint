@@ -1,12 +1,13 @@
 import type { AffixSide, CurrencyTier, DefenceArchetype, MacroCategory, MechanismId } from '../data/types';
 import type { ErrorDetail } from '../errors';
 import type { CurrencyGroupId, EssenceTier } from '../rules/mechanicsRegistry';
-import type { LowJunk, OutcomeText, RouteSlot, StepId } from '../solver/routeMap';
+import type { LowJunk, OutcomeText, RouteSlot, StepId, TargetRef } from '../solver/routeMap';
 import type { AffixSource, ModSource } from '../ui/affixes';
 import type { ItemLock, ItemRejection } from '../ui/itemText';
 
-/** Looks up what the player calls a target, by its index in the solved goal. */
-export type TargetName = (target: number) => string;
+/** Looks up what the player calls a target, by its index in the solved goal and optional pool variant. */
+export type TargetName = (target: number, variant?: 'sym' | 'extra' | 'extra2') => string;
+const refName = (ref: TargetRef, name: TargetName) => (typeof ref === 'number' ? name(ref) : name(ref.target, ref.variant));
 /** Looks up the text of a modifier the player's item came with, by its id. */
 export type ModName = (modId: string) => string;
 export type Method = MechanismId;
@@ -58,9 +59,10 @@ const steps: Readonly<Record<StepId, readonly [name: string, why: string]>> = {
 };
 
 function outcome(o: OutcomeText, name: TargetName): string {
-  const names = (targets: readonly number[]) => list(targets.map((t) => `{${name(t)}}`));
+  const names = (targets: readonly TargetRef[]) => list(targets.map((t) => `{${refName(t, name)}}`));
   switch (o.type) {
     case 'lockedBlocker': return '鎖到擋住目標的詞';
+    case 'lockedPoolBlocker': return `鎖到卡住 ${names([o.target])} 的同類詞`;
     case 'lockedTarget': return `鎖到 ${names([o.target])}`;
     case 'lockedJunk': return `鎖到沒用的${SIDE[o.side]}`;
     case 'gainedAndLost': return `出 ${names(o.gained)}，但洗掉 ${names(o.lost)}`;
@@ -74,6 +76,16 @@ function outcome(o: OutcomeText, name: TargetName): string {
     case 'unblocked': return `拿掉卡住 ${names(o.targets)} 的同類詞`;
     case 'lost': return `洗掉 ${names(o.lost)}${o.added ? `，補回沒用的${SIDE[o.added]}` : ''}`;
     case 'abyssMissed':
+      if (o.poolJam) {
+        if (o.poolJam.kind === 'extra') return `沒揭到，拿到會卡住 {${name(o.poolJam.target, 'extra')}} 的深淵雜詞`;
+        if (o.poolJam.kind === 'extra2') return `沒揭到，拿到會卡住 {${name(o.poolJam.target, 'extra2')}} 的深淵雜詞`;
+        if (o.poolJam.kind === 'sym1_extra') {
+          return `沒揭到，拿到會卡住 {${name(o.poolJam.target, 'sym')}} 與 {${name(o.poolJam.target, 'extra')}} 的深淵雜詞`;
+        }
+        return o.poolJam.kind === 'sym2'
+          ? `沒揭到，拿到會卡住 2 條 {${name(o.poolJam.target, 'sym')}} 的深淵雜詞`
+          : `沒揭到，拿到會卡住 {${name(o.poolJam.target, 'sym')}} 的深淵雜詞`;
+      }
       return o.blocks === null ? '沒揭到，只能先拿一條深淵雜詞' : `沒揭到，拿到會卡住 ${names([o.blocks])} 的深淵雜詞`;
     case 'removedJunk': return `拿掉一條${o.side ? SIDE[o.side] : ''}雜詞`;
     case 'swappedJunk': return `${SIDE[o.removed]}雜詞換成${SIDE[o.added]}雜詞`;
@@ -87,15 +99,27 @@ function outcome(o: OutcomeText, name: TargetName): string {
 
 function slot(s: RouteSlot, name: TargetName, modName: ModName): string {
   switch (s.kind) {
-    case 'hit':
-    case 'locked': return name(s.target);
-    case 'blocker': return `卡住${name(s.target)}的同類詞`;
+    case 'hit': return s.desecrated ? `${name(s.target, s.variant)}（深淵）` : name(s.target, s.variant);
+    case 'locked': return name(s.target, s.variant);
+    case 'blocker':
+    case 'lockedBlocker': return `卡住${name(s.target, s.variant)}的同類詞`;
     case 'junk':
     case 'lockedJunk': return `雜詞${SIDE[s.side]}`;
     case 'empty': return `空${SIDE[s.side]}`;
     case 'ownJunk':
     case 'lockedOwnJunk': return modName(s.modId);
-    case 'abyssJunk': return s.blocks === null ? '深淵雜詞' : `深淵雜詞，卡住${name(s.blocks)}`;
+    case 'abyssJunk':
+      if (s.poolJam) {
+        if (s.poolJam.kind === 'extra') return `深淵雜詞，卡住${name(s.poolJam.target, 'extra')}`;
+        if (s.poolJam.kind === 'extra2') return `深淵雜詞，卡住${name(s.poolJam.target, 'extra2')}`;
+        if (s.poolJam.kind === 'sym1_extra') {
+          return `深淵雜詞，卡住${name(s.poolJam.target, 'sym')}與${name(s.poolJam.target, 'extra')}`;
+        }
+        return s.poolJam.kind === 'sym2'
+          ? `深淵雜詞，卡住 2 條${name(s.poolJam.target, 'sym')}`
+          : `深淵雜詞，卡住${name(s.poolJam.target, 'sym')}`;
+      }
+      return s.blocks === null ? '深淵雜詞' : `深淵雜詞，卡住${name(s.blocks)}`;
   }
 }
 
@@ -284,6 +308,24 @@ export const zh = {
   atLeast: (affix: string) => `最低 ${affix}`,
   /** For a modifier the game prints on several lines. */
   oneModifier: (lines: number) => `這是同一條詞，遊戲裡分成 ${lines} 行`,
+  poolCount: '需要條數',
+  poolIncludeChaos: '含混沌抗',
+  poolProgress: (have: number, need: number) => `已有 ${have} / ${need} 條`,
+  poolNeedMore: (n: number) => `再補 ${n} 條`,
+  poolChaosAlso: (text: string) => `混沌抗最低 ${text}`,
+  poolEleName: '元素抗性',
+  poolChaosName: '混沌抗性',
+  poolGroupName: {
+    FireResistance: '火抗',
+    ColdResistance: '冰抗',
+    LightningResistance: '電抗',
+    ChaosResistance: '混沌抗',
+    Strength: '力量',
+    Dexterity: '敏捷',
+    Intelligence: '智慧',
+  } as Readonly<Record<string, string>>,
+  poolAttrShort: { Strength: '力量', Dexterity: '敏捷', Intelligence: '智慧' } as Readonly<Record<string, string>>,
+  poolAttrName: '屬性',
   sideFull: (side: AffixSide) => `${SIDE[side]}已滿`,
   sameGroup: (other: string) => `和「${other}」不能並存`,
   oneAbyss: '一件只能有一條深淵詞',
@@ -586,7 +628,7 @@ export const zh = {
         },
         manyTargets: {
           what: '目標很多的裝備',
-          why: '全部在你的瀏覽器裡算，超過 8 萬種裝備狀態就會停下來。',
+          why: '全部在你的瀏覽器裡算，超過 15 萬種裝備狀態就會停下來。',
           instead: '拿掉一兩條目標再試。',
         },
       },

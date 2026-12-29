@@ -52,8 +52,8 @@ export const STEP_IDS = [
 ] as const;
 export type StepId = (typeof STEP_IDS)[number];
 
-/** `ESSENCE_REGAL:2` acts on target 2. */
-export type TargetedAction = StepId | `${StepId}:${number}`;
+/** `ESSENCE_REGAL:2` acts on target 2; `:extra` / `:extra2` act on asymmetric pool members. */
+export type TargetedAction = StepId | `${StepId}:${number}` | `${StepId}:${number}:extra` | `${StepId}:${number}:extra2`;
 
 export interface ActionMeta {
   readonly key: string;
@@ -86,23 +86,55 @@ export function tieredActionKey(baseKey: string, tier: CurrencyTier): string {
   return `${baseKey}_${tier.toUpperCase()}`;
 }
 
-/** Split an action name into its step, orb tier and target index (-1 without a target). */
+/** Split an action name into its step, orb tier, target index (-1 without a target), and optional `:extra` / `:extra2` slot. */
 export function parseAction(actionName: string): {
   baseKey: string;
   targetIdx: number;
+  extra: boolean;
+  extraSlot: 0 | 1 | 2;
   tier: CurrencyTier;
   family: OrbFamily | null;
   minModLevel: number;
 } {
-  const [head, idx] = actionName.split(':');
+  const [head, idx, tag] = actionName.split(':');
   const targetIdx = Number(idx ?? -1);
+  const extraSlot: 0 | 1 | 2 = tag === 'extra2' ? 2 : tag === 'extra' ? 1 : 0;
+  const extra = extraSlot !== 0;
   // Only orbs come in tiers: the PERFECT in ESSENCE_PERFECT is part of the step's name.
   const suffix = /_(GREATER|PERFECT)$/.exec(head);
   const untiered = suffix ? head.slice(0, suffix.index) : head;
-  if (!isTiered(untiered)) return { baseKey: head, targetIdx, tier: 'normal', family: null, minModLevel: 1 };
+  if (!isTiered(untiered)) return { baseKey: head, targetIdx, extra, extraSlot, tier: 'normal', family: null, minModLevel: 1 };
   const tier: CurrencyTier = !suffix ? 'normal' : suffix[1] === 'PERFECT' ? 'perfect' : 'greater';
   const family = TIERED_ACTION_BASES[untiered];
-  return { baseKey: untiered, targetIdx, tier, family, minModLevel: ORB_MIN_MOD_LEVEL[family][tier] };
+  return { baseKey: untiered, targetIdx, extra, extraSlot, tier, family, minModLevel: ORB_MIN_MOD_LEVEL[family][tier] };
+}
+
+const RES_ELE_ZH: Readonly<Record<string, string>> = {
+  FireResistance: '火',
+  ColdResistance: '冰',
+  LightningResistance: '電',
+};
+const RES_ELE_EN: Readonly<Record<string, string>> = {
+  FireResistance: 'Fire',
+  ColdResistance: 'Cold',
+  LightningResistance: 'Lightning',
+};
+
+export function poolEssenceName(
+  tier: EssenceOption['tier'],
+  locale: 'zh' | 'en',
+  groups: readonly string[] = ['FireResistance', 'ColdResistance', 'LightningResistance']
+): string {
+  const listZh = groups.map((g) => RES_ELE_ZH[g] ?? g).join('/');
+  const listEn = groups.map((g) => RES_ELE_EN[g] ?? g).join('/');
+  if (locale === 'zh') {
+    if (tier === 'greater') return `未持有的高階${listZh}精髓任選一顆`;
+    if (tier === 'lesser') return `未持有的低階${listZh}精髓任選一顆`;
+    return `未持有的${listZh}精髓任選一顆`;
+  }
+  if (tier === 'greater') return `Any unheld Greater ${listEn} Res Essence`;
+  if (tier === 'lesser') return `Any unheld Lesser ${listEn} Res Essence`;
+  return `Any unheld ${listEn} Res Essence`;
 }
 
 export function getEssenceNameZh(name?: string | null): string {

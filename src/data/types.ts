@@ -544,6 +544,16 @@ export interface EssenceOption {
   readonly modId: string;
 }
 
+export type FlexPoolId = 'any_res' | 'any_attr';
+
+export interface CraftingTargetPool {
+  readonly id: FlexPoolId;
+  /** Number of distinct pool members required (1..3). */
+  readonly count: number;
+  /** Only for `any_res`: also accept ChaosResistance as an asymmetric member. */
+  readonly includeChaos?: boolean;
+}
+
 export interface CraftingTargetSpec {
   readonly id: string;
   /** For logs and tests; the UI words targets itself. */
@@ -564,6 +574,8 @@ export interface CraftingTargetSpec {
   readonly isHeldOnly?: boolean;
   /** null disables essences for this target; otherwise the best one is derived. */
   readonly essenceName?: string | null;
+  /** When set, this target requires `pool.count` distinct modifiers from a flexible suffix pool. */
+  readonly pool?: CraftingTargetPool;
 }
 
 /** A Magic item to start from. When it cannot be saved, crafting restarts with fresh base items. */
@@ -607,6 +619,37 @@ export function lichOfModId(id: string): LichId | null {
   return null;
 }
 
+export interface ResolvedPoolMember {
+  readonly group: string;
+  readonly minReq: number;
+  readonly matchingMods: readonly ResolvedMod[];
+  readonly matchingIds: ReadonlySet<string>;
+  readonly blockerMods: readonly ResolvedMod[];
+  readonly blockerIds: ReadonlySet<string>;
+  readonly blockerIsLow: boolean;
+  readonly essence: EssenceOption | null;
+}
+
+export interface ResolvedPoolTarget {
+  readonly poolIdx: number;
+  readonly targetIdx: number;
+  readonly id: FlexPoolId;
+  readonly count: number;
+  readonly symMembers: readonly ResolvedPoolMember[];
+  readonly extraMember: ResolvedPoolMember | null;
+  readonly extra2Member: ResolvedPoolMember | null;
+  readonly symBlockerIsLow: boolean;
+  readonly extraBlockerIsLow: boolean;
+  readonly extra2BlockerIsLow: boolean;
+  readonly symGroups: ReadonlySet<string>;
+  readonly allGroups: ReadonlySet<string>;
+  /** Shared Essence tier for symmetric members (e.g. greater for Fire/Cold/Lightning T3+); null if none enabled. */
+  readonly symEssenceTier: EssenceOption['tier'] | null;
+  readonly symEssences: readonly EssenceOption[];
+  readonly extraEssence: EssenceOption | null;
+  readonly extra2Essence: EssenceOption | null;
+}
+
 export interface ResolvedTarget {
   readonly idx: number;
   readonly label: string;
@@ -623,6 +666,7 @@ export interface ResolvedTarget {
   readonly blockedGroups: ReadonlySet<string>;
   readonly minReq: number;
   readonly baseSideRollProb: number;
+  readonly pool: ResolvedPoolTarget | null;
 }
 
 export interface LevelCState {
@@ -637,19 +681,22 @@ export interface LevelCState {
    * roll until that junk is removed. The junk itself is also counted in lowP..highS.
    */
   readonly blk: number;
-  /** -1 = none, 0..n-1 = target idx, 100/101 = high junk P/S, 103/104 = low junk P/S, 102 = junk that shuts a target out (dead item) */
+  /** -1 = none, 0..n-1 = target idx, 10..19 = fractured pool mod (`fracPoolCode`), 100/101 = high junk P/S, 103/104 = low junk P/S, 102 = junk that shuts a target out (dead item) */
   readonly fracId: number;
   /**
    * 0 = none, 1 = targetP, 2 = targetS, 3..30 = abyss junk, see `desJunkOf`, 31 = the starting item's ordinary
-   * target that a desecration put there
+   * target that a desecration put there, 32..49 = abyss junk overlapping a pool (`desPoolJunkCode`),
+   * 50..54 = the starting item's ordinary pool hit from desecration (`desPoolHitCode`)
    */
   readonly desSlot: number;
-  /** -1 = none, 0..n-1 = target idx added via Essence (crafted modifier cap = 1), 6 = the starting item's crafted modifier, when not a target */
+  /** -1 = none, 0..n-1 = target idx added via Essence (crafted modifier cap = 1), 6 = the starting item's crafted modifier, when not a target, 10..14 = crafted pool mod (`craftedPoolCode`) */
   readonly craftedId: number;
   /** Which of the starting item's own junk is still on it, by index in `ctx.known`. Also counted in lowP..highS. */
   readonly known?: number;
   /** Index + 1 in `ctx.known` of the fractured junk, 0 or unset when that is not known junk. */
   readonly kfrac?: number;
+  /** 14-bit packed counts for flexible suffix pools (see `src/data/pools.ts`). Omitted/0 when no pool targets exist. */
+  readonly poolBits?: number;
 }
 
 export interface ActionTransitionOutcome {

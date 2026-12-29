@@ -39,8 +39,8 @@ import type { RefinedCount } from './solver/refine';
 import type { RouteMap } from './solver/routeMap';
 import type { WorkerRequest, WorkerResponse } from './solver/solver.worker';
 import {
-  accepted, addRareMod, canKeep, canTarget, carryMagic, carryPicks, clashWith, defaultMinReq, findHeldById, findOnRare, fitRare, heldMagic, isHeldOnly, plainRare,
-  kindsFor, sourceTaken, toRareStart, toTarget, withSource, type AffixKind, type Clash, type Held, type MagicPlan, type Pick, type RarePlan,
+  accepted, addRareMod, availablePoolSlots, canKeep, canTarget, carryMagic, carryPicks, clashEntriesFor, clashWith, defaultMinReq, effectiveGroups, findHeldById, findOnRare, fitRare, heldMagic, isHeldOnly, plainRare,
+  kindsFor, poolMatchesMod, slotsOf, sourceTaken, toRareStart, toTarget, usedSlots, withSource, type AffixKind, type Clash, type Held, type MagicPlan, type Pick, type RarePlan,
 } from './ui/affixes';
 import { useCanvas, useNarrow } from './ui/canvas';
 import { AffixPicker, BaseCard, Branch, HeldAffixPicker, HeldMod, Img, Picked, Rich, SideTag, Step, times, type MagicAffixRole } from './ui/nodes';
@@ -161,21 +161,24 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
    */
   const chosen = useMemo(() => {
     if (rare) {
-      const all = picked.map((c) => ({ ...c, held: heldMods.find((h) => h.kind === c.kind)?.mod ?? null }));
+      const all = picked.map((c) => ({ ...c, held: c.kind.pool ? null : heldMods.find((h) => h.kind === c.kind)?.mod ?? null }));
       return [...all.filter((c) => c.held), ...all.filter((c) => !c.held)];
     }
-    const pickedKinds = picked.map((c) => c.kind);
     const onItem = heldMods.flatMap((held) => {
       const own = picked.find((c) => c.kind === held.kind);
       if (own) return [{ ...own, held: held.mod }];
-      return canKeep(held, pickedKinds, profile)
+      return canKeep(held, picked, profile)
         ? [{ kind: held.kind, pick: { key: held.kind.key, minReq: held.mod.requiredLevel }, held: held.mod }]
         : [];
     });
     const rest = picked.filter((c) => !onItem.some((o) => o.kind === c.kind));
     return [...onItem, ...rest.map((c) => ({ ...c, held: null }))];
   }, [picked, heldMods, profile, rare]);
-  const missing = chosen.filter((c) => !c.held || c.held.requiredLevel < c.pick.minReq);
+  const poolHeldCount = (kind: AffixKind, pick: Pick) =>
+    kind.pool ? heldMods.filter((h) => poolMatchesMod(kind, pick, h.mod)).length : 0;
+  const missing = chosen.filter((c) =>
+    c.kind.pool ? poolHeldCount(c.kind, c.pick) < slotsOf(c.pick) : !c.held || c.held.requiredLevel < c.pick.minReq
+  );
   const magicSpec = useMemo(
     () => (!rare && heldMods.length > 0 ? { modIds: heldMods.map((h) => h.mod.id) } : null),
     [heldMods, rare]
@@ -226,7 +229,8 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   const magicRoleOf = (mod: ResolvedMod): MagicAffixRole | null => {
     const own = chosen.find((c) => c.held === mod);
     if (own) return missing.includes(own) ? { replaceWith: accepted(own.kind, own.pick.minReq).length } : null;
-    if (chosen.some((c) => mod.groups.some((g) => c.kind.groups.has(g)))) return 'blocker';
+    if (chosen.some((c) => c.kind.pool && poolMatchesMod(c.kind, c.pick, mod))) return null;
+    if (chosen.some((c) => mod.groups.some((g) => effectiveGroups(c.kind, c.pick).has(g)))) return 'blocker';
     return rare ? null : 'junk';
   };
 
@@ -241,7 +245,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     }
   };
   const blocked = (k: AffixKind): string | null => {
-    const clash = clashText(clashWith(k, chosen.map((c) => c.kind), profile));
+    const clash = clashText(clashWith(k, clashEntriesFor(k, chosen, picked), profile, 1));
     if (clash) return clash;
     if (k.source === 'abyss') {
       if (!mechs.desecration) return m.methodOff('desecration');
@@ -270,7 +274,28 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     const held = findOnRare(kinds, modId);
     return held ? held.kind.label[locale] : modId;
   };
-  const nameIn = (targets: readonly AffixKind[]) => (i: number) => targets[i].label[locale];
+  const nameIn =
+    (targets: readonly AffixKind[], poolGroups?: RouteMap['poolGroups']) =>
+    (i: number, variant?: 'sym' | 'extra' | 'extra2') => {
+      const t = targets[i];
+      if (t.pool && variant) {
+        const g = poolGroups?.[i];
+        const names = t.pool.id === 'any_attr' ? m.poolAttrShort : m.poolGroupName;
+        if (g) {
+          if (variant === 'sym') {
+            if (t.pool.id === 'any_res' && g.sym.length === 3) return m.poolEleName;
+            return g.sym.map((x) => names[x] ?? x).join('/');
+          }
+          const one = variant === 'extra' ? g.extra : g.extra2;
+          if (one) return one === 'ChaosResistance' ? m.poolChaosName : (names[one] ?? one);
+        }
+        if (t.pool.id === 'any_res') {
+          if (variant === 'sym') return m.poolEleName;
+          if (variant === 'extra' || variant === 'extra2') return m.poolChaosName;
+        }
+      }
+      return t.label[locale];
+    };
 
   const hash = useMemo(
     () => planToHash({ base, ilvl, picks, mechs, disabled, orbTier, magic, rare }, kinds),
@@ -362,7 +387,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
         description: '',
         baseId: base.id,
         ilvl,
-        targets: chosen.map((c) => toTarget(c.kind, c.pick.minReq)),
+        targets: chosen.map((c) => toTarget(c.kind, c.pick)),
         enabledMechanisms: mechs,
         ...(disabled ? { disabledCurrencies: disabled } : {}),
         restartPenalty: 0,
@@ -519,40 +544,69 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   const sideBranch = (side: AffixSide) => {
     const maxSide = profile.rareLimits[side];
     const mine = chosen.filter((c) => c.kind.side === side);
-    const picking = open === side && base && mine.length < maxSide;
+    const used = usedSlots(mine);
+    const hasAutoKept = !rare && mine.some((c) => !picked.some((p) => p.kind === c.kind));
+    const picking = open === side && base && (used < maxSide || hasAutoKept);
     return (
       <Branch
         node={
           <button className="n tile small" aria-expanded={open === side} disabled={!base} onClick={() => toggle(side)}>
             <span className={side === 'P' ? 'pre' : 'suf'}>{m.side[side]}</span>
-            <small>{base ? `${mine.length} / ${maxSide}` : m.pickBaseFirst}</small>
+            <small>{base ? `${used} / ${maxSide}` : m.pickBaseFirst}</small>
           </button>
         }
       >
         {(mine.length > 0 || picking) && (
           <>
-            {mine.map(({ kind, pick, held }) => (
-              <Branch
-                key={kind.key}
-                node={
-                  <Picked
-                    kind={kind}
-                    pick={pick}
-                    itemClass={base!.itemClass}
-                    held={held}
-                    follows={held !== null && !rare}
-                    disabledEssenceTiers={disabledEssenceTiers}
-                    onTier={(minReq) => {
-                      const others = picks.filter((p) => p.key !== kind.key);
-                      // Back at the tier on the item, the target follows the item again.
-                      if (held && !rare) setPicks(minReq === held.requiredLevel ? others : [...others, { key: kind.key, minReq }]);
-                      else setPicks(picks.map((p) => (p.key === kind.key ? { ...p, minReq } : p)));
-                    }}
-                    onRemove={() => setPicks(picks.filter((p) => p.key !== kind.key))}
-                  />
-                }
-              />
-            ))}
+            {mine.map(({ kind, pick, held }) => {
+              const explicitChaos = kind.pool?.extraGroup
+                ? picked.find((c) => c.kind !== kind && c.kind.groups.has(kind.pool!.extraGroup!))
+                : undefined;
+              const poolInfo = kind.pool
+                ? {
+                    maxCount: Math.min(
+                      3,
+                      kind.pool.symGroups.length + (pick.includeChaos && kind.pool.extraTiers.length > 0 ? 1 : 0),
+                      availablePoolSlots(kind, pick, chosen, picked, maxSide)
+                    ),
+                    heldCount: poolHeldCount(kind, pick),
+                    chaosBlockedReason: explicitChaos ? m.sameGroup(explicitChaos.kind.label[locale]) : null,
+                  }
+                : undefined;
+              return (
+                <Branch
+                  key={kind.key}
+                  node={
+                    <Picked
+                      kind={kind}
+                      pick={pick}
+                      itemClass={base!.itemClass}
+                      held={held}
+                      follows={held !== null && !rare}
+                      pool={poolInfo}
+                      disabledEssenceTiers={disabledEssenceTiers}
+                      onTier={(minReq) => {
+                        const others = picks.filter((p) => p.key !== kind.key);
+                        // Back at the tier on the item, the target follows the item again.
+                        if (held && !rare) setPicks(minReq === held.requiredLevel ? others : [...others, { key: kind.key, minReq }]);
+                        else setPicks(picks.map((p) => (p.key === kind.key ? { ...p, minReq } : p)));
+                      }}
+                      onPick={(next) => {
+                        const maxC = kind.pool
+                          ? Math.min(
+                              3,
+                              kind.pool.symGroups.length + (next.includeChaos && kind.pool.extraTiers.length > 0 ? 1 : 0),
+                              availablePoolSlots(kind, next, chosen, picked, maxSide)
+                            )
+                          : 1;
+                        setPicks(picks.map((p) => (p.key === kind.key ? { ...next, count: Math.min(next.count ?? 1, maxC) } : p)));
+                      }}
+                      onRemove={() => setPicks(picks.filter((p) => p.key !== kind.key))}
+                    />
+                  }
+                />
+              );
+            })}
             {picking && (
               <Branch
                 node={
@@ -564,7 +618,8 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                     itemClass={base.itemClass}
                     disabledEssenceTiers={disabledEssenceTiers}
                     onAdd={(k) => {
-                      setPicks([...picks, { key: k.key, minReq: defaultMinReq(k) }]);
+                      const next: Pick = k.pool ? { key: k.key, minReq: defaultMinReq(k), count: 1 } : { key: k.key, minReq: defaultMinReq(k) };
+                      setPicks([...picks, next]);
                       setNote(null);
                     }}
                   />
@@ -589,7 +644,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     canStartFromMagic(profile) &&
     (['P', 'S'] as const).some((side) => profile.magicLimits[side] > 0 && kinds.some((k) => k.source === 'roll' && k.side === side));
   const heldLimits = rare ? profile.rareLimits : profile.magicLimits;
-  const heldKinds = rare ? kinds : kinds.filter((k) => k.source === 'roll');
+  const heldKinds = rare ? kinds.filter((k) => !k.pool) : kinds.filter((k) => !k.pool && k.source === 'roll');
   const heldBlocked = (k: AffixKind) => {
     const clash = clashWith(k, heldMods.map((h) => h.kind), profile);
     return rare || clash?.code === 'sameGroup' ? clashText(clash) : null;
@@ -623,7 +678,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     if (!rare || !x) return undefined;
     return {
       kept: chosen.some((c) => c.kind === kind),
-      why: clashText(clashWith(kind, chosen.map((c) => c.kind), profile)),
+      why: clashText(clashWith(kind, chosen, profile)),
       source: x.source,
       taken: (s: typeof x.source) => sourceTaken(rare.mods, kinds, mod.id, s),
       onKeep: (keep: boolean) => {
@@ -1022,8 +1077,11 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                   <>
                     <h2>{chosen.length > missing.length ? m.addMods : m.wantMods}</h2>
                     <ul>
-                      {missing.map(({ kind }) => (
-                        <li key={kind.key}><SideTag side={kind.side} />{kind.label[locale]}</li>
+                      {missing.map(({ kind, pick }) => (
+                        <li key={kind.key}>
+                          <SideTag side={kind.side} />
+                          {kind.label[locale]}{kind.pool ? ` ×${slotsOf(pick)}` : ''}
+                        </li>
                       ))}
                     </ul>
                   </>
@@ -1077,7 +1135,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
               <Step
                 key={s.id}
                 step={s}
-                name={nameIn(solved.targets)}
+                name={nameIn(solved.targets, solved.map.poolGroups)}
                 modName={modName}
                 first={i === 0}
                 steps={solved.map.steps}
