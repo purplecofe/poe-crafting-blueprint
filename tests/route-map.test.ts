@@ -11,7 +11,7 @@ import { WORDS } from '../src/i18n';
 import { resolveGoalContext, type ResolvedGoalContext } from '../src/rules/transitionEngine';
 import { buildMdpGraph } from '../src/solver/mdpGraph';
 import { runConcreteMonteCarlo } from '../src/solver/monteCarlo';
-import { actionMaterials, extractRouteMap, type RouteMap } from '../src/solver/routeMap';
+import { actionMaterials, extractRouteMap, type LowJunk, type RouteMap } from '../src/solver/routeMap';
 import { dataset, JUNK_HEAVY_GOALS, SHIFTED_LIMIT_GOALS, solveGoal, TEST_GOALS, TIMELOST_RUBY, TIMELOST_RUBY_TARGETS, type GoalFixture } from './fixtures';
 
 const t = (group: string, side: 'P' | 'S', minReq: number): CraftingTargetSpec => ({
@@ -63,6 +63,28 @@ const cases: readonly GoalFixture[] = [
   },
 ];
 
+/** Look-alikes whose low junk counts both fit the same item, so the player cannot tell which card is theirs. */
+function ambiguousLowJunk(map: RouteMap): string[] {
+  const clash = (a: LowJunk, b: LowJunk) => {
+    if (!a.sides || !b.sides) return a.min <= b.max && b.min <= a.max;
+    return a.sides.some((x) =>
+      b.sides!.some((y) => x.prefixes.some((n) => y.prefixes.includes(n)) && x.suffixes.some((n) => y.suffixes.includes(n)))
+    );
+  };
+  const situations = map.steps.flatMap((s) => s.situations);
+  const groups = new Map<string, { id: string; low: LowJunk }[]>();
+  const add = (key: string, id: string, low: LowJunk | null) => {
+    if (low) (groups.get(key) ?? groups.set(key, []).get(key)!).push({ id, low });
+  };
+  for (const s of situations) {
+    add(s.id.split('|')[0], s.id, s.hint);
+    for (const o of s.outcomes) add(`${s.id}>${JSON.stringify(o.text)}${o.desecrated}`, o.id, o.note);
+  }
+  return [...groups.values()].flatMap((g) =>
+    g.flatMap((a, i) => g.slice(i + 1).filter((b) => clash(a.low, b.low)).map((b) => `${a.id} / ${b.id}`))
+  );
+}
+
 function assertRouteMap(ctx: ResolvedGoalContext, map: RouteMap, expectedSteps = map.expectedSteps) {
   const situations = map.steps.flatMap((s) => s.situations);
   const ids = new Set(situations.map((s) => s.id));
@@ -90,6 +112,7 @@ function assertRouteMap(ctx: ResolvedGoalContext, map: RouteMap, expectedSteps =
     looks.set(shown, (looks.get(shown) ?? new Set()).add(look));
   }
   expect([...looks.values()].filter((x) => x.size > 1).map((x) => [...x])).toEqual([]);
+  expect(ambiguousLowJunk(map)).toEqual([]);
   return situations;
 }
 
@@ -153,6 +176,23 @@ describe('Route map built from the solved policy', () => {
       }
     });
   }
+  it('names the sides when the low junk total fits two look-alikes', () => {
+    const wand = TEST_GOALS.find((g) => g.id === 'lightning_wand_5')!;
+    const { graph, sol } = solveGoal(wand);
+    const map = extractRouteMap(graph, sol);
+    expect(ambiguousLowJunk(map)).toEqual([]);
+    const notes = map.steps.flatMap((s) => s.situations).flatMap((s) => s.outcomes).flatMap((o) => o.note ?? []);
+    expect(notes.some((n) => n.sides)).toBe(true);
+    expect(notes.some((n) => !n.sides)).toBe(true);
+    const low: LowJunk = { below: 65, min: 0, max: 2, sides: [{ prefixes: [0], suffixes: [0, 1, 2] }, { prefixes: [1], suffixes: [0, 2] }] };
+    expect(WORDS.en.m.lowJunk(low)).toBe(
+      'Unlocked junk modifiers below level 65: 0 prefixes and 0–2 suffixes, or 1 prefix and 0 or 2 suffixes'
+    );
+    expect(WORDS.zh.m.lowJunk(low).replaceAll('\u00a0', ' ')).toBe(
+      '沒鎖的雜詞裡，需求等級低於 65 的有：前綴 0 條、後綴 0–2 條，或前綴 1 條、後綴 0或2 條'
+    );
+  });
+
   it('lists single and stacked Greater Exaltation omens with tiered Exalted Orb materials', () => {
     const { ctx } = solveGoal(TEST_GOALS[0]);
     const st = { rarity: 2 as const, mask: 0, lowP: 0, highP: 1, lowS: 0, highS: 1, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 };
