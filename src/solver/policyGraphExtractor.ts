@@ -1,3 +1,4 @@
+import { CHAOS_RES_GROUP, desPoolHitOf, desPoolJunkOf, fracPoolOf, getPoolCounts } from '../data/pools';
 import type { AffixSide, LevelCState, WeaponProperties, WeaponRequirements } from '../data/types';
 import { parseAction, describeAction, type ActionMeta } from '../rules/mechanicsRegistry';
 import { desJunkOf, FRAC_DEAD, fracJunkOf, getStateCountsC } from '../rules/transitionEngine';
@@ -118,17 +119,45 @@ function buildItemSnapshot(
   graph: MdpGraph,
   targetLabels: readonly string[]
 ): ItemSnapshot {
-  const { targets, maxP, maxS, profile } = graph.ctx;
-  const abyssJunkSide = desJunkOf(st.desSlot)?.side;
+  const { targets, pools, maxP, maxS, profile } = graph.ctx;
+  const abyssJunkSide = desJunkOf(st.desSlot)?.side ?? (desPoolJunkOf(st.desSlot) ? 'S' : undefined);
   const lockedJunkSide = fracJunkOf(st.fracId)?.side;
+  const fp = fracPoolOf(st.fracId);
 
   const slotsOf = (side: AffixSide, low: number, high: number, max: number, sideZh: string) => {
     const slots: ItemSlotView[] = [];
     targets.forEach((t, i) => {
-      if (t.side !== side || (st.mask & (1 << i)) === 0) return;
+      if (t.pool || t.side !== side || (st.mask & (1 << i)) === 0) return;
       const kind = st.fracId === i ? 'fractured_target' : t.isDesecrated ? 'desecrated_target' : 'target';
       slots.push({ kind, label: targetLabels[i] });
     });
+    if (side === 'S') {
+      for (const p of pools) {
+        const pc = getPoolCounts(st.poolBits, p.poolIdx);
+        const symLocked = fp?.poolIdx === p.poolIdx && fp.kind === 0 ? 1 : 0;
+        for (let i = 0; i < pc.symHave; i++) {
+          slots.push({ kind: i < symLocked ? 'fractured_target' : 'target', label: targetLabels[p.targetIdx] });
+        }
+        if (pc.extraHave > 0) {
+          slots.push({
+            kind: fp?.poolIdx === p.poolIdx && fp.kind === 2 ? 'fractured_target' : 'target',
+            label:
+              p.extraMember?.group === CHAOS_RES_GROUP
+                ? `${targetLabels[p.targetIdx]} (混沌)`
+                : targetLabels[p.targetIdx],
+          });
+        }
+        if (pc.extra2Have > 0) {
+          slots.push({
+            kind: fp?.poolIdx === p.poolIdx && fp.kind === 4 ? 'fractured_target' : 'target',
+            label:
+              p.extra2Member?.group === CHAOS_RES_GROUP
+                ? `${targetLabels[p.targetIdx]} (混沌)`
+                : targetLabels[p.targetIdx],
+          });
+        }
+      }
+    }
     if (abyssJunkSide === side) slots.push({ kind: 'desecrated_junk', label: '深淵雜詞' });
     let junk = low + high;
     if (lockedJunkSide === side) {
@@ -161,21 +190,29 @@ function describeState(
   const { targets } = graph.ctx;
   const heldLabels: string[] = [];
   for (let i = 0; i < targets.length; i++) {
-    if ((st.mask & (1 << i)) !== 0) heldLabels.push(targetLabels[i]);
+    const t = targets[i];
+    if (t.pool) {
+      const pc = getPoolCounts(st.poolBits, t.pool.poolIdx);
+      for (let k = 0; k < pc.symHave + pc.extraHave + pc.extra2Have; k++) heldLabels.push(targetLabels[i]);
+    } else if ((st.mask & (1 << i)) !== 0) {
+      heldLabels.push(targetLabels[i]);
+    }
   }
   const c = getStateCountsC(st, targets);
   const rarityLabel = st.rarity === 0 ? (graph.ctx.profile.minRarity === 1 ? '新藍底' : '普通白底') : st.rarity === 1 ? '魔法裝備' : '稀有裝備';
   let fracturedLabel: string | null = null;
+  const fp = fracPoolOf(st.fracId);
   if (st.fracId >= 0 && st.fracId < targets.length) fracturedLabel = targetLabels[st.fracId];
+  else if (fp) fracturedLabel = fp.kind === 1 || fp.kind === 3 || fp.kind === 5 ? '卡住池目標的雜詞' : targetLabels[graph.ctx.pools[fp.poolIdx].targetIdx];
   else if (fracJunkOf(st.fracId)?.side === 'P') fracturedLabel = '雜詞前綴';
   else if (fracJunkOf(st.fracId)?.side === 'S') fracturedLabel = '雜詞後綴';
   else if (st.fracId === FRAC_DEAD) fracturedLabel = '卡住目標的雜詞';
 
   let desecratedLabel: string | null = null;
   if (st.desSlot === 1) desecratedLabel = '目標深淵前綴';
-  else if (st.desSlot === 2) desecratedLabel = '目標深淵後綴';
+  else if (st.desSlot === 2 || desPoolHitOf(st.desSlot)) desecratedLabel = '目標深淵後綴';
   else if (desJunkOf(st.desSlot)?.side === 'P') desecratedLabel = '深淵雜詞前綴';
-  else if (desJunkOf(st.desSlot)?.side === 'S') desecratedLabel = '深淵雜詞後綴';
+  else if (desJunkOf(st.desSlot)?.side === 'S' || desPoolJunkOf(st.desSlot)) desecratedLabel = '深淵雜詞後綴';
 
   const modSummary = st.rarity === 0 ? '0 前 / 0 後' : `${c.p} 前 / ${c.s} 後`;
   const itemSnapshot = buildItemSnapshot(st, graph, targetLabels);

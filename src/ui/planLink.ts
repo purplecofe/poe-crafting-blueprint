@@ -64,7 +64,14 @@ export function planToHash(plan: Plan, kinds: readonly AffixKind[]): string {
   const q = new URLSearchParams({ base: plan.base.id.replace(ID_PREFIX, ''), ilvl: String(plan.ilvl) });
   const mods = plan.picks.flatMap((p) => {
     const kind = kinds.find((k) => k.key === p.key);
-    return kind ? accepted(kind, p.minReq).slice(-1).map((m) => m.id) : [];
+    if (!kind) return [];
+    const low = accepted(kind, p.minReq).slice(-1).map((m) => m.id);
+    if (!low.length) return [];
+    if (kind.pool) {
+      const code = kind.pool.id === 'any_res' ? (p.includeChaos ? 'resc' : 'res') : 'attr';
+      return [`pool:${code}:${p.count ?? 1}:${low[0]}`];
+    }
+    return low;
   });
   if (mods.length) q.set('mods', mods.join(','));
   const offSet = offSetOfPlan(plan);
@@ -153,14 +160,37 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
   }
 
   const ids = q.get('mods')?.split(',').filter(Boolean) ?? [];
-  const chosen: AffixKind[] = [];
+  const chosenEntries: { kind: AffixKind; pick: Pick }[] = [];
   const picks: Pick[] = [];
   for (const id of ids) {
-    const kind = kinds.find((k) => k.tiers.some((m) => m.id === id));
-    if (!kind || clashWith(kind, chosen, profile)) continue;
+    const pm = /^pool:(res|resc|attr):([1-3]):(\w+)$/.exec(id);
+    if (pm) {
+      const [, code, rawCount, modId] = pm;
+      const poolId = code === 'attr' ? 'any_attr' : 'any_res';
+      const count = Number(rawCount);
+      const kind = kinds.find((k) => k.pool?.id === poolId && k.tiers.some((m) => m.id === modId));
+      if (!kind?.pool) continue;
+      const includeChaos = code === 'resc' && Boolean(kind.pool.extraGroup && kind.pool.extraTiers.length > 0);
+      if (code === 'resc' && !includeChaos) continue;
+      const maxCount = Math.min(3, kind.pool.symGroups.length + (includeChaos ? 1 : 0));
+      if (count < 1 || count > maxCount) continue;
+      const pick: Pick = {
+        key: kind.key,
+        minReq: kind.tiers.find((m) => m.id === modId)!.requiredLevel,
+        count,
+        ...(includeChaos ? { includeChaos: true } : {}),
+      };
+      if (clashWith(kind, chosenEntries, profile, count, pick)) continue;
+      chosenEntries.push({ kind, pick });
+      picks.push(pick);
+      continue;
+    }
+    const kind = kinds.find((k) => !k.pool && k.tiers.some((m) => m.id === id));
+    if (!kind || clashWith(kind, chosenEntries, profile)) continue;
     if (!canTarget(kind, rare)) continue;
-    chosen.push(kind);
-    picks.push({ key: kind.key, minReq: kind.tiers.find((m) => m.id === id)!.requiredLevel });
+    const pick: Pick = { key: kind.key, minReq: kind.tiers.find((m) => m.id === id)!.requiredLevel };
+    chosenEntries.push({ kind, pick });
+    picks.push(pick);
   }
 
   let magic: MagicPlan | null = null;

@@ -192,6 +192,7 @@ function printsRanges(raws: readonly string[], parts: readonly Part[]): boolean 
 function usesFor(kinds: readonly AffixKind[], lines: readonly Line[]): Use[][] {
   const byLine: Use[][] = lines.map(() => []);
   for (const kind of kinds) {
+    if (kind.pool) continue;
     for (const mod of kind.tiers) {
       for (const text of [mod.text, mod.textZh]) {
         if (!text) continue;
