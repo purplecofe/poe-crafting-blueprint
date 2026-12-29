@@ -49,7 +49,7 @@ export interface Found {
 export interface Want {
   readonly key: string;
   readonly side: AffixSide;
-  /** The lowest tier they accept. A flexible target has one for each modifier that counts. */
+  /** The lowest tier they accept. A flexible target has its generic wording first, then each modifier that counts. */
   readonly mods: readonly ResolvedMod[];
   readonly flexible: { readonly label: AffixKind['label']; readonly count: number; readonly chaos: boolean } | null;
 }
@@ -63,19 +63,20 @@ export interface OpenedPlan {
 }
 
 function lowestAccepted(kind: AffixKind, pick: AffixPick): ResolvedMod[] {
-  if (!kind.pool) return accepted(kind, pick.minReq).slice(-1);
+  const own = accepted(kind, pick.minReq).slice(-1);
+  if (!kind.pool) return own;
   const lowest = new Map<string, ResolvedMod>();
-  for (const mod of [...kind.tiers, ...kind.pool.memberTiers, ...kind.pool.extraTiers]) {
+  for (const mod of [...kind.pool.memberTiers, ...kind.pool.extraTiers]) {
     const known = lowest.get(mod.primaryGroup);
     if (poolMatchesMod(kind, pick, mod) && (!known || mod.requiredLevel < known.requiredLevel)) lowest.set(mod.primaryGroup, mod);
   }
-  return [...lowest.values()];
+  return [...own, ...lowest.values()];
 }
 
 export function openPlan(data: WeaponDataset, hash: string): OpenedPlan {
   const { plan, note } = planFromHash(data, hash);
   if (!plan.base) return { plan, note, wants: [], stamp: '' };
-  const kinds = kindsFor(data, plan.base.id, plan.ilvl);
+  const kinds = kindsFor(data, plan.base.id, plan.ilvl, plan.runes);
   const picked = plan.picks.flatMap((pick) => {
     const kind = kinds.find((k) => k.key === pick.key);
     return kind ? [{ kind, pick }] : [];

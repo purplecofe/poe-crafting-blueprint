@@ -94,8 +94,8 @@ describe('shared sets', () => {
     const opened = openPlan(dataset, plan);
     const any = opened.wants.find((w) => w.flexible)!;
     expect(any).toMatchObject({ side: 'S', flexible: { label: { en: 'Any Resistance' }, count: 2, chaos: true } });
-    expect(any.mods[0].id).toBe('FireResist7');
-    expect(any.mods.map((m) => m.primaryGroup).sort()).toEqual(['ChaosResistance', 'ColdResistance', 'FireResistance', 'LightningResistance']);
+    expect(any.mods[0].text).toContain('Elemental Resistance');
+    expect(any.mods.slice(1).map((m) => m.primaryGroup).sort()).toEqual(['ChaosResistance', 'ColdResistance', 'FireResistance', 'LightningResistance']);
     // The modifier a Magic start already has counts towards the target, so it is not wanted on top of it.
     const magic = openPlan(dataset, `${plan}&blue=ColdResist8`);
     expect(magic.plan.magic?.modIds).toEqual(['ColdResist8']);
@@ -103,7 +103,18 @@ describe('shared sets', () => {
 
     const { put, search } = open();
     await put(share({ items: [item('抗性甲', plan)] }));
-    for (const q of ['任意抗性', 'any resistance', 'cold resistance', 'chaos resistance']) expect((await search(q)).itemNames, q).toEqual(['抗性甲']);
+    for (const q of ['任意抗性', 'any resistance', 'fire resistance', 'cold resistance', 'chaos resistance']) expect((await search(q)).itemNames, q).toEqual(['抗性甲']);
+  });
+
+  it('reads the modifiers that need a Warping Rune, with and without the rune', async () => {
+    const gloves = 'base=Items/Armours/Gloves/FourGlovesDex6Endgame&ilvl=82&mods=DecayInfluenceFasterLeech1';
+    expect(openPlan(dataset, gloves)).toMatchObject({ note: { code: 'affixesLost' }, wants: [] });
+    const saved = item('吸血手套', `${gloves}&runes=katla`);
+    expect(openPlan(dataset, saved.plan)).toMatchObject({ note: null, wants: [{ mods: [{ id: 'DecayInfluenceFasterLeech1' }] }] });
+    const { put, search } = open();
+    await put(share({ items: [saved] }));
+    const { items } = await search('leech gloves');
+    expect(items?.found.map((i) => [i.plan, staleness(openPlan(dataset, i.plan), i)])).toEqual([[saved.plan, null]]);
   });
 
   it('replaces the whole set when it is sent again, and keeps the code', async () => {

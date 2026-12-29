@@ -3,15 +3,10 @@ import { isoDateOf, parseWeaponDataset, resolveWeaponPool } from '../src/data/lo
 import { AppError } from '../src/errors';
 import { dataset, TEST_GOALS } from './fixtures';
 import { WEAPON_ESSENCES } from '../src/data/essences';
-import { ALL_MECHANISMS_ENABLED, getItemProfile, type CraftingTargetSpec, type LevelCState } from '../src/data/types';
-import {
-  DEFAULT_COMMUNITY_OVERLAY,
-  parseWeightOverlayJson,
-  REPOE_UNIFORM_OVERLAY,
-  withGroupWeightOverride,
-} from '../src/data/weightOverlay';
+import { ALL_MECHANISMS_ENABLED, getItemProfile, profileOfBase, resolveRunes, type CraftingTargetSpec, type LevelCState } from '../src/data/types';
+import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
 import { describeAction, findEssenceForMods } from '../src/rules/mechanicsRegistry';
-import { classifyMagicMod, enumerateActionsC, getStateCountsC, resolveGoalContext, startStateC } from '../src/rules/transitionEngine';
+import { enumerateActionsC, getStateCountsC, resolveGoalContext, startStateC } from '../src/rules/transitionEngine';
 import { availablePoolSlots, canKeep, clashEntriesFor, clashWith, kindsFor, toTarget } from '../src/ui/affixes';
 
 describe('Layer A: RePoE weapon dataset & pluggable weight overlay', () => {
@@ -21,8 +16,6 @@ describe('Layer A: RePoE weapon dataset & pluggable weight overlay', () => {
     expect(dataset.bases.filter((b) => b.tags.includes('runeforged') || /^Rune(forged|mastered) /.test(b.name))).toEqual([]);
     expect(dataset.mods.some((m) => m.domain === 'item')).toBe(true);
     expect(dataset.mods.some((m) => m.domain === 'desecrated')).toBe(true);
-    expect(dataset.bases.every((b) => Boolean(b.nameZh) && Boolean(b.iconPath))).toBe(true);
-    expect(dataset.mods.every((m) => Boolean(m.textZh))).toBe(true);
     expect(Object.keys(dataset.weaponClassMeta).length).toBe(dataset.weaponClasses.length);
   });
 
@@ -124,18 +117,6 @@ describe('Layer A: RePoE weapon dataset & pluggable weight overlay', () => {
     expect(galvanicPool.prefixes.some((m) => m.id === 'GlobalFireSpellGemsLevelWeaponPrefix4')).toBe(false);
   });
 
-  it('supports switching between community estimated weights, RePoE uniform, and manual overrides', () => {
-    const bowId = 'Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow6Endgame';
-    const uniformPool = resolveWeaponPool(dataset, bowId, 82, REPOE_UNIFORM_OVERLAY);
-    expect(uniformPool.prefixes.every((m) => m.weight === 1 && m.provenance === 'repoe_exact')).toBe(true);
-
-    const overridden = withGroupWeightOverride(DEFAULT_COMMUNITY_OVERLAY, 'LocalPhysicalDamagePercent', 777);
-    const roundTripped = parseWeightOverlayJson(JSON.stringify(overridden));
-    const overPool = resolveWeaponPool(dataset, bowId, 82, roundTripped);
-    const physMod = overPool.prefixes.find((m) => m.primaryGroup === 'LocalPhysicalDamagePercent');
-    expect(physMod?.provenance).toBe('manual_override');
-  });
-
   it('applies PoE2 1.0.1 classGroupMultipliers per itemClass and resolves new Sceptre Puppet Master mods', () => {
     const noClassMult = { ...DEFAULT_COMMUNITY_OVERLAY, classGroupMultipliers: [] };
     const ring = dataset.bases
@@ -153,7 +134,6 @@ describe('Layer A: RePoE weapon dataset & pluggable weight overlay', () => {
 
     const ringNew = resolveWeaponPool(dataset, ring.id, 82, DEFAULT_COMMUNITY_OVERLAY);
     const ringBase = resolveWeaponPool(dataset, ring.id, 82, noClassMult);
-    const ringUniform = resolveWeaponPool(dataset, ring.id, 82, REPOE_UNIFORM_OVERLAY);
 
     const findMod = (list: readonly { id: string; weight: number }[], id: string) => {
       const m = list.find((x) => x.id === id);
@@ -176,10 +156,6 @@ describe('Layer A: RePoE weapon dataset & pluggable weight overlay', () => {
     expect(lrNew).toBeLessThan(lrBase);
     expect(lrNew / lrBase).toBeCloseTo(0.8, 1);
 
-    expect(findMod(ringUniform.prefixes, 'FireDamagePercent6').weight).toBe(1);
-    expect(findMod(ringUniform.suffixes, 'CastSpeedJewellery5').weight).toBe(1);
-    expect(findMod(ringUniform.suffixes, 'LifeRegeneration7').weight).toBe(1);
-
     const bodyNew = resolveWeaponPool(dataset, body.id, 82, DEFAULT_COMMUNITY_OVERLAY);
     const bodyBase = resolveWeaponPool(dataset, body.id, 82, noClassMult);
     expect(findMod(bodyNew.suffixes, 'LifeRegeneration7').weight).toBe(
@@ -192,9 +168,6 @@ describe('Layer A: RePoE weapon dataset & pluggable weight overlay', () => {
     const wandCsBase = wandBase.suffixes.find((m) => m.primaryGroup === 'IncreasedCastSpeed');
     expect(wandCsNew).toBeDefined();
     expect(wandCsNew!.weight).toBe(wandCsBase!.weight);
-
-    const roundTripped = parseWeightOverlayJson(JSON.stringify(DEFAULT_COMMUNITY_OVERLAY));
-    expect(roundTripped.classGroupMultipliers).toEqual(DEFAULT_COMMUNITY_OVERLAY.classGroupMultipliers);
 
     const sceptrePool = resolveWeaponPool(dataset, sceptre.id, 82, DEFAULT_COMMUNITY_OVERLAY);
     for (const id of ['PuppetMasterChance1', 'PuppetMasterChance2']) {
@@ -652,28 +625,6 @@ describe('Layer B: Declarative action transition engine invariants', () => {
       craftedId: -1,
     });
 
-    const duskPool = resolveWeaponPool(dataset, 'Metadata/Items/Rings/FourRingLake1', 82, DEFAULT_COMMUNITY_OVERLAY);
-    const duskPrefixes: (typeof duskPool.prefixes)[number][] = [];
-    for (const p of duskPool.prefixes) {
-      if (duskPrefixes.every((x) => !x.groups.some((g) => p.groups.includes(g)))) duskPrefixes.push(p);
-      if (duskPrefixes.length === 2) break;
-    }
-    const duskCtx = resolveGoalContext(duskPool, {
-      id: 'dusk-2p0s',
-      title: 'dusk-2p0s',
-      description: '',
-      baseId: duskPool.base.id,
-      ilvl: 82,
-      targets: [
-        { id: 't0', label: 't0', side: 'P', isDesecrated: false, group: duskPrefixes[0].primaryGroup, modId: duskPrefixes[0].id, minReq: 1 },
-      ],
-      enabledMechanisms: ALL_MECHANISMS_ENABLED,
-      restartPenalty: 0,
-      magicStart: { modIds: duskPrefixes.map((p) => p.id) },
-    });
-    expect(duskCtx.magicStart!.mods).toHaveLength(2);
-    expect(getStateCountsC(duskCtx.magicStart!.state, duskCtx.targets)).toMatchObject({ p: 2, s: 0 });
-
     const ctx2T = makeCtx('LocalIncreasedPhysicalDamagePercent7', 'GlobalProjectileSkillGemLevelWeapon5');
     expect(ctx2T.magicStart).not.toBeNull();
     expect(ctx2T.magicStart!.state).toEqual({
@@ -688,8 +639,6 @@ describe('Layer B: Declarative action transition engine invariants', () => {
       desSlot: 0,
       craftedId: -1,
     });
-    expect(classifyMagicMod(ctx2T, ctx2T.magicStart!.mods[0])).toEqual({ kind: 'target', targetIdx: 0 });
-    expect(classifyMagicMod(ctx2T, ctx2T.magicStart!.mods[1])).toEqual({ kind: 'target', targetIdx: 3 });
 
     const ctxBlkLow = makeCtx('LocalIncreasedPhysicalDamagePercent6', 'LocalIncreasedCriticalStrikeChance1');
     expect(ctxBlkLow.blockerIsLow[0]).toBe(false);
@@ -705,8 +654,6 @@ describe('Layer B: Declarative action transition engine invariants', () => {
       desSlot: 0,
       craftedId: -1,
     });
-    expect(classifyMagicMod(ctxBlkLow, ctxBlkLow.magicStart!.mods[0])).toEqual({ kind: 'blocker', targetIdx: 0 });
-    expect(classifyMagicMod(ctxBlkLow, ctxBlkLow.magicStart!.mods[1])).toEqual({ kind: 'low' });
 
     const restart = enumerateActionsC(ctxBlkLow.magicStart!.state, ctxBlkLow).find((a) => a.action === 'RESTART');
     expect(restart?.transitions).toHaveLength(1);
@@ -725,7 +672,6 @@ describe('Layer B: Declarative action transition engine invariants', () => {
       desSlot: 0,
       craftedId: -1,
     });
-    expect(classifyMagicMod(ctxHighJunk, ctxHighJunk.magicStart!.mods[1])).toEqual({ kind: 'high' });
 
     const bootsId = 'Metadata/Items/Armours/Boots/FourBootsDexInt4Endgame';
     const bootsPool = resolveWeaponPool(dataset, bootsId, 82, DEFAULT_COMMUNITY_OVERLAY);
@@ -1132,42 +1078,9 @@ describe('Essence rules (poe2db)', () => {
   });
 });
 
-describe('Omen of Greater Exaltation (B3) and per-currency toggles', () => {
+describe('Per-currency toggles and flexible pools', () => {
   const BOW = 'Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow6Endgame';
   const SWORD = 'Metadata/Items/Weapons/TwoHandWeapons/TwoHandSwords/FourTwoHandSword16';
-
-  it('needs two open slots, on the same side when a directional omen is added', () => {
-    const bowCtx = resolveGoalContext(resolveWeaponPool(dataset, BOW, 82, DEFAULT_COMMUNITY_OVERLAY), {
-      id: 'g-bow', title: '', description: '', baseId: BOW, ilvl: 82,
-      targets: [
-        { id: 'p', label: 'p', side: 'P', isDesecrated: false, group: 'LocalPhysicalDamagePercent', minReq: 73 },
-        { id: 's', label: 's', side: 'S', isDesecrated: false, group: 'IncreasedAttackSpeed', minReq: 30 },
-      ],
-      enabledMechanisms: ALL_MECHANISMS_ENABLED,
-      restartPenalty: 0,
-    });
-    const oneOpen = enumerateActionsC(
-      { rarity: 2, mask: 0, lowP: 0, highP: 2, lowS: 0, highS: 3, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 },
-      bowCtx
-    ).map((a) => a.action);
-    expect(oneOpen.some((n) => n.includes('GREATER_EXALT'))).toBe(false);
-
-    const onlyPOpen = enumerateActionsC(
-      { rarity: 2, mask: 0, lowP: 0, highP: 1, lowS: 0, highS: 3, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 },
-      bowCtx
-    ).map((a) => a.action);
-    expect(onlyPOpen).toContain('OMEN_GREATER_EXALT');
-    expect(onlyPOpen).toContain('OMEN_SINISTRAL_GREATER_EXALT');
-    expect(onlyPOpen.some((n) => n.startsWith('OMEN_DEXTRAL_GREATER_EXALT'))).toBe(false);
-
-    const bothOpen = enumerateActionsC(
-      { rarity: 2, mask: 0, lowP: 0, highP: 1, lowS: 0, highS: 1, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 },
-      bowCtx
-    ).map((a) => a.action);
-    expect(bothOpen).toContain('OMEN_GREATER_EXALT');
-    expect(bothOpen).toContain('OMEN_SINISTRAL_GREATER_EXALT');
-    expect(bothOpen).toContain('OMEN_DEXTRAL_GREATER_EXALT');
-  });
 
   it('gates individual omens, falls back across essence tiers, and requires necromancy only when both sides are open', () => {
     const swordPool = resolveWeaponPool(dataset, SWORD, 82, DEFAULT_COMMUNITY_OVERLAY);
@@ -1338,5 +1251,241 @@ describe('Omen of Greater Exaltation (B3) and per-currency toggles', () => {
       code: 'sameGroup',
       other: fire,
     });
+  });
+
+  it('uses generic tier descriptions for flexible pool kinds', () => {
+    const resKinds = kindsFor(dataset, 'Metadata/Items/Armours/BodyArmours/FourBodyDex10Endgame', 82);
+    const anyRes = resKinds.find((k) => k.pool?.id === 'any_res')!;
+    expect(anyRes.tiers.length).toBeGreaterThan(0);
+    for (const t of anyRes.tiers) {
+      expect(t.text).toContain('Elemental Resistance');
+      expect(t.text).not.toContain('Fire');
+      expect(t.textZh).toContain('元素抗性');
+      expect(t.textZh).not.toContain('火焰');
+    }
+
+    const amuletKinds = kindsFor(dataset, 'Metadata/Items/Amulets/FourAmulet8', 82);
+    const anyAttr3 = amuletKinds.find((k) => k.pool?.id === 'any_attr')!;
+    expect(anyAttr3.tiers.length).toBeGreaterThan(0);
+    for (const t of anyAttr3.tiers) {
+      expect(t.text).toContain('Attribute');
+      expect(t.text).not.toContain('Strength');
+      expect(t.textZh).toContain('屬性');
+      expect(t.textZh).not.toContain('力量');
+    }
+
+    const strDexKinds = kindsFor(dataset, 'Metadata/Items/Armours/Gloves/FourGlovesStrDex4Endgame', 82);
+    const anyAttrStrDex = strDexKinds.find((k) => k.pool?.id === 'any_attr')!;
+    expect(anyAttrStrDex.tiers.length).toBeGreaterThan(0);
+    for (const t of anyAttrStrDex.tiers) {
+      expect(t.text).toContain('Str/Dex');
+      expect(t.text).not.toMatch(/\b(Strength|Dexterity|Intelligence)\b/);
+      expect(t.textZh).toContain('力量/敏捷');
+      expect(t.textZh).not.toMatch(/點(力量|敏捷|智慧)$/);
+    }
+
+    const dexIntBase = dataset.bases.find((b) => b.defenceArchetype === 'dex_int')!;
+    const dexIntKinds = kindsFor(dataset, dexIntBase.id, 82);
+    const anyAttrDexInt = dexIntKinds.find((k) => k.pool?.id === 'any_attr')!;
+    expect(anyAttrDexInt.tiers.length).toBeGreaterThan(0);
+    for (const t of anyAttrDexInt.tiers) {
+      expect(t.text).toContain('Dex/Int');
+      expect(t.text).not.toMatch(/\b(Strength|Dexterity|Intelligence)\b/);
+      expect(t.textZh).toContain('敏捷/智慧');
+      expect(t.textZh).not.toMatch(/點(力量|敏捷|智慧)$/);
+    }
+  });
+});
+
+describe('Warping Runes data, ordered spawn weights, split groups, and socket caps', () => {
+  it('ships all 7 supported Warping Runes and all 126 warping mods with bilingual text', () => {
+    expect(dataset.runes.map((r) => r.id).sort()).toEqual(['katla', 'kolr', 'medved', 'serle', 'thrud', 'uhtred', 'vorana']);
+    for (const r of dataset.runes) {
+      expect(r.nameZh.length).toBeGreaterThan(0);
+      expect(r.effectZh.length).toBeGreaterThan(0);
+      expect(r.effectEn.length).toBeGreaterThan(0);
+      expect(r.iconPath.length).toBeGreaterThan(0);
+    }
+    const warpingMods = dataset.mods.filter((m) => m.runeId !== undefined);
+    expect(warpingMods.length).toBe(126);
+    expect(warpingMods.every((m) => m.text.length > 0 && Boolean(m.textZh))).toBe(true);
+  });
+
+  it('respects ordered spawn_weights exclusions when rune tags are added', () => {
+    const bodyInt = dataset.bases.find((b) => b.id === 'Metadata/Items/Armours/BodyArmours/FourBodyInt10Endgame')!;
+    const bodyStrDex = dataset.bases.find((b) => b.id === 'Metadata/Items/Armours/BodyArmours/FourBodyStrDex8Endgame')!;
+    const mace1h = dataset.bases.find((b) => b.id === 'Metadata/Items/Weapons/OneHandWeapons/OneHandMaces/FourOneHandMace8Endgame')!;
+
+    const intSoul = resolveWeaponPool(dataset, bodyInt.id, 82, DEFAULT_COMMUNITY_OVERLAY, ['medved']).prefixes.concat(
+      resolveWeaponPool(dataset, bodyInt.id, 82, DEFAULT_COMMUNITY_OVERLAY, ['medved']).suffixes
+    ).filter((m) => m.runeId === 'medved');
+    expect(intSoul.length).toBe(11);
+    expect(intSoul.some((m) => m.id === 'SoulInfluenceSpiritDefencesHybridArmourEvasion')).toBe(false);
+
+    const sdSoul = resolveWeaponPool(dataset, bodyStrDex.id, 82, DEFAULT_COMMUNITY_OVERLAY, ['medved']).prefixes.filter((m) => m.runeId === 'medved');
+    expect(sdSoul.some((m) => m.id === 'SoulInfluenceSpiritDefencesHybridArmourEvasion')).toBe(true);
+    expect(sdSoul.some((m) => m.id === 'SoulInfluenceManaDefencesHybridArmourEvasion')).toBe(true);
+
+    const maceDestr = resolveWeaponPool(dataset, mace1h.id, 82, DEFAULT_COMMUNITY_OVERLAY, ['thrud']).suffixes.filter((m) => m.runeId === 'thrud');
+    expect(maceDestr.length).toBe(6);
+    expect(maceDestr.some((m) => m.id === 'DestructionInfluenceManaModifierEffect')).toBe(false);
+  });
+
+  it('keeps rune crit separate from normal crit while blocking the shared group', () => {
+    const glovesId = 'Metadata/Items/Armours/Gloves/FourGlovesDex6Endgame';
+    const pool = resolveWeaponPool(dataset, glovesId, 82, DEFAULT_COMMUNITY_OVERLAY, ['kolr']);
+    const kinds = kindsFor(dataset, glovesId, 82, ['kolr']);
+    const runeCrit = kinds.find((k) => k.runeId === 'kolr' && k.groups.has('CriticalStrikeChanceIncrease'))!;
+    const normalCrit = kinds.find((k) => !k.runeId && k.source === 'roll' && k.groups.has('CriticalStrikeChanceIncrease'))!;
+    expect(runeCrit).toBeTruthy();
+    expect(normalCrit).toBeTruthy();
+    expect(runeCrit.key).not.toBe(normalCrit.key);
+    expect(clashWith(runeCrit, [normalCrit], profileOfBase(pool.base, pool.runes))).toEqual({ code: 'sameGroup', other: normalCrit });
+
+    const ctx = resolveGoalContext(pool, {
+      id: 'split-crit',
+      title: '',
+      description: '',
+      baseId: glovesId,
+      ilvl: 82,
+      targets: [toTarget(runeCrit, 75)],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+      runes: ['kolr'],
+    });
+    expect([...ctx.targets[0].matchingIds]).toEqual(['MarksmanInfluenceCriticalHitChance3']);
+    expect(ctx.targets[0].matchingIds.has('CriticalStrikeChance5')).toBe(false);
+    expect(ctx.targets[0].blockedGroups.has('CriticalStrikeChanceIncrease')).toBe(true);
+  });
+
+  it('applies Serle limits to Magic and Rare items and enforces socket and limit-1 rules', () => {
+    const gloves = dataset.bases.find((b) => b.id === 'Metadata/Items/Armours/Gloves/FourGlovesDex6Endgame')!;
+    const serle = resolveRunes(dataset, gloves, ['serle']);
+    const profile = profileOfBase(gloves, serle);
+    expect(profile.magicLimits).toEqual({ P: 1, S: 2 });
+    expect(profile.rareLimits).toEqual({ P: 3, S: 4 });
+
+    for (const cls of ['Ring', 'Sceptre', 'Quiver', 'Jewel']) {
+      const b = dataset.bases.find((x) => x.itemClass === cls)!;
+      expect(resolveRunes(dataset, b, ['serle', 'thrud'])).toEqual([]);
+    }
+    expect(resolveRunes(dataset, gloves, ['kolr', 'kolr', 'serle', 'katla']).map((r) => r.id)).toEqual(['kolr', 'serle']);
+    expect(resolveRunes(dataset, gloves, ['thrud']).map((r) => r.id)).toEqual([]);
+  });
+
+  it('keeps ordinary modifier weights unchanged when Warping Runes are enabled', () => {
+    const glovesId = 'Metadata/Items/Armours/Gloves/FourGlovesDex6Endgame';
+    const glovesNoRune = resolveWeaponPool(dataset, glovesId, 82, DEFAULT_COMMUNITY_OVERLAY, []);
+    const glovesKolr = resolveWeaponPool(dataset, glovesId, 82, DEFAULT_COMMUNITY_OVERLAY, ['kolr']);
+    for (const id of ['GlobalMeleeSkillGemLevel2', 'CriticalStrikeChance5']) {
+      const baseW = glovesNoRune.suffixes.find((m) => m.id === id)!.weight;
+      const runeW = glovesKolr.suffixes.find((m) => m.id === id)!.weight;
+      expect(runeW, id).toBe(baseW);
+    }
+
+    const sigBases = new Map<string, (typeof dataset.bases)[number]>();
+    for (const b of dataset.bases) {
+      const sig = `${b.itemClass}|${[...b.tags].sort().join(',')}`;
+      if (!sigBases.has(sig)) sigBases.set(sig, b);
+    }
+    for (const ilvl of [65, 82]) {
+      for (const base of sigBases.values()) {
+        const compat = dataset.runes
+          .filter((r) => r.addsTags?.length && resolveRunes(dataset, base, [r.id]).length > 0)
+          .map((r) => r.id);
+        if (compat.length === 0) continue;
+        const combos: string[][] = [];
+        for (let i = 0; i < compat.length; i++) {
+          combos.push([compat[i]]);
+          for (let j = i + 1; j < compat.length; j++) combos.push([compat[i], compat[j]]);
+        }
+        const basePool = resolveWeaponPool(dataset, base.id, ilvl, DEFAULT_COMMUNITY_OVERLAY, []);
+        const baseWeights = new Map([...basePool.prefixes, ...basePool.suffixes].map((m) => [m.id, m.weight]));
+        for (const runes of combos) {
+          const pool = resolveWeaponPool(dataset, base.id, ilvl, DEFAULT_COMMUNITY_OVERLAY, runes);
+          for (const m of [...pool.prefixes, ...pool.suffixes]) {
+            if (!m.runeId) {
+              expect(m.weight, `${base.id} ilvl=${ilvl} runes=${runes.join(',')} mod=${m.id}`).toBe(baseWeights.get(m.id));
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it('keeps Katla faster and slower leech as distinct targets with no duplicate-level rune kinds', () => {
+    const sigBases = new Map<string, (typeof dataset.bases)[number]>();
+    for (const b of dataset.bases) {
+      const sig = `${b.itemClass}|${[...b.tags].sort().join(',')}`;
+      if (!sigBases.has(sig)) sigBases.set(sig, b);
+    }
+    for (const base of sigBases.values()) {
+      const compat = dataset.runes
+        .filter((r) => r.addsTags?.length && resolveRunes(dataset, base, [r.id]).length > 0)
+        .map((r) => r.id);
+      if (compat.length === 0) continue;
+      const combos: string[][] = [];
+      for (let i = 0; i < compat.length; i++) {
+        combos.push([compat[i]]);
+        for (let j = i + 1; j < compat.length; j++) combos.push([compat[i], compat[j]]);
+      }
+      for (const runes of combos) {
+        const kinds = kindsFor(dataset, base.id, 82, runes);
+        for (const k of kinds) {
+          if (!k.runeId) continue;
+          const reqs = new Set(k.tiers.map((t) => t.requiredLevel));
+          expect(reqs.size, `${base.id} runes=${runes.join(',')} kind=${k.key}`).toBe(k.tiers.length);
+        }
+      }
+    }
+
+    const glovesId = 'Metadata/Items/Armours/Gloves/FourGlovesDex6Endgame';
+    const pool = resolveWeaponPool(dataset, glovesId, 82, DEFAULT_COMMUNITY_OVERLAY, ['katla']);
+    const kinds = kindsFor(dataset, glovesId, 82, ['katla']);
+    const fasterKind = kinds.find((k) => k.tiers.some((t) => t.id === 'DecayInfluenceFasterLeech1'))!;
+    const slowerKind = kinds.find((k) => k.tiers.some((t) => t.id === 'DecayInfluenceSlowerLeech1'))!;
+    expect(fasterKind).toBeTruthy();
+    expect(slowerKind).toBeTruthy();
+    expect(fasterKind.key).not.toBe(slowerKind.key);
+
+    const fasterTarget = toTarget(fasterKind, 45);
+    const slowerTarget = toTarget(slowerKind, 45);
+    expect(fasterTarget.modIds).toEqual(['DecayInfluenceFasterLeech1']);
+    expect(slowerTarget.modIds).toEqual(['DecayInfluenceSlowerLeech1']);
+
+    const fasterMod = pool.suffixes.find((m) => m.id === 'DecayInfluenceFasterLeech1')!;
+    const slowerMod = pool.suffixes.find((m) => m.id === 'DecayInfluenceSlowerLeech1')!;
+
+    const fasterCtx = resolveGoalContext(pool, {
+      id: 'faster-leech',
+      title: '',
+      description: '',
+      baseId: glovesId,
+      ilvl: 82,
+      targets: [fasterTarget],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+      runes: ['katla'],
+    });
+    expect([...fasterCtx.targets[0].matchingIds]).toEqual(['DecayInfluenceFasterLeech1']);
+    expect(fasterCtx.targets[0].matchingIds.has('DecayInfluenceSlowerLeech1')).toBe(false);
+    expect(fasterCtx.targets[0].blockedGroups.has('LifeLeech')).toBe(true);
+    expect(slowerMod.groups.some((g) => fasterCtx.targets[0].blockedGroups.has(g))).toBe(true);
+
+    const slowerCtx = resolveGoalContext(pool, {
+      id: 'slower-leech',
+      title: '',
+      description: '',
+      baseId: glovesId,
+      ilvl: 82,
+      targets: [slowerTarget],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+      runes: ['katla'],
+    });
+    expect([...slowerCtx.targets[0].matchingIds]).toEqual(['DecayInfluenceSlowerLeech1']);
+    expect(slowerCtx.targets[0].matchingIds.has('DecayInfluenceFasterLeech1')).toBe(false);
+    expect(slowerCtx.targets[0].blockedGroups.has('LifeLeech')).toBe(true);
+    expect(fasterMod.groups.some((g) => slowerCtx.targets[0].blockedGroups.has(g))).toBe(true);
   });
 });

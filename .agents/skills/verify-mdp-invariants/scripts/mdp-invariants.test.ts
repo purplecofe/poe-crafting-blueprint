@@ -70,6 +70,8 @@ function checkGraphInvariants(graph: MdpGraph, label: string): void {
     const lockedJunk = fracJunkOf(st.fracId);
     const abyssJunk = desJunkOf(st.desSlot);
     ok((st.mask & st.blk) === 0, () => `${label}: a held target is also blocked in ${key}`);
+    ok(((st.blk2 ?? 0) & ~st.blk) === 0, () => `${label}: blk2 without blk in ${key}`);
+    ok((st.mask & (st.blk2 ?? 0)) === 0, () => `${label}: a held target is also double-blocked in ${key}`);
     ok(st.craftedId === -1 || holds(st.craftedId), () => `${label}: crafted target is not held in ${key}`);
     ok(
       st.fracId === -1 || st.fracId === FRAC_DEAD || (lockedJunk ? junkOn(lockedJunk.side, lockedJunk.isLow) > 0 : holds(st.fracId)),
@@ -415,6 +417,41 @@ function buildGeneratedGoals(): CraftingGoal[] {
         },
       ],
     },
+    {
+      id: 'kolr_serle_gloves_4s',
+      baseId: 'Metadata/Items/Armours/Gloves/FourGlovesDex6Endgame',
+      runes: ['kolr', 'serle'],
+      targets: [
+        { id: 'proj', label: 'MarksmanInfluenceProjectileSkills2', side: 'S', group: 'IncreaseSocketedGemLevel', modIds: ['MarksmanInfluenceProjectileSkills2'], minReq: 65, isDesecrated: false },
+        { id: 'fire', label: 'FireResistance', side: 'S', group: 'FireResistance', minReq: 71, isDesecrated: false },
+        { id: 'cold', label: 'ColdResistance', side: 'S', group: 'ColdResistance', minReq: 71, isDesecrated: false },
+        { id: 'as', label: 'IncreasedAttackSpeed', side: 'S', group: 'IncreasedAttackSpeed', minReq: 60, isDesecrated: false },
+      ],
+    },
+    {
+      id: 'serle_gloves_hybrid_attr_abyss',
+      baseId: 'Metadata/Items/Armours/Gloves/FourGlovesDexInt2Endgame',
+      runes: ['serle'],
+      targets: [
+        {
+          id: 'dexint',
+          label: 'Dex+Int Abyss',
+          side: 'S',
+          group: 'Dexterity',
+          modId: 'AbyssModArmourJewelleryKurgalSuffixDexterityAndIntelligence',
+          minReq: 65,
+          isDesecrated: true,
+        },
+        {
+          id: 'attrreq',
+          label: 'LocalAttributeRequirements',
+          side: 'S',
+          group: 'LocalAttributeRequirements',
+          minReq: 60,
+          isDesecrated: false,
+        },
+      ],
+    },
   ];
   for (const goal of extra) {
     goals.push({
@@ -432,13 +469,13 @@ function buildGeneratedGoals(): CraftingGoal[] {
 }
 
 const graphOf = (goal: CraftingGoal) =>
-  buildMdpGraph(resolveGoalContext(resolveWeaponPool(dataset, goal.baseId, goal.ilvl, DEFAULT_COMMUNITY_OVERLAY), goal));
+  buildMdpGraph(resolveGoalContext(resolveWeaponPool(dataset, goal.baseId, goal.ilvl, DEFAULT_COMMUNITY_OVERLAY, goal.runes), goal));
 
 describe('MDP graph and solver invariants', () => {
   const goals = buildGeneratedGoals();
   const goalOf = (id: string) => goals.find((g) => g.id === id)!;
   it('generates every goal configuration', () => {
-    expect(goals.length).toBe(20);
+    expect(goals.length).toBe(22);
   });
 
   it('starts from every kind of Magic item', () => {

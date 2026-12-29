@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { isRareOnlyBase } from './data/baseRules';
+import { isRareOnlyBase, maxRuneSocketsOfClass } from './data/baseRules';
 import { isoDateOf } from './data/loader';
 import {
   BLOODVIALS,
@@ -10,8 +10,10 @@ import {
   OPTIONAL_MECHANISMS,
   profileOfBase,
   requiredLevelOf,
+  resolveRunes,
   type AffixSide,
   type CraftingGoal,
+  type CraftingRuneId,
   type CurrencyTier,
   type DefenceArchetype,
   type MacroCategory,
@@ -102,6 +104,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   const [baseId, setBaseId] = useState<string | null>(initial.base?.id ?? null);
   const [allBases, setAllBases] = useState(false);
   const [ilvl, setIlvl] = useState(initial.ilvl);
+  const [runes, setRunes] = useState<readonly CraftingRuneId[]>(initial.runes ?? []);
   const [picks, setPicks] = useState<readonly Pick[]>(initial.picks);
   const [offCurrencies, setOffCurrencies] = useState<ReadonlySet<string>>(() => offSetOfPlan(initial));
   const { mechs, disabled } = useMemo(() => normalizeOffSet(offCurrencies), [offCurrencies]);
@@ -139,8 +142,18 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
 
   const base = data.bases.find((b) => b.id === baseId) ?? null;
   const classProfile = itemClass ? getItemProfile(itemClass) : null;
-  const profile = useMemo(() => (base ? profileOfBase(base) : getItemProfile(itemClass ?? 'Bow')), [base, itemClass]);
-  const kinds = useMemo(() => (baseId ? kindsFor(data, baseId, ilvl) : []), [data, baseId, ilvl]);
+  const applicableRunes = useMemo(
+    () => (base ? data.runes.filter((r) => r.itemClasses.includes(base.itemClass)) : []),
+    [data.runes, base]
+  );
+  const maxRuneSockets = base ? maxRuneSocketsOfClass(base.itemClass) : 0;
+  const resolvedRunes = useMemo(() => (base ? resolveRunes(data, base, runes) : []), [data, base, runes]);
+  const runeIds = useMemo(() => resolvedRunes.map((r) => r.id), [resolvedRunes]);
+  const profile = useMemo(
+    () => (base ? profileOfBase(base, resolvedRunes) : getItemProfile(itemClass ?? 'Bow')),
+    [base, resolvedRunes, itemClass]
+  );
+  const kinds = useMemo(() => (baseId ? kindsFor(data, baseId, ilvl, runeIds) : []), [data, baseId, ilvl, runeIds]);
   const picked = useMemo(
     () =>
       picks.flatMap((pick) => {
@@ -204,9 +217,12 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
       return !kind || canTarget(kind, item);
     });
 
-  const moveTo = (id: string, lvl: number) => {
-    const nextKinds = kindsFor(data, id, lvl);
-    const nextProfile = profileOfBase(data.bases.find((b) => b.id === id)!);
+  const moveTo = (id: string, lvl: number, nextRunes: readonly CraftingRuneId[] = runeIds) => {
+    const nextBase = data.bases.find((b) => b.id === id)!;
+    const nextResolved = resolveRunes(data, nextBase, nextRunes);
+    const nextRuneIds = nextResolved.map((r) => r.id);
+    const nextKinds = kindsFor(data, id, lvl, nextRuneIds);
+    const nextProfile = profileOfBase(nextBase, nextResolved);
     const { kept, dropped } = carryPicks(picks, kinds, nextKinds, nextProfile);
     // On a Rare-only base, whatever the player filled in can only be on a Rare item.
     const toRare = rare ?? (isRareOnlyBase(id) ? plainRare(heldMods.map((h) => h.mod.id)) : null);
@@ -221,6 +237,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     }
     setBaseId(id);
     setIlvl(lvl);
+    setRunes(nextRuneIds);
     setPicks(withoutLost(kept, nextKinds, nextRare));
     setMagic(heldMagic(nextMagic));
     // An empty Rare item left over from a Rare-only base was never the player's choice.
@@ -228,6 +245,15 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     setRare(untouched && !isRareOnlyBase(id) ? null : nextRare);
     closePicker();
     setNote(allDropped.length ? { code: 'affixesDropped', kinds: allDropped } : null);
+  };
+  const toggleRune = (id: CraftingRuneId) => {
+    if (!base) return;
+    const next = runeIds.includes(id)
+      ? runeIds.filter((r) => r !== id)
+      : runeIds.length < maxRuneSockets
+      ? [...runeIds, id]
+      : runeIds;
+    if (next !== runeIds) moveTo(base.id, ilvl, next);
   };
 
   const magicRoleOf = (mod: ResolvedMod): MagicAffixRole | null => {
@@ -302,8 +328,8 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     };
 
   const hash = useMemo(
-    () => planToHash({ base, ilvl, picks, mechs, disabled, orbTier, magic, rare }, kinds),
-    [base, ilvl, picks, mechs, disabled, orbTier, magic, rare, kinds]
+    () => planToHash({ base, ilvl, picks, mechs, disabled, orbTier, magic, rare, ...(runeIds.length ? { runes: runeIds } : {}) }, kinds),
+    [base, ilvl, picks, mechs, disabled, orbTier, magic, rare, runeIds, kinds]
   );
   const linkAt = (path: string) => `${location.origin}${path}${location.search}${hash}`;
   const link = linkAt(pathFor(locale));
@@ -332,7 +358,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
       history.replaceState(null, '', link);
       const { plan: goal, skipped, rare: item, locked } = result;
       const plan = item ? { ...goal, picks: [], rare: item } : goal;
-      const next = planToHash(plan, kindsFor(data, plan.base!.id, plan.ilvl));
+      const next = planToHash(plan, kindsFor(data, plan.base!.id, plan.ilvl, plan.runes));
       if (locked) return onGo(next, { code: 'itemLocked', reason: locked });
       onGo(next, item ? { code: 'itemImported', count: item.mods.length, skipped: [], unread: item.unread } : { code: 'itemImported', count: plan.picks.length, skipped });
     };
@@ -398,6 +424,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
         maxOrbTier: orbTier,
         ...(magicSpec ? { magicStart: magicSpec } : {}),
         ...(rareSpec ? { rareStart: rareSpec } : {}),
+        ...(runeIds.length ? { runes: runeIds } : {}),
       };
       const request: WorkerRequest = { type: 'SOLVE', dataset: data, goal, overlay: DEFAULT_COMMUNITY_OVERLAY };
       worker.postMessage(request);
@@ -407,7 +434,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
       clearTimeout(deadline);
       worker?.terminate();
     };
-  }, [data, base, ilvl, chosen, mechs, disabled, orbTier, magicSpec, rareSpec, rareGap, nothingToMake]);
+  }, [data, base, ilvl, runeIds, chosen, mechs, disabled, orbTier, magicSpec, rareSpec, rareGap, nothingToMake]);
 
   useLayoutEffect(draw);
   useEffect(() => {
@@ -569,7 +596,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
               const poolInfo = kind.pool
                 ? {
                     maxCount: Math.min(
-                      3,
+                      maxSide,
                       kind.pool.symGroups.length + (pick.includeChaos && kind.pool.extraTiers.length > 0 ? 1 : 0),
                       availablePoolSlots(kind, pick, chosen, picked, maxSide)
                     ),
@@ -598,7 +625,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                       onPick={(next) => {
                         const maxC = kind.pool
                           ? Math.min(
-                              3,
+                              maxSide,
                               kind.pool.symGroups.length + (next.includeChaos && kind.pool.extraTiers.length > 0 ? 1 : 0),
                               availablePoolSlots(kind, next, chosen, picked, maxSide)
                             )
@@ -620,6 +647,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                     chosen={chosen.map((c) => c.kind)}
                     blocked={blocked}
                     itemClass={base.itemClass}
+                    runes={resolvedRunes}
                     disabledEssenceTiers={disabledEssenceTiers}
                     onAdd={(k) => {
                       const next: Pick = k.pool ? { key: k.key, minReq: defaultMinReq(k), count: 1 } : { key: k.key, minReq: defaultMinReq(k) };
@@ -730,20 +758,21 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   };
   const solvedSummary = (r: RouteMap): string => {
     const uses = times(ownSteps(r), m);
+    const runeNote = r.runes?.length && r.bases > 1e-6 ? m.runeSummary(r.runes.map(nameOf), times(r.bases, m)) : '';
     if (r.rare) {
       const fresh = times(freshSteps(r.rare), m);
       const keep = Number.isFinite(r.rare.keepSteps) ? times(r.rare.keepSteps, m) : null;
-      if (keep && r.rare.discardFirst && rareIsClose(r)) return m.solvedRareClose(fresh, keep, times(r.bases, m), profile.unitZh, r.baseRarity);
-      if (r.rare.discardFirst) return m.solvedRareDiscard(fresh, keep, times(r.bases, m), profile.unitZh, r.baseRarity);
+      if (keep && r.rare.discardFirst && rareIsClose(r)) return m.solvedRareClose(fresh, keep, times(r.bases, m), profile.unitZh, r.baseRarity) + runeNote;
+      if (r.rare.discardFirst) return m.solvedRareDiscard(fresh, keep, times(r.bases, m), profile.unitZh, r.baseRarity) + runeNote;
       if (!Number.isFinite(r.rare.freshSteps)) return m.solvedRareOnly(uses);
-      return m.solvedRare(uses, fresh, r.bases > 1e-6 ? times(r.bases, m) : null, profile.unitZh, r.baseRarity);
+      return m.solvedRare(uses, fresh, r.bases > 1e-6 ? times(r.bases, m) : null, profile.unitZh, r.baseRarity) + runeNote;
     }
-    if (!r.magic) return m.solved(uses, times(r.bases, m), profile.unitZh, r.baseRarity);
-    if (r.magic.discardFirst) return m.solvedMagicDiscard(uses, times(r.bases, m), profile.unitZh, r.baseRarity);
+    if (!r.magic) return m.solved(uses, times(r.bases, m), profile.unitZh, r.baseRarity) + runeNote;
+    if (r.magic.discardFirst) return m.solvedMagicDiscard(uses, times(r.bases, m), profile.unitZh, r.baseRarity) + runeNote;
     if (r.magic.freshSteps === Infinity) return m.solvedMagicOnly(uses);
     const saved = times(Math.max(0, freshSteps(r.magic) - ownSteps(r)), m);
     return r.bases > 1e-6
-      ? m.solvedMagicWithFresh(uses, saved, times(r.bases, m), profile.unitZh, r.baseRarity)
+      ? m.solvedMagicWithFresh(uses, saved, times(r.bases, m), profile.unitZh, r.baseRarity) + runeNote
       : m.solvedMagicNoFresh(uses, saved, r.baseRarity);
   };
 
@@ -982,6 +1011,35 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                           <button className="chip" aria-pressed={!rare} onClick={() => rare && startFresh()}>{m.startFresh(profile.minRarity)}</button>
                           <button className="chip" aria-pressed={!!rare} onClick={() => rare || startRare()}>{m.rarity[2]}</button>
                           {!rare && <small>{m.haveRare}</small>}
+                        </div>
+                      )}
+                      {applicableRunes.length > 0 && maxRuneSockets > 0 && (
+                        <div className="rune-sec">
+                          <h2>
+                            {m.runes}
+                            <small>{m.runeSockets(runeIds.length, maxRuneSockets)}</small>
+                          </h2>
+                          <div className="tools" role="group" aria-label={m.runes}>
+                            {applicableRunes.map((r) => {
+                              const activeRune = runeIds.includes(r.id);
+                              const full = !activeRune && runeIds.length >= maxRuneSockets;
+                              const effect = locale === 'zh' ? r.effectZh : r.effectEn;
+                              return (
+                                <button
+                                  key={r.id}
+                                  type="button"
+                                  className="cur-chip rune-chip"
+                                  aria-pressed={activeRune}
+                                  disabled={full}
+                                  title={full ? m.runeSocketsFull(maxRuneSockets) : `${nameOf(r)} (${effect})`}
+                                  onClick={() => toggleRune(r.id)}
+                                >
+                                  <Img path={r.iconPath} />
+                                  <span>{nameOf(r)}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
                         </div>
                       )}
                     {(rare || canStartMagic) && (

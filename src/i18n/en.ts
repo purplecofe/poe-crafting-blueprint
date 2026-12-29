@@ -336,6 +336,10 @@ export const en: Messages = {
   noBloodmarkOnItem: 'Bloodmarks do not work on this item',
   highestOrb: 'Best orbs to use',
   itemLevel: 'Item Level',
+  runes: 'Runes',
+  runeSockets: (used, max) => `${used} / ${max} sockets`,
+  runeSocketsFull: (max) => `Socket limit reached (${max}, incl. Exceptional)`,
+  runeSummary: (names, count) => ` (also ~*${count}* each of ${and.format(names)})`,
 
   startWhite: 'White base',
   startMagicBase: 'Magic base',
@@ -627,9 +631,9 @@ export const en: Messages = {
           instead: 'Routes include single Forgemarks directly. Judge multi-mark stacking for yourself.',
         },
         modifierRunes: {
-          what: "Runes that change modifiers (Kolr's Hunt and similar)",
-          why: 'Not supported at all. These Runes let an item roll extra modifiers, add a suffix slot or convert modifiers to another type, so both the route and the odds change.',
-          instead: 'If you do not need these effects, socket the Rune after the modifiers are done. Results are wrong for items that already have one.',
+          what: "Remaining modifier-changing Runes (Astrid's Creativity, Aldur conversion)",
+          why: "All 6 influence Runes (Kolr's Hunt, Katla's Gloom, Uhtred's Sidereus, Vorana's Carnage, Thrud's Might, Medved's Tending) and Serle's Triumph (+1 suffix) are supported. Astrid's Creativity (+1 crafted modifier) and the four Aldur elemental conversion Runes are not modeled yet.",
+          instead: 'Plan those effects separately for now.',
         },
         sockets: {
           what: 'Ordinary Runes, Soul Cores and quality',

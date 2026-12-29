@@ -12,7 +12,7 @@ export type GoalFixture = Omit<CraftingGoal, 'enabledMechanisms' | 'restartPenal
 
 /** Solve a goal, by default with every method allowed as in the app. */
 export function solveGoal(goal: GoalFixture, enabledMechanisms: CraftingGoal['enabledMechanisms'] = ALL_MECHANISMS_ENABLED) {
-  const pool = resolveWeaponPool(dataset, goal.baseId, goal.ilvl, DEFAULT_COMMUNITY_OVERLAY);
+  const pool = resolveWeaponPool(dataset, goal.baseId, goal.ilvl, DEFAULT_COMMUNITY_OVERLAY, goal.runes);
   const ctx = resolveGoalContext(pool, { ...goal, enabledMechanisms, restartPenalty: 0 });
   const graph = buildMdpGraph(ctx);
   return { ctx, graph, sol: solveMdp(graph, { restartPenalty: 0 }) };

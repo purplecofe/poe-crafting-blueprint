@@ -12,6 +12,7 @@ import {
   canStartFromMagic,
   modsShareGroup,
   type AffixSide,
+  type CraftingRuneId,
   type CraftingTargetSpec,
   type FlexPoolId,
   type ItemCategoryProfile,
@@ -47,6 +48,7 @@ export interface AffixKind {
   readonly groups: ReadonlySet<string>;
   readonly tiers: readonly ResolvedMod[];
   readonly sideWeight: number;
+  readonly runeId?: CraftingRuneId;
   readonly pool?: FlexPoolKindMeta;
 }
 
@@ -173,10 +175,20 @@ export function buildKinds(pool: ResolvedWeaponPool): AffixKind[] {
     const weight = { P: 0, S: 0 };
     for (const m of mods) weight[m.side] += m.weight;
     for (const m of mods) {
-      const key = `${source}|${m.side}|${m.primaryGroup}|${m.stats.join('+')}`;
+      const runePart = source === 'roll' && m.runeId ? `:rune:${m.runeId}:${m.id.replace(/\d+$/, '')}` : '';
+      const key = `${source}|${m.side}|${m.primaryGroup}|${m.stats.join('+')}${runePart}`;
       let kind = kinds.get(key);
       if (!kind) {
-        kind = { key, label: { zh: '', en: '' }, side: m.side, source, groups: new Set(), tiers: [], sideWeight: weight[m.side] };
+        kind = {
+          key,
+          label: { zh: '', en: '' },
+          side: m.side,
+          source,
+          groups: new Set(),
+          tiers: [],
+          sideWeight: weight[m.side],
+          ...(source === 'roll' && m.runeId ? { runeId: m.runeId } : {}),
+        };
         kinds.set(key, kind);
       }
       kind.tiers.push(m);
@@ -203,7 +215,12 @@ export function buildKinds(pool: ResolvedWeaponPool): AffixKind[] {
     const commonMax = poolCommonMaxReq(pool, ELE_RES_GROUPS);
     const fireTiers = pool.suffixes
       .filter((m) => m.primaryGroup === ELE_RES_GROUPS[0] && m.requiredLevel <= commonMax)
-      .sort((a, b) => b.requiredLevel - a.requiredLevel);
+      .sort((a, b) => b.requiredLevel - a.requiredLevel)
+      .map((m) => ({
+        ...m,
+        text: m.text.replace('Fire Resistance', 'Elemental Resistance'),
+        ...(m.textZh ? { textZh: m.textZh.replace('火焰抗性', '元素抗性') } : {}),
+      }));
     const eleSet = new Set<string>(ELE_RES_GROUPS);
     const memberTiers = pool.suffixes.filter((m) => eleSet.has(m.primaryGroup));
     const extraTiers = pool.suffixes
@@ -233,18 +250,24 @@ export function buildKinds(pool: ResolvedWeaponPool): AffixKind[] {
     const attrShortZh: Readonly<Record<string, string>> = { Strength: '力量', Dexterity: '敏捷', Intelligence: '智慧' };
     const attrShortEn: Readonly<Record<string, string>> = { Strength: 'Str', Dexterity: 'Dex', Intelligence: 'Int' };
     const commonMax = poolCommonMaxReq(pool, attrAvail);
+    const isAllAttr = attrAvail.length === ATTR_GROUPS.length;
+    const firstGroup = attrAvail[0];
+    const firstZh = attrShortZh[firstGroup] ?? firstGroup;
+    const targetEn = isAllAttr ? 'Attribute' : attrAvail.map((g) => attrShortEn[g] ?? g).join('/');
+    const targetZh = isAllAttr ? '屬性' : attrAvail.map((g) => attrShortZh[g] ?? g).join('/');
     const firstTiers = pool.suffixes
-      .filter((m) => m.primaryGroup === attrAvail[0] && m.requiredLevel <= commonMax)
-      .sort((a, b) => b.requiredLevel - a.requiredLevel);
+      .filter((m) => m.primaryGroup === firstGroup && m.requiredLevel <= commonMax)
+      .sort((a, b) => b.requiredLevel - a.requiredLevel)
+      .map((m) => ({
+        ...m,
+        text: m.text.replace(firstGroup, targetEn),
+        ...(m.textZh ? { textZh: m.textZh.replace(firstZh, targetZh) } : {}),
+      }));
     const attrSet = new Set<string>(attrAvail);
     const memberTiers = pool.suffixes.filter((m) => attrSet.has(m.primaryGroup));
-    const label =
-      attrAvail.length === ATTR_GROUPS.length
-        ? { zh: '任意屬性', en: 'Any Attribute' }
-        : {
-            zh: `任意屬性（${attrAvail.map((g) => attrShortZh[g] ?? g).join('/')}）`,
-            en: `Any Attribute (${attrAvail.map((g) => attrShortEn[g] ?? g).join('/')})`,
-          };
+    const label = isAllAttr
+      ? { zh: '任意屬性', en: 'Any Attribute' }
+      : { zh: `任意屬性（${targetZh}）`, en: `Any Attribute (${targetEn})` };
     if (firstTiers.length > 0) {
       out.push({
         key: 'pool|S|any_attr',
@@ -267,14 +290,14 @@ export function buildKinds(pool: ResolvedWeaponPool): AffixKind[] {
   return out;
 }
 
-/** Every affix a base can have at an item level. */
-export function kindsFor(data: WeaponDataset, baseId: string, ilvl: number): readonly AffixKind[] {
+/** Every affix a base can have at an item level, with optional active Warping Runes. */
+export function kindsFor(data: WeaponDataset, baseId: string, ilvl: number, runeIds: readonly string[] = []): readonly AffixKind[] {
   const cache = kindsCache.get(data) ?? new Map<string, readonly AffixKind[]>();
   kindsCache.set(data, cache);
-  const key = `${baseId} ${ilvl}`;
+  const key = `${baseId} ${ilvl} ${runeIds}`;
   let kinds = cache.get(key);
   if (!kinds) {
-    kinds = buildKinds(resolveWeaponPool(data, baseId, ilvl, DEFAULT_COMMUNITY_OVERLAY));
+    kinds = buildKinds(resolveWeaponPool(data, baseId, ilvl, DEFAULT_COMMUNITY_OVERLAY, runeIds));
     if (cache.size >= MAX_KINDS) cache.clear();
     cache.set(key, kinds);
   }
@@ -503,7 +526,7 @@ export function carryPicks(
     const kind = to.find((k) => k.key === p.key);
     if (kind?.pool) {
       const includeChaos = Boolean(p.includeChaos && kind.pool.extraGroup && kind.pool.extraTiers.length > 0);
-      const maxCount = Math.min(3, kind.pool.symGroups.length + (includeChaos ? 1 : 0), room[kind.side]);
+      const maxCount = Math.min(kind.pool.symGroups.length + (includeChaos ? 1 : 0), room[kind.side]);
       if (maxCount >= 1) {
         const count = Math.min(p.count ?? 1, maxCount);
         room[kind.side] -= count;

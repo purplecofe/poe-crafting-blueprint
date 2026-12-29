@@ -384,11 +384,6 @@ function evalPolicy(
   return { steps, win: win!, objective, iters, converged };
 }
 
-export function evaluatePolicy(graph: MdpGraph, policy: Int32Array) {
-  const { steps, win } = evalPolicy(graph, Int32Array.from(policy), 0, EVAL_TOL);
-  return { expectedSteps: steps[0] / win[0], expectedRestarts: (1 - win[0]) / win[0], pWin: win[0] };
-}
-
 function warmInitPolicy(
   graph: MdpGraph,
   forcedRestart: Uint8Array,

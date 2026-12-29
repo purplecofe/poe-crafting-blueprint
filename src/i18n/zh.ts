@@ -364,6 +364,10 @@ export const zh = {
   noBloodmarkOnItem: '此裝備不適用鮮血標記',
   highestOrb: '通貨最高用到',
   itemLevel: '物品等級',
+  runes: '符文插槽',
+  runeSockets: (used: number, max: number) => `已選 ${used} / ${max} 孔`,
+  runeSocketsFull: (max: number) => `已達上限（${max} 孔，含卓越基底）`,
+  runeSummary: (names: readonly string[], count: string) => `（另需 ${list(names)} 各約 *${count}* 顆）`,
 
   startWhite: '白裝',
   startMagicBase: '藍底',
@@ -655,9 +659,9 @@ export const zh = {
           instead: '單顆標記會直接排進路線，多標記疊加請自行判斷。',
         },
         modifierRunes: {
-          what: '會改變詞綴的符文（克洛爾的狩獵等）',
-          why: '完全不支援。這類符文會讓裝備多出能骰的詞、多一條後綴，或把詞轉成別的屬性，做法和機率都會跟著變。',
-          instead: '不需要這些效果，就等詞綴做完再鑲。已經鑲了的裝備，這裡算的不準。',
+          what: '其餘會改變詞綴的符文（阿斯垂德的創造、阿德爾元素轉換）',
+          why: '已支援 6 顆解鎖詞綴的符文（克洛爾的狩獵、卡特拉的愁悵、烏特雷的星空、沃拉娜的殘殺、索魯德的強權、梅德偉的照料）與瑟雷的凱旋（+1 後綴上限）。阿斯垂德的創造（+1 工藝詞）與四顆阿德爾元素轉換符文尚未納入模型。',
+          instead: '這兩類效果目前不會出現在路線中，需要請另外處理。',
         },
         sockets: {
           what: '一般符文、靈魂核心、品質',
