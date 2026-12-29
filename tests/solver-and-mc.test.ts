@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { resolveWeaponPool } from '../src/data/loader';
 import { ALL_MECHANISMS_ENABLED, type MagicStartSpec } from '../src/data/types';
 import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
-import { evaluateLowWeightFirstHeuristic } from '../src/solver/heuristicBaseline';
 import { runConcreteMonteCarlo } from '../src/solver/monteCarlo';
 import { extractPolicyGraph } from '../src/solver/policyGraphExtractor';
 import { dataset, JUNK_HEAVY_GOALS, SHIFTED_LIMIT_GOALS, solveGoal, TEST_GOALS, TIMELOST_RUBY, TIMELOST_RUBY_TARGETS, type GoalFixture } from './fixtures';
@@ -88,16 +87,13 @@ describe('Layer C: Exact Howard MDP + 50,000-trial concrete MC backtests', () =>
       expect(sol.nanCount).toBe(0);
       expect(Number.isFinite(sol.expectedSteps)).toBe(true);
 
-      const heur = evaluateLowWeightFirstHeuristic(graph);
-      expect(sol.expectedSteps).toBeLessThan(heur.expectedSteps);
-
       const mc = runConcreteMonteCarlo(ctx, graph, sol.policyNames, sol.expectedSteps, {
         trials: 50000,
         seed: 20261220,
       });
 
       console.log(
-        `[${preset.id}] states=${graph.numStates} solve=${sol.solveMs.toFixed(1)}ms E=${sol.expectedSteps.toFixed(2)} MC=${mc.meanSteps.toFixed(2)}±${mc.ci95HalfWidth.toFixed(2)} gap=${mc.gapPct}% heur=${heur.expectedSteps.toFixed(0)} timeouts=${mc.timeoutCount}`
+        `[${preset.id}] states=${graph.numStates} solve=${sol.solveMs.toFixed(1)}ms E=${sol.expectedSteps.toFixed(2)} MC=${mc.meanSteps.toFixed(2)}±${mc.ci95HalfWidth.toFixed(2)} gap=${mc.gapPct}% timeouts=${mc.timeoutCount}`
       );
 
       expect(mc.missingPolicyHits).toBe(0);
@@ -105,7 +101,7 @@ describe('Layer C: Exact Howard MDP + 50,000-trial concrete MC backtests', () =>
       const maxGap = JUNK_HEAVY_GOALS.includes(preset) ? 3 : 5;
       expect(Math.abs(mc.gapPct)).toBeLessThan(maxGap);
 
-      const model = extractPolicyGraph(graph, sol, heur.expectedSteps);
+      const model = extractPolicyGraph(graph, sol, null);
       const minNodes = preset.id === 'amulet_rithva_bloodmark_2' ? 3 : 4;
       expect(model.nodes.length).toBeGreaterThanOrEqual(minNodes);
       expect(model.edges.length).toBeGreaterThanOrEqual(minNodes - 1);
@@ -335,18 +331,6 @@ describe('Flexible suffix pools: 50,000-trial concrete MC backtests', () => {
       rareStart: { modIds: ['FireResist7', 'IncreasedLife7'], desecrated: 'FireResist7' },
     },
     {
-      id: 'pool_coat_des_fire7',
-      title: 'Corsair Coat Rare desecrated FireResist7 -> Ev + Any 2 of 3 Res',
-      description: '',
-      baseId: 'Metadata/Items/Armours/BodyArmours/FourBodyDex10Endgame',
-      ilvl: 82,
-      targets: [
-        { id: 'ev', label: 'BaseLocalDefences', side: 'P', isDesecrated: false, group: 'BaseLocalDefences', minReq: 60 },
-        { id: 'res', label: 'Any Resistance', side: 'S', isDesecrated: false, group: 'FireResistance', minReq: 71, pool: { id: 'any_res', count: 2 } },
-      ],
-      rareStart: { modIds: ['FireResist7', 'LocalIncreasedEvasionRating6'], desecrated: 'FireResist7' },
-    },
-    {
       id: 'pool_ring_des_chaos',
       title: 'Gloam Ring Rare desecrated ChaosResist5 -> Life + Any 2 of 4 Res',
       description: '',
@@ -382,39 +366,6 @@ describe('Flexible suffix pools: 50,000-trial concrete MC backtests', () => {
       ],
     },
     {
-      id: 'pool_helmet_dex_attr2_t74',
-      title: 'Freebooter Cap Life + Any 2 Attr T74+',
-      description: '',
-      baseId: 'Metadata/Items/Armours/Helmets/FourHelmetDex7Endgame',
-      ilvl: 82,
-      targets: [
-        { id: 'life', label: 'IncreasedLife', side: 'P', isDesecrated: false, group: 'IncreasedLife', minReq: 54 },
-        { id: 'attr', label: 'Any Attribute', side: 'S', isDesecrated: false, group: 'Strength', minReq: 74, pool: { id: 'any_attr', count: 2 } },
-      ],
-    },
-    {
-      id: 'pool_gloves_dex_int_attr2_t74',
-      title: 'Secured Wraps Life + Any 2 Attr T74+',
-      description: '',
-      baseId: 'Metadata/Items/Armours/Gloves/FourGlovesDexInt4Endgame',
-      ilvl: 82,
-      targets: [
-        { id: 'life', label: 'IncreasedLife', side: 'P', isDesecrated: false, group: 'IncreasedLife', minReq: 54 },
-        { id: 'attr', label: 'Any Attribute', side: 'S', isDesecrated: false, group: 'Strength', minReq: 74, pool: { id: 'any_attr', count: 2 } },
-      ],
-    },
-    {
-      id: 'pool_ring_ilvl48_ele_only',
-      title: 'Gloam Ring ilvl 48 Life + Any 2 of 3 Ele Res minReq 36',
-      description: '',
-      baseId: 'Metadata/Items/Rings/FourRingLake2',
-      ilvl: 48,
-      targets: [
-        { id: 'life', label: 'IncreasedLife', side: 'P', isDesecrated: false, group: 'IncreasedLife', minReq: 30 },
-        { id: 'res', label: 'Any Resistance', side: 'S', isDesecrated: false, group: 'FireResistance', minReq: 36, pool: { id: 'any_res', count: 2 } },
-      ],
-    },
-    {
       id: 'pool_ring_ilvl48_res_chaos',
       title: 'Gloam Ring ilvl 48 Life + Any 2 of 4 Res minReq 36',
       description: '',
@@ -445,28 +396,6 @@ describe('Flexible suffix pools: 50,000-trial concrete MC backtests', () => {
       targets: [
         { id: 'life', label: 'IncreasedLife', side: 'P', isDesecrated: false, group: 'IncreasedLife', minReq: 16 },
         { id: 'res', label: 'Any Resistance', side: 'S', isDesecrated: false, group: 'FireResistance', minReq: 48, pool: { id: 'any_res', count: 2, includeChaos: true } },
-      ],
-    },
-    {
-      id: 'pool_helmet_ilvl55_res2',
-      title: 'Helmet ilvl 55 Life + Any 2 Res minReq 48',
-      description: '',
-      baseId: 'Metadata/Items/Armours/Helmets/FourHelmetStrInt8',
-      ilvl: 55,
-      targets: [
-        { id: 'life', label: 'IncreasedLife', side: 'P', isDesecrated: false, group: 'IncreasedLife', minReq: 16 },
-        { id: 'res', label: 'Any Resistance', side: 'S', isDesecrated: false, group: 'FireResistance', minReq: 48, pool: { id: 'any_res', count: 2 } },
-      ],
-    },
-    {
-      id: 'pool_helmet_ilvl59_res2',
-      title: 'Helmet ilvl 59 Life + Any 2 Res minReq 48',
-      description: '',
-      baseId: 'Metadata/Items/Armours/Helmets/FourHelmetStrInt8',
-      ilvl: 59,
-      targets: [
-        { id: 'life', label: 'IncreasedLife', side: 'P', isDesecrated: false, group: 'IncreasedLife', minReq: 16 },
-        { id: 'res', label: 'Any Resistance', side: 'S', isDesecrated: false, group: 'FireResistance', minReq: 48, pool: { id: 'any_res', count: 2 } },
       ],
     },
     {

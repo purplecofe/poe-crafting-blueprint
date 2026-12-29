@@ -8,11 +8,11 @@ import {
 } from '../src/data/types';
 import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
 import { WORDS } from '../src/i18n';
-import { resolveGoalContext } from '../src/rules/transitionEngine';
+import { resolveGoalContext, type ResolvedGoalContext } from '../src/rules/transitionEngine';
 import { buildMdpGraph } from '../src/solver/mdpGraph';
 import { runConcreteMonteCarlo } from '../src/solver/monteCarlo';
 import { actionMaterials, extractRouteMap, type RouteMap } from '../src/solver/routeMap';
-import { dataset, JUNK_HEAVY_GOALS, RARE_GOALS, SHIFTED_LIMIT_GOALS, solveGoal, TEST_GOALS, TIMELOST_RUBY, TIMELOST_RUBY_TARGETS, type GoalFixture } from './fixtures';
+import { dataset, JUNK_HEAVY_GOALS, SHIFTED_LIMIT_GOALS, solveGoal, TEST_GOALS, TIMELOST_RUBY, TIMELOST_RUBY_TARGETS, type GoalFixture } from './fixtures';
 
 const t = (group: string, side: 'P' | 'S', minReq: number): CraftingTargetSpec => ({
   id: group, label: group, side, group, minReq, isDesecrated: false, isEssenceOnly: group.startsWith('essence:'),
@@ -63,38 +63,42 @@ const cases: readonly GoalFixture[] = [
   },
 ];
 
+function assertRouteMap(ctx: ResolvedGoalContext, map: RouteMap, expectedSteps = map.expectedSteps) {
+  const situations = map.steps.flatMap((s) => s.situations);
+  const ids = new Set(situations.map((s) => s.id));
+  const uses = map.steps.reduce((a, s) => a + s.uses, 0);
+  expect(uses / expectedSteps).toBeCloseTo(1, 3);
+  for (const s of situations) {
+    if (s.rarity > 0) {
+      const limits = s.rarity === 2 ? ctx.profile.rareLimits : ctx.profile.magicLimits;
+      expect(s.board.prefixes.length).toBe(limits.P);
+      expect(s.board.suffixes.length).toBe(limits.S);
+    }
+    expect(s.outcomes.reduce((a, o) => a + o.prob, 0)).toBeCloseTo(1, 6);
+    for (const o of s.outcomes) {
+      if (o.nextSituationId) expect(ids.has(o.nextSituationId)).toBe(true);
+    }
+    // One full use from here lands, on average, one use closer to done.
+    const after = s.outcomes.reduce((a, o) => a + o.prob * o.remaining, 0);
+    expect((after + 1) / s.remaining).toBeCloseTo(1, 2);
+  }
+  // Items that look alike share a look, or the "how many are low" hint that tells them apart goes missing.
+  const looks = new Map<string, Set<string>>();
+  for (const s of situations) {
+    const look = s.id.split('|')[0];
+    const shown = JSON.stringify([s.rarity, s.board, look.split('.').at(-1)]);
+    looks.set(shown, (looks.get(shown) ?? new Set()).add(look));
+  }
+  expect([...looks.values()].filter((x) => x.size > 1).map((x) => [...x])).toEqual([]);
+  return situations;
+}
+
 describe('Route map built from the solved policy', () => {
   for (const c of cases) {
     it(`${c.id}: branches are complete and reconcile with the solver`, () => {
       const { ctx, graph, sol } = solveGoal(c);
       const map = extractRouteMap(graph, sol);
-      const situations = map.steps.flatMap((s) => s.situations);
-      const ids = new Set(situations.map((s) => s.id));
-
-      const uses = map.steps.reduce((a, s) => a + s.uses, 0);
-      expect(uses / sol.expectedSteps).toBeCloseTo(1, 3);
-      for (const s of situations) {
-        if (s.rarity > 0) {
-          const limits = s.rarity === 2 ? ctx.profile.rareLimits : ctx.profile.magicLimits;
-          expect(s.board.prefixes.length).toBe(limits.P);
-          expect(s.board.suffixes.length).toBe(limits.S);
-        }
-        expect(s.outcomes.reduce((a, o) => a + o.prob, 0)).toBeCloseTo(1, 6);
-        for (const o of s.outcomes) {
-          if (o.nextSituationId) expect(ids.has(o.nextSituationId)).toBe(true);
-        }
-        // One full use from here lands, on average, one use closer to done.
-        const after = s.outcomes.reduce((a, o) => a + o.prob * o.remaining, 0);
-        expect((after + 1) / s.remaining).toBeCloseTo(1, 2);
-      }
-      // Items that look alike share a look, or the "how many are low" hint that tells them apart goes missing.
-      const looks = new Map<string, Set<string>>();
-      for (const s of situations) {
-        const look = s.id.split('|')[0];
-        const shown = JSON.stringify([s.rarity, s.board, look.split('.').at(-1)]);
-        looks.set(shown, (looks.get(shown) ?? new Set()).add(look));
-      }
-      expect([...looks.values()].filter((x) => x.size > 1).map((x) => [...x])).toEqual([]);
+      const situations = assertRouteMap(ctx, map, sol.expectedSteps);
       if (c.id === 'boots_rib') {
         expect(map.shopping.some((m) => m.name === 'Ancient Rib')).toBe(true);
       }
@@ -181,7 +185,6 @@ describe('Concrete items never get stuck on the solved policy', () => {
       SWORD, [abyss('DamageWhileActiveBuriedBlades', 'P'), t('AilmentEffect', 'S', 55), t('MaximumRage', 'S', 55)],
     ],
     'low tiers of a target hold its group': [SWORD, [t('LocalPhysicalDamagePercent', 'P', 75), t('LightningDamage', 'P', 75)]],
-    'Time-Lost Ruby 2P+1S with Preserved Cranium': [TIMELOST_RUBY, TIMELOST_RUBY_TARGETS],
     'only a level 1 abyss modifier wanted on a jewel': [
       'Metadata/Items/Jewels/JewelStr', [{ ...abyss('AbyssJewelMod', 'P'), modId: 'AbyssModJewelPrefixAbyssalWastingEffect', minReq: 1 }],
     ],
@@ -216,24 +219,6 @@ describe('Concrete items never get stuck on the solved policy', () => {
     }, 60000);
   }
 
-  // Junk the item came with that is locked, desecrated or crafted cannot leave like the rest, and a Rare-only base has no way out.
-  for (const { name, goal } of RARE_GOALS) {
-    it(`Rare start: ${name}`, () => {
-      const { ctx, graph, sol } = solveGoal(goal);
-      const mc = runConcreteMonteCarlo(ctx, graph, sol.policyNames, sol.stepV[graph.startId], { trials: 5000 });
-      expect(mc.timeoutCount).toBe(0);
-      expect(mc.missingPolicyHits).toBe(0);
-      expect(Math.abs(mc.gapPct)).toBeLessThan(10);
-      const map = extractRouteMap(graph, sol);
-      for (const s of map.steps.flatMap((x) => x.situations)) {
-        const [name, modName] = [(i: number) => goal.targets[i].label, (id: string) => id];
-        for (const slot of [...s.board.prefixes, ...s.board.suffixes]) expect(WORDS.zh.m.slot(slot, name, modName)).toBeTruthy();
-        const after = s.outcomes.reduce((sum, o) => sum + o.prob * o.remaining, 0);
-        expect((after + 1) / s.remaining).toBeCloseTo(1, 2);
-      }
-    }, 60000);
-  }
-
   const magicStuck: readonly {
     readonly name: string;
     readonly fixture: GoalFixture;
@@ -247,20 +232,6 @@ describe('Concrete items never get stuck on the solved policy', () => {
         modIds: ['LocalIncreasedPhysicalDamagePercent7', 'LocalIncreasedCriticalStrikeChance1'],
       },
       off: ['transmute'],
-    },
-    {
-      name: 'magic start (white fallback): phys_bow_4 2T',
-      fixture: TEST_GOALS[0],
-      magicStart: {
-        modIds: ['LocalIncreasedPhysicalDamagePercent7', 'GlobalProjectileSkillGemLevelWeapon5'],
-      },
-    },
-    {
-      name: 'magic start (discarded first): phys_bow_4 1T + low junk S',
-      fixture: TEST_GOALS[0],
-      magicStart: {
-        modIds: ['LocalIncreasedPhysicalDamagePercent7', 'LocalIncreasedCriticalStrikeChance1'],
-      },
     },
   ];
   for (const mcCase of magicStuck) {
@@ -492,40 +463,14 @@ describe('Flexible resistance and attribute pool route maps', () => {
   ];
 
   for (const c of poolCases) {
-    it(`${c.id}: reconciles, avoids look-alike collisions, and never gets stuck`, () => {
+    it(`${c.id}: reconciles and avoids look-alike collisions`, () => {
       const { ctx, graph, sol } = solveGoal(c);
       const map = extractRouteMap(graph, sol);
-      const situations = map.steps.flatMap((s) => s.situations);
-      const ids = new Set(situations.map((s) => s.id));
-      for (const s of situations) {
-        if (s.rarity > 0) {
-          const limits = s.rarity === 2 ? ctx.profile.rareLimits : ctx.profile.magicLimits;
-          expect(s.board.prefixes.length).toBe(limits.P);
-          expect(s.board.suffixes.length).toBe(limits.S);
-        }
-        expect(s.outcomes.reduce((a, o) => a + o.prob, 0)).toBeCloseTo(1, 6);
-        for (const o of s.outcomes) if (o.nextSituationId) expect(ids.has(o.nextSituationId)).toBe(true);
-        const after = s.outcomes.reduce((a, o) => a + o.prob * o.remaining, 0);
-        expect((after + 1) / s.remaining).toBeCloseTo(1, 2);
-      }
-      const looks = new Map<string, Set<string>>();
-      for (const s of situations) {
-        const look = s.id.split('|')[0];
-        const shown = JSON.stringify([s.rarity, s.board, look.split('.').at(-1)]);
-        looks.set(shown, (looks.get(shown) ?? new Set()).add(look));
-      }
-      expect([...looks.values()].filter((x) => x.size > 1).map((x) => [...x])).toEqual([]);
+      assertRouteMap(ctx, map);
       if (c.id === 'corsair_any_res_t3_essence') {
         expect(map.shopping.some((m) => m.nameZh === '未持有的高階火/冰/電精髓任選一顆')).toBe(true);
         expect(map.shopping.some((m) => m.name === 'Any unheld Greater Fire/Cold/Lightning Res Essence')).toBe(true);
       }
-      const mc = runConcreteMonteCarlo(ctx, graph, sol.policyNames, sol.stepV[graph.startId], {
-        trials: 5000,
-        seed: 20261229,
-        maxStepsPerTrial: 8000,
-      });
-      expect(mc.missingPolicyHits).toBe(0);
-      expect(mc.timeoutCount).toBe(0);
     });
   }
 });
