@@ -46,6 +46,9 @@ describe('short links', () => {
 
     const poolPlan = 'base=Items/Armours/BodyArmours/FourBodyDex10Endgame&ilvl=82&mods=EvasionGrantsDeflection5,pool:resc:2:FireResist7';
     expect((await create(poolPlan)).status).toBe(200);
+
+    const runePlan = 'base=Items/Armours/Gloves/FourGlovesDex6Endgame&ilvl=82&mods=pool:resc:4:FireResist6&runes=kolr,serle';
+    expect((await create(runePlan)).status).toBe(200);
   });
 
   it('never overwrites a code taken by another plan', async () => {

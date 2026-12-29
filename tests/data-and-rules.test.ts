@@ -3,7 +3,7 @@ import { isoDateOf, parseWeaponDataset, resolveWeaponPool } from '../src/data/lo
 import { AppError } from '../src/errors';
 import { dataset, TEST_GOALS } from './fixtures';
 import { WEAPON_ESSENCES } from '../src/data/essences';
-import { ALL_MECHANISMS_ENABLED, getItemProfile, type CraftingTargetSpec, type LevelCState } from '../src/data/types';
+import { ALL_MECHANISMS_ENABLED, getItemProfile, profileOfBase, resolveRunes, type CraftingTargetSpec, type LevelCState } from '../src/data/types';
 import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
 import { describeAction, findEssenceForMods } from '../src/rules/mechanicsRegistry';
 import { enumerateActionsC, getStateCountsC, resolveGoalContext, startStateC } from '../src/rules/transitionEngine';
@@ -1294,5 +1294,198 @@ describe('Per-currency toggles and flexible pools', () => {
       expect(t.textZh).toContain('敏捷/智慧');
       expect(t.textZh).not.toMatch(/點(力量|敏捷|智慧)$/);
     }
+  });
+});
+
+describe('Warping Runes data, ordered spawn weights, split groups, and socket caps', () => {
+  it('ships all 7 supported Warping Runes and all 126 warping mods with bilingual text', () => {
+    expect(dataset.runes.map((r) => r.id).sort()).toEqual(['katla', 'kolr', 'medved', 'serle', 'thrud', 'uhtred', 'vorana']);
+    for (const r of dataset.runes) {
+      expect(r.nameZh.length).toBeGreaterThan(0);
+      expect(r.effectZh.length).toBeGreaterThan(0);
+      expect(r.effectEn.length).toBeGreaterThan(0);
+      expect(r.iconPath.length).toBeGreaterThan(0);
+    }
+    const warpingMods = dataset.mods.filter((m) => m.runeId !== undefined);
+    expect(warpingMods.length).toBe(126);
+    expect(warpingMods.every((m) => m.text.length > 0 && Boolean(m.textZh))).toBe(true);
+  });
+
+  it('respects ordered spawn_weights exclusions when rune tags are added', () => {
+    const bodyInt = dataset.bases.find((b) => b.id === 'Metadata/Items/Armours/BodyArmours/FourBodyInt10Endgame')!;
+    const bodyStrDex = dataset.bases.find((b) => b.id === 'Metadata/Items/Armours/BodyArmours/FourBodyStrDex8Endgame')!;
+    const mace1h = dataset.bases.find((b) => b.id === 'Metadata/Items/Weapons/OneHandWeapons/OneHandMaces/FourOneHandMace8Endgame')!;
+
+    const intSoul = resolveWeaponPool(dataset, bodyInt.id, 82, DEFAULT_COMMUNITY_OVERLAY, ['medved']).prefixes.concat(
+      resolveWeaponPool(dataset, bodyInt.id, 82, DEFAULT_COMMUNITY_OVERLAY, ['medved']).suffixes
+    ).filter((m) => m.runeId === 'medved');
+    expect(intSoul.length).toBe(11);
+    expect(intSoul.some((m) => m.id === 'SoulInfluenceSpiritDefencesHybridArmourEvasion')).toBe(false);
+
+    const sdSoul = resolveWeaponPool(dataset, bodyStrDex.id, 82, DEFAULT_COMMUNITY_OVERLAY, ['medved']).prefixes.filter((m) => m.runeId === 'medved');
+    expect(sdSoul.some((m) => m.id === 'SoulInfluenceSpiritDefencesHybridArmourEvasion')).toBe(true);
+    expect(sdSoul.some((m) => m.id === 'SoulInfluenceManaDefencesHybridArmourEvasion')).toBe(true);
+
+    const maceDestr = resolveWeaponPool(dataset, mace1h.id, 82, DEFAULT_COMMUNITY_OVERLAY, ['thrud']).suffixes.filter((m) => m.runeId === 'thrud');
+    expect(maceDestr.length).toBe(6);
+    expect(maceDestr.some((m) => m.id === 'DestructionInfluenceManaModifierEffect')).toBe(false);
+  });
+
+  it('keeps rune crit separate from normal crit while blocking the shared group', () => {
+    const glovesId = 'Metadata/Items/Armours/Gloves/FourGlovesDex6Endgame';
+    const pool = resolveWeaponPool(dataset, glovesId, 82, DEFAULT_COMMUNITY_OVERLAY, ['kolr']);
+    const kinds = kindsFor(dataset, glovesId, 82, ['kolr']);
+    const runeCrit = kinds.find((k) => k.runeId === 'kolr' && k.groups.has('CriticalStrikeChanceIncrease'))!;
+    const normalCrit = kinds.find((k) => !k.runeId && k.source === 'roll' && k.groups.has('CriticalStrikeChanceIncrease'))!;
+    expect(runeCrit).toBeTruthy();
+    expect(normalCrit).toBeTruthy();
+    expect(runeCrit.key).not.toBe(normalCrit.key);
+    expect(clashWith(runeCrit, [normalCrit], profileOfBase(pool.base, pool.runes))).toEqual({ code: 'sameGroup', other: normalCrit });
+
+    const ctx = resolveGoalContext(pool, {
+      id: 'split-crit',
+      title: '',
+      description: '',
+      baseId: glovesId,
+      ilvl: 82,
+      targets: [toTarget(runeCrit, 75)],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+      runes: ['kolr'],
+    });
+    expect([...ctx.targets[0].matchingIds]).toEqual(['MarksmanInfluenceCriticalHitChance3']);
+    expect(ctx.targets[0].matchingIds.has('CriticalStrikeChance5')).toBe(false);
+    expect(ctx.targets[0].blockedGroups.has('CriticalStrikeChanceIncrease')).toBe(true);
+  });
+
+  it('applies Serle limits to Magic and Rare items and enforces socket and limit-1 rules', () => {
+    const gloves = dataset.bases.find((b) => b.id === 'Metadata/Items/Armours/Gloves/FourGlovesDex6Endgame')!;
+    const serle = resolveRunes(dataset, gloves, ['serle']);
+    const profile = profileOfBase(gloves, serle);
+    expect(profile.magicLimits).toEqual({ P: 1, S: 2 });
+    expect(profile.rareLimits).toEqual({ P: 3, S: 4 });
+
+    for (const cls of ['Ring', 'Sceptre', 'Quiver', 'Jewel']) {
+      const b = dataset.bases.find((x) => x.itemClass === cls)!;
+      expect(resolveRunes(dataset, b, ['serle', 'thrud'])).toEqual([]);
+    }
+    expect(resolveRunes(dataset, gloves, ['kolr', 'kolr', 'serle', 'katla']).map((r) => r.id)).toEqual(['kolr', 'serle']);
+    expect(resolveRunes(dataset, gloves, ['thrud']).map((r) => r.id)).toEqual([]);
+  });
+
+  it('keeps ordinary modifier weights unchanged when Warping Runes are enabled', () => {
+    const glovesId = 'Metadata/Items/Armours/Gloves/FourGlovesDex6Endgame';
+    const glovesNoRune = resolveWeaponPool(dataset, glovesId, 82, DEFAULT_COMMUNITY_OVERLAY, []);
+    const glovesKolr = resolveWeaponPool(dataset, glovesId, 82, DEFAULT_COMMUNITY_OVERLAY, ['kolr']);
+    for (const id of ['GlobalMeleeSkillGemLevel2', 'CriticalStrikeChance5']) {
+      const baseW = glovesNoRune.suffixes.find((m) => m.id === id)!.weight;
+      const runeW = glovesKolr.suffixes.find((m) => m.id === id)!.weight;
+      expect(runeW, id).toBe(baseW);
+    }
+
+    const sigBases = new Map<string, (typeof dataset.bases)[number]>();
+    for (const b of dataset.bases) {
+      const sig = `${b.itemClass}|${[...b.tags].sort().join(',')}`;
+      if (!sigBases.has(sig)) sigBases.set(sig, b);
+    }
+    for (const ilvl of [65, 82]) {
+      for (const base of sigBases.values()) {
+        const compat = dataset.runes
+          .filter((r) => r.addsTags?.length && resolveRunes(dataset, base, [r.id]).length > 0)
+          .map((r) => r.id);
+        if (compat.length === 0) continue;
+        const combos: string[][] = [];
+        for (let i = 0; i < compat.length; i++) {
+          combos.push([compat[i]]);
+          for (let j = i + 1; j < compat.length; j++) combos.push([compat[i], compat[j]]);
+        }
+        const basePool = resolveWeaponPool(dataset, base.id, ilvl, DEFAULT_COMMUNITY_OVERLAY, []);
+        const baseWeights = new Map([...basePool.prefixes, ...basePool.suffixes].map((m) => [m.id, m.weight]));
+        for (const runes of combos) {
+          const pool = resolveWeaponPool(dataset, base.id, ilvl, DEFAULT_COMMUNITY_OVERLAY, runes);
+          for (const m of [...pool.prefixes, ...pool.suffixes]) {
+            if (!m.runeId) {
+              expect(m.weight, `${base.id} ilvl=${ilvl} runes=${runes.join(',')} mod=${m.id}`).toBe(baseWeights.get(m.id));
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it('keeps Katla faster and slower leech as distinct targets with no duplicate-level rune kinds', () => {
+    const sigBases = new Map<string, (typeof dataset.bases)[number]>();
+    for (const b of dataset.bases) {
+      const sig = `${b.itemClass}|${[...b.tags].sort().join(',')}`;
+      if (!sigBases.has(sig)) sigBases.set(sig, b);
+    }
+    for (const base of sigBases.values()) {
+      const compat = dataset.runes
+        .filter((r) => r.addsTags?.length && resolveRunes(dataset, base, [r.id]).length > 0)
+        .map((r) => r.id);
+      if (compat.length === 0) continue;
+      const combos: string[][] = [];
+      for (let i = 0; i < compat.length; i++) {
+        combos.push([compat[i]]);
+        for (let j = i + 1; j < compat.length; j++) combos.push([compat[i], compat[j]]);
+      }
+      for (const runes of combos) {
+        const kinds = kindsFor(dataset, base.id, 82, runes);
+        for (const k of kinds) {
+          if (!k.runeId) continue;
+          const reqs = new Set(k.tiers.map((t) => t.requiredLevel));
+          expect(reqs.size, `${base.id} runes=${runes.join(',')} kind=${k.key}`).toBe(k.tiers.length);
+        }
+      }
+    }
+
+    const glovesId = 'Metadata/Items/Armours/Gloves/FourGlovesDex6Endgame';
+    const pool = resolveWeaponPool(dataset, glovesId, 82, DEFAULT_COMMUNITY_OVERLAY, ['katla']);
+    const kinds = kindsFor(dataset, glovesId, 82, ['katla']);
+    const fasterKind = kinds.find((k) => k.tiers.some((t) => t.id === 'DecayInfluenceFasterLeech1'))!;
+    const slowerKind = kinds.find((k) => k.tiers.some((t) => t.id === 'DecayInfluenceSlowerLeech1'))!;
+    expect(fasterKind).toBeTruthy();
+    expect(slowerKind).toBeTruthy();
+    expect(fasterKind.key).not.toBe(slowerKind.key);
+
+    const fasterTarget = toTarget(fasterKind, 45);
+    const slowerTarget = toTarget(slowerKind, 45);
+    expect(fasterTarget.modIds).toEqual(['DecayInfluenceFasterLeech1']);
+    expect(slowerTarget.modIds).toEqual(['DecayInfluenceSlowerLeech1']);
+
+    const fasterMod = pool.suffixes.find((m) => m.id === 'DecayInfluenceFasterLeech1')!;
+    const slowerMod = pool.suffixes.find((m) => m.id === 'DecayInfluenceSlowerLeech1')!;
+
+    const fasterCtx = resolveGoalContext(pool, {
+      id: 'faster-leech',
+      title: '',
+      description: '',
+      baseId: glovesId,
+      ilvl: 82,
+      targets: [fasterTarget],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+      runes: ['katla'],
+    });
+    expect([...fasterCtx.targets[0].matchingIds]).toEqual(['DecayInfluenceFasterLeech1']);
+    expect(fasterCtx.targets[0].matchingIds.has('DecayInfluenceSlowerLeech1')).toBe(false);
+    expect(fasterCtx.targets[0].blockedGroups.has('LifeLeech')).toBe(true);
+    expect(slowerMod.groups.some((g) => fasterCtx.targets[0].blockedGroups.has(g))).toBe(true);
+
+    const slowerCtx = resolveGoalContext(pool, {
+      id: 'slower-leech',
+      title: '',
+      description: '',
+      baseId: glovesId,
+      ilvl: 82,
+      targets: [slowerTarget],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+      runes: ['katla'],
+    });
+    expect([...slowerCtx.targets[0].matchingIds]).toEqual(['DecayInfluenceSlowerLeech1']);
+    expect(slowerCtx.targets[0].matchingIds.has('DecayInfluenceFasterLeech1')).toBe(false);
+    expect(slowerCtx.targets[0].blockedGroups.has('LifeLeech')).toBe(true);
+    expect(fasterMod.groups.some((g) => slowerCtx.targets[0].blockedGroups.has(g))).toBe(true);
   });
 });

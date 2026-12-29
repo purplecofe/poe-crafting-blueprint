@@ -1,7 +1,8 @@
 import { AppError } from '../errors';
 import { essenceGrantFor, PERFECT_ESSENCE_MOD_LEVEL, perfectEssenceModId, WEAPON_ESSENCES } from './essences';
-import { getItemProfile } from './types';
+import { getItemProfile, resolveRunes } from './types';
 import type {
+  CraftingRuneMeta,
   DatasetVersionMeta,
   RawWeaponMod,
   ResolvedMod,
@@ -66,6 +67,7 @@ export function parseWeaponDataset(raw: unknown): WeaponDataset {
       : {}) as WeaponDataset['groupLabelsZh'],
     bases: root.bases as WeaponDataset['bases'],
     mods: root.mods as WeaponDataset['mods'],
+    runes: (Array.isArray(root.runes) ? root.runes : []) as WeaponDataset['runes'],
     currencies: {
       orbs: (Array.isArray(cur.orbs) ? cur.orbs : []) as WeaponDataset['currencies']['orbs'],
       essences: (Array.isArray(cur.essences) ? cur.essences : []) as WeaponDataset['currencies']['essences'],
@@ -108,11 +110,13 @@ function resolveSideWeights(
   overlay: SpawnWeightOverlay,
   itemClass: string
 ): ResolvedMod[] {
+  const decayKey = (mod: RawWeaponMod) => (mod.runeId ? `${mod.primaryGroup}\0${mod.runeId}` : mod.primaryGroup);
   const byGroup = new Map<string, RawWeaponMod[]>();
   for (const mod of candidates) {
-    const list = byGroup.get(mod.primaryGroup);
+    const k = decayKey(mod);
+    const list = byGroup.get(k);
     if (list) list.push(mod);
-    else byGroup.set(mod.primaryGroup, [mod]);
+    else byGroup.set(k, [mod]);
   }
 
   return candidates.map((mod) => {
@@ -145,7 +149,7 @@ function resolveSideWeights(
         ? groupOverride.weight
         : (overlay.groupWeights[mod.primaryGroup] ?? 400);
       provenance = groupOverride ? groupOverride.provenance : overlay.defaultProvenance;
-      const tMult = estimateTierDecay(mod, byGroup.get(mod.primaryGroup) ?? [mod], overlay);
+      const tMult = estimateTierDecay(mod, byGroup.get(decayKey(mod)) ?? [mod], overlay);
       let chaseMult = 1.0;
       for (const ch of overlay.chaseMultipliers) {
         if (ch.group === mod.primaryGroup && mod.requiredLevel >= ch.minReq) {
@@ -209,13 +213,15 @@ export function resolveWeaponPool(
   dataset: WeaponDataset,
   baseId: string,
   ilvl: number,
-  overlay: SpawnWeightOverlay
+  overlay: SpawnWeightOverlay,
+  runeIds?: readonly string[]
 ): ResolvedWeaponPool {
   const base = dataset.bases.find((b) => b.id === baseId);
   if (!base) {
     throw new AppError({ code: 'unknownBase', baseId });
   }
-  const baseTags = new Set(base.tags);
+  const runes: readonly CraftingRuneMeta[] = resolveRunes(dataset, base, runeIds);
+  const baseTags = new Set([...base.tags, ...runes.flatMap((r) => r.addsTags ?? [])]);
 
   const itemP: RawWeaponMod[] = [];
   const itemS: RawWeaponMod[] = [];
@@ -254,5 +260,6 @@ export function resolveWeaponPool(
     bloodmarkedSuffixes: resolveSideWeights(bmS, overlay, base.itemClass),
     essenceMods: perfectEssenceMods(base.itemClass, ilvl),
     heldOnlyMods: heldOnly,
+    runes,
   };
 }

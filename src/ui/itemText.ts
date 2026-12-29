@@ -1,4 +1,4 @@
-import { MAX_ITEM_LEVEL, profileOfBase, requiredLevelOf, type AffixSide, type ItemCategoryProfile, type ResolvedMod, type WeaponBase, type WeaponDataset } from '../data/types';
+import { MAX_ITEM_LEVEL, profileOfBase, requiredLevelOf, resolveRunes, type AffixSide, type CraftingRuneMeta, type ItemCategoryProfile, type ResolvedMod, type WeaponBase, type WeaponDataset } from '../data/types';
 import { clashWith, isHeldOnly, kindsFor, SOURCES_OF, type AffixKind, type ModSource, type Pick, type RarePlan } from './affixes';
 import { DEFAULT_PLAN, type Plan } from './planLink';
 
@@ -144,8 +144,8 @@ function findBase(data: WeaponDataset, text: string, head: readonly string[], im
   return found.reduce((a, b) => (score(b) > score(a) || (score(b) === score(a) && b.dropLevel > a.dropLevel) ? b : a));
 }
 
-/** Modifier lines after the item level, with their source; implicit, rune and enchant lines go to `implicits`. */
-function readMods(sections: readonly string[][], implicits: Set<string>): Line[] {
+/** Modifier lines after the item level, with their source; implicit, enchant and rune lines are separated. */
+function readMods(sections: readonly string[][], implicits: Set<string>, runeLines: string[]): Line[] {
   const start = sections.findIndex((s) => s.some((l) => /^(?:Item Level|物品等級)\s*[:：]/.test(l)));
   const advanced = sections.some((s) => s.some((l) => /^\{.*\}$/.test(l)));
   const lines: Line[] = [];
@@ -164,6 +164,10 @@ function readMods(sections: readonly string[][], implicits: Set<string>): Line[]
       // Reminder text, footers, and help text such as a jewel's "Place into an allocated Jewel Socket…".
       if (/^[(（].*[)）]$/.test(raw) || FOOTER.test(raw) || (!tag && /[.。]$/.test(raw))) continue;
       const text = raw.replace(TAGGED, '');
+      if (tag === 'rune') {
+        if (!/^(?:Bonded|命定)\s*[:：]/i.test(text)) runeLines.push(text.replace(/^[^:：]+[:：]\s*/, '').replace(/[,，\s]+$/, '').trim());
+        continue;
+      }
       if (tag === 'implicit' || (advanced && block && !block.side)) {
         for (const k of readLine(text).keys) implicits.add(k);
         continue;
@@ -174,6 +178,17 @@ function readMods(sections: readonly string[][], implicits: Set<string>): Line[]
     }
   }
   return lines;
+}
+
+/** Match non-bonded `(rune)` lines against known Warping Runes eligible for `base`. */
+function matchRunes(data: WeaponDataset, base: WeaponBase, runeLines: readonly string[]): readonly CraftingRuneMeta[] {
+  if (runeLines.length === 0) return [];
+  const norm = (s: string) => canonical(s.replace(/[,，。.]+$/g, ''));
+  const seen = new Set(runeLines.map(norm));
+  const matched = data.runes
+    .filter((r) => seen.has(norm(r.effectEn)) || seen.has(norm(r.effectZh)))
+    .map((r) => r.id);
+  return resolveRunes(data, base, matched);
 }
 
 const ALLOWED: Readonly<Record<AffixKind['source'], readonly Source[]>> = {
@@ -286,7 +301,8 @@ export function importItem(data: WeaponDataset, text: string): ItemImport | null
   const sections = clean.split(/\n-{8}\n/).map((s) => s.split('\n').map((l) => l.trim()).filter(Boolean));
   const head = sections[0].some((l) => /cannot use this item|無法使用這項裝備/.test(l)) ? [...sections[0], ...(sections[1] ?? [])] : sections[0];
   const implicits = new Set<string>();
-  const lines = readMods(sections, implicits);
+  const runeLines: string[] = [];
+  const lines = readMods(sections, implicits, runeLines);
   const level = Number(field(clean, 'Item Level|物品等級'));
   const ilvl = Number.isInteger(level) && level >= 1 ? Math.min(level, MAX_ITEM_LEVEL) : DEFAULT_PLAN.ilvl;
   const base = findBase(data, clean, head, implicits, ilvl);
@@ -296,8 +312,10 @@ export function importItem(data: WeaponDataset, text: string): ItemImport | null
     return { rejected: known ? 'unknownBase' : 'notEquipment' };
   }
 
-  const kinds = kindsFor(data, base.id, ilvl);
-  const { chosen, skipped } = explain(lines, usesFor(kinds, lines), profileOfBase(base));
+  const runes = matchRunes(data, base, runeLines);
+  const runeIds = runes.map((r) => r.id);
+  const kinds = kindsFor(data, base.id, ilvl, runeIds);
+  const { chosen, skipped } = explain(lines, usesFor(kinds, lines), profileOfBase(base, runes));
   chosen.sort((a, b) => Math.min(...a.lines) - Math.min(...b.lines));
   skipped.sort((a, b) => a - b);
   // A white base cannot be given a modifier nothing adds.
@@ -325,5 +343,10 @@ export function importItem(data: WeaponDataset, text: string): ItemImport | null
         unread: [...unreadMods.values()].map((raws) => raws.join(' / ')),
       }
     : null;
-  return { plan: { ...DEFAULT_PLAN, base, ilvl, picks }, skipped: skipped.map((i) => lines[i].raw), rare, locked };
+  return {
+    plan: { ...DEFAULT_PLAN, base, ilvl, picks, ...(runeIds.length ? { runes: runeIds } : {}) },
+    skipped: skipped.map((i) => lines[i].raw),
+    rare,
+    locked,
+  };
 }

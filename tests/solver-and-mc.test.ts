@@ -556,3 +556,117 @@ describe('Flexible suffix pools: 50,000-trial concrete MC backtests', () => {
     expect(Math.abs(poolE - expE) / expE).toBeLessThan(0.01);
   });
 });
+
+describe('Warping Runes and 7-mod (3P+4S) crafting: 50,000-trial concrete MC backtests', () => {
+  const glovesId = 'Metadata/Items/Armours/Gloves/FourGlovesDex6Endgame';
+  const runeMcCases: readonly GoalFixture[] = [
+    {
+      id: 'kolr_gloves_proj_skills_overlap',
+      title: 'Kolr Gloves +2 Proj Skills (overlaps Melee Gem) + Life + Attack Speed',
+      description: '',
+      baseId: glovesId,
+      ilvl: 82,
+      runes: ['kolr'],
+      targets: [
+        { id: 'proj', label: '+2 Proj Skills', side: 'S', isDesecrated: false, group: 'IncreaseSocketedGemLevel', modIds: ['MarksmanInfluenceProjectileSkills2'], minReq: 65 },
+        { id: 'life', label: 'Life', side: 'P', isDesecrated: false, group: 'IncreasedLife', minReq: 60 },
+        { id: 'as', label: 'Attack Speed', side: 'S', isDesecrated: false, group: 'IncreasedAttackSpeed', minReq: 60 },
+      ],
+    },
+    {
+      id: 'kolr_serle_dual_rune_2p4s',
+      title: 'Kolr + Serle Gloves 2P+4S',
+      description: '',
+      baseId: glovesId,
+      ilvl: 82,
+      runes: ['kolr', 'serle'],
+      targets: [
+        { id: 'life', label: 'Life', side: 'P', isDesecrated: false, group: 'IncreasedLife', minReq: 60 },
+        { id: 'def', label: 'Eva%', side: 'P', isDesecrated: false, group: 'DefencesPercent', minReq: 60 },
+        { id: 'proj', label: '+2 Proj Skills', side: 'S', isDesecrated: false, group: 'IncreaseSocketedGemLevel', modIds: ['MarksmanInfluenceProjectileSkills2'], minReq: 65 },
+        { id: 'as', label: 'Attack Speed', side: 'S', isDesecrated: false, group: 'IncreasedAttackSpeed', minReq: 60 },
+        { id: 'fire', label: 'FireRes', side: 'S', isDesecrated: false, group: 'FireResistance', minReq: 71 },
+        { id: 'cold', label: 'ColdRes', side: 'S', isDesecrated: false, group: 'ColdResistance', minReq: 71 },
+      ],
+    },
+    {
+      id: 'serle_magic_start_1p2s',
+      title: 'Serle Gloves starting from 3-mod Magic (1P+2S)',
+      description: '',
+      baseId: glovesId,
+      ilvl: 82,
+      runes: ['serle'],
+      magicStart: { modIds: ['IncreasedLife9', 'FireResist7', 'ColdResist7'] },
+      targets: [
+        { id: 'life', label: 'Life', side: 'P', isDesecrated: false, group: 'IncreasedLife', minReq: 60 },
+        { id: 'fire', label: 'FireRes', side: 'S', isDesecrated: false, group: 'FireResistance', minReq: 71 },
+        { id: 'cold', label: 'ColdRes', side: 'S', isDesecrated: false, group: 'ColdResistance', minReq: 71 },
+        { id: 'light', label: 'LightRes', side: 'S', isDesecrated: false, group: 'LightningResistance', minReq: 71 },
+      ],
+    },
+    {
+      id: 'serle_any_res_4_incl_chaos',
+      title: 'Serle Gloves 2P + Any 4 Res (incl Chaos)',
+      description: '',
+      baseId: glovesId,
+      ilvl: 82,
+      runes: ['serle'],
+      targets: [
+        { id: 'life', label: 'Life', side: 'P', isDesecrated: false, group: 'IncreasedLife', minReq: 60 },
+        { id: 'def', label: 'Eva%', side: 'P', isDesecrated: false, group: 'DefencesPercent', minReq: 60 },
+        { id: 'res', label: 'Any 4 Res', side: 'S', isDesecrated: false, group: 'FireResistance', minReq: 60, pool: { id: 'any_res', count: 4, includeChaos: true } },
+      ],
+    },
+    {
+      id: 'serle_7_target_3p4s_essence',
+      title: 'Serle Gloves 3P+4S (7 targets with Perfect Essence)',
+      description: '',
+      baseId: glovesId,
+      ilvl: 82,
+      runes: ['serle'],
+      targets: [
+        { id: 'life', label: 'Life', side: 'P', isDesecrated: false, group: 'IncreasedLife', minReq: 60 },
+        { id: 'flat', label: 'EvaFlat', side: 'P', isDesecrated: false, group: 'BaseLocalDefences', minReq: 54 },
+        { id: 'def', label: 'Eva%', side: 'P', isDesecrated: false, group: 'DefencesPercent', minReq: 65 },
+        { id: 'as', label: 'Attack Speed', side: 'S', isDesecrated: false, group: 'IncreasedAttackSpeed', minReq: 60 },
+        { id: 'fire', label: 'FireRes', side: 'S', isDesecrated: false, group: 'FireResistance', minReq: 71 },
+        { id: 'cold', label: 'ColdRes', side: 'S', isDesecrated: false, group: 'ColdResistance', minReq: 71 },
+        { id: 'ess', label: 'Essence Grounding', side: 'S', isDesecrated: false, isEssenceOnly: true, group: 'LightningDamageTakenRecoupedAsLife', modIds: ['essence:Perfect Essence of Grounding'], minReq: 65 },
+      ],
+    },
+    {
+      id: 'serle_gloves_abyss_hybrid_attr',
+      title: 'Serle Elegant Wraps hybrid Dex+Int abyss + Reduced Attribute Requirements',
+      description: '',
+      baseId: 'Metadata/Items/Armours/Gloves/FourGlovesDexInt2Endgame',
+      ilvl: 82,
+      runes: ['serle'],
+      targets: [
+        { id: 'dexint', label: 'Dex+Int Abyss', side: 'S', isDesecrated: true, group: 'Dexterity', modId: 'AbyssModArmourJewelleryKurgalSuffixDexterityAndIntelligence', minReq: 65 },
+        { id: 'attrreq', label: 'AttrReq', side: 'S', isDesecrated: false, group: 'LocalAttributeRequirements', minReq: 60 },
+      ],
+    },
+  ];
+
+  for (const mcCase of runeMcCases) {
+    it(`backtests ${mcCase.id} against 50,000 concrete-item MC trials`, async () => {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      const { ctx, graph, sol } = solveGoal(mcCase);
+      expect(graph.probErrorCount).toBe(0);
+      expect(sol.nanCount).toBe(0);
+      const analytical = sol.stepV[graph.startId];
+      expect(Number.isFinite(analytical) && analytical > 0).toBe(true);
+
+      const mc = runConcreteMonteCarlo(ctx, graph, sol.policyNames, analytical, {
+        trials: 50000,
+        seed: 20261229,
+      });
+      console.log(
+        `[${mcCase.id}] states=${graph.numStates} solve=${sol.solveMs.toFixed(1)}ms E=${analytical.toFixed(2)} MC=${mc.meanSteps.toFixed(2)}±${mc.ci95HalfWidth.toFixed(2)} gap=${mc.gapPct}% miss=${mc.missingPolicyHits} timeouts=${mc.timeoutCount}`
+      );
+      expect(mc.missingPolicyHits).toBe(0);
+      expect(mc.timeoutCount).toBe(0);
+      expect(Math.abs(mc.gapPct)).toBeLessThan(3);
+    });
+  }
+});

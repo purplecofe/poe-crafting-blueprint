@@ -21,6 +21,24 @@ const OTHERWORLDLY_TAG = 'breach_desecration';
 /** Tags no base has, whose modifiers an item can still hold. */
 const isAddedTag = (tag) => GENESIS_TAG.test(tag) || tag === OTHERWORLDLY_TAG;
 
+/** Classes that cannot hold craftable Augment (rune) sockets; matches `src/data/baseRules.ts`. */
+const SOCKETLESS_CLASSES = new Set(['Sceptre', 'Quiver', 'Ring', 'Amulet', 'Belt', 'Jewel']);
+
+/** Supported Phase-1 Warping Runes (6 influence tag-adders + Serle's Triumph +1 suffix). */
+const WARPING_RUNE_DEFS = [
+  { id: 'kolr', rawId: 'Metadata/Items/SoulCores/RuneWarpingMarksmanInfluence', slug: 'Kolrs_Hunt', tag: 'marksman' },
+  { id: 'katla', rawId: 'Metadata/Items/SoulCores/RuneWarpingDecayInfluence', slug: 'Katlas_Gloom', tag: 'decay' },
+  { id: 'uhtred', rawId: 'Metadata/Items/SoulCores/RuneWarpingTimeInfluence', slug: 'Uhtreds_Sidereus', tag: 'chronomancy' },
+  { id: 'vorana', rawId: 'Metadata/Items/SoulCores/RuneWarpingBerserkerInfluence', slug: 'Voranas_Carnage', tag: 'berserking' },
+  { id: 'thrud', rawId: 'Metadata/Items/SoulCores/RuneWarpingDestructionInfluence', slug: 'Thruds_Might', tag: 'destruction' },
+  { id: 'medved', rawId: 'Metadata/Items/SoulCores/RuneWarpingSoulInfluence', slug: 'Medveds_Tending', tag: 'soul' },
+  { id: 'serle', rawId: 'Metadata/Items/SoulCores/RuneWarpingAdditionalSuffix', slug: 'Serles_Triumph' },
+];
+const WARPING_TAG_TO_RUNE_ID = new Map(
+  WARPING_RUNE_DEFS.filter((d) => d.tag).map((d) => [d.tag, d.id])
+);
+const WARPING_TAGS = new Set(WARPING_TAG_TO_RUNE_ID.keys());
+
 const ARMOUR_ATTR_SUFFIXES = ['str', 'dex', 'int', 'str_dex', 'str_int', 'dex_int', 'str_dex_int'];
 const armourModSlugs = (prefix) => ARMOUR_ATTR_SUFFIXES.map((s) => `${prefix}_${s}`);
 
@@ -248,6 +266,8 @@ function stripHtml(html) {
 
 // Hand-written TW text, in PoE2DB's wording, for mods absent from PoE2DB's ModsView tab
 const MANUAL_MOD_ZH_FALLBACKS = {
+  // RePoE has (1-2) seconds while PoE2DB prints "1 second" for the same tier.
+  BerserkInfluenceRageLossDelay1: { nameZh: '狂戰士之', textZh: '盛怒的固有損失延後(1–2)秒開始' },
   ConquerorsAmuletBloodGroundBoost1: { nameZh: '鮮血之', textZh: '可以被元素地面強化的技能，同時可以被鮮血地面強化' },
   // PoE2DB TW inserts a line break (<br/>) mid-sentence here, which breaks the ' / ' stat-count invariant.
   ConquerorsDaggerAmbushingCorruptedBlood1: { nameZh: '鮮血之', textZh: '伏擊擊中會施加等同於(30–50)%擊中傷害的腐化之血' },
@@ -783,14 +803,16 @@ function deriveShortGroupLabel(textZh) {
 }
 
 async function main() {
-  const [baseItemsRes, modsRes, versionRes] = await Promise.all([
+  const [baseItemsRes, modsRes, augmentsRes, versionRes] = await Promise.all([
     loadRePoEJson('base_items.min.json'),
     loadRePoEJson('mods.min.json'),
+    loadRePoEJson('augments.min.json'),
     loadRePoEVersion(),
   ]);
 
   const baseItems = baseItemsRes.data;
   const rawMods = modsRes.data;
+  const rawAugments = augmentsRes.data;
 
   const slugsToFetch = [];
   const seenSlugs = new Set();
@@ -972,6 +994,20 @@ async function main() {
     return a.name.localeCompare(b.name);
   });
 
+  const extractTwPageName = (html) => {
+    if (!html) return undefined;
+    const candidates = [
+      html.match(/<div class="itemHeader[^"]*">[\s\S]*?<span class="lc">([^<]+)<\/span>/i)?.[1],
+      html.match(/<h5[^>]*>([^<]+)<\/h5>/i)?.[1],
+      html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.split(' - ')[0],
+    ];
+    for (const raw of candidates) {
+      const t = raw?.trim();
+      if (t && !/^[\x00-\x7F]+$/.test(t)) return t;
+    }
+    return undefined;
+  };
+
   const uniqueMissing = [...new Set(missingBases)];
   if (uniqueMissing.length > 0) {
     console.log(`Looking up ${uniqueMissing.length} missing base names directly...`);
@@ -980,10 +1016,10 @@ async function main() {
       const slug = toSlug(name);
       const html = await fetchText(`${POE2DB_TW_BASE}${encodeURIComponent(slug)}`);
       if (!html) return;
-      const t = (html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || ['', ''])[1].split(' - ')[0].trim();
+      const t = extractTwPageName(html);
       const impMatch = html.match(/<div class="implicitMod">([\s\S]*?)<\/div>/i);
       const implicitZh = impMatch ? cleanImplicit(stripHtml(impMatch[1]), 'zh') : undefined;
-      if (t && !/^[\x00-\x7F]+$/.test(t)) {
+      if (t) {
         directHits.set(name, { nameZh: t, implicitZh });
       }
     });
@@ -1016,10 +1052,130 @@ async function main() {
     };
   }
 
+  const stripCellText = (html) =>
+    stripHtml(String(html || '').replace(/<span\s+class="(?:badge|secondary)[^"]*"[^>]*>[\s\S]*?<\/span>/gi, ''));
+
+  const parseRuneModRows = (html) => {
+    if (!html) return [];
+    const rows = [];
+    for (const m of html.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)) {
+      const cells = [...m[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)].map((c) => c[1]);
+      if (cells.length < 4) continue;
+      const sideText = stripHtml(cells[2]);
+      const side = /前綴|Prefix/i.test(sideText) ? 'P' : /後綴|Suffix/i.test(sideText) ? 'S' : null;
+      if (!side) continue;
+      const level = Number(stripHtml(cells[1]));
+      if (!Number.isFinite(level)) continue;
+      const name = stripHtml(cells[0]);
+      const text = stripCellText(cells[3]);
+      if (!text) continue;
+      rows.push({ name, level, side, text });
+    }
+    return rows;
+  };
+
+  const extractRuneCardText = (html) => {
+    if (!html) return { nameZh: undefined, effectZh: undefined, bondedZh: undefined };
+    const nameZh = extractTwPageName(html);
+    const impMatch = html.match(/<div class="implicitMod">([\s\S]*?)<\/div>/i);
+    const effectZh = impMatch
+      ? stripCellText(impMatch[1]).replace(/^[^:：]+[:：]\s*/, '').replace(/[,，\s]+$/, '').trim() || undefined
+      : undefined;
+    const bondedDivs = [...html.matchAll(/<div class="bondedMod">([\s\S]*?)<\/div>/gi)]
+      .map((m) => stripCellText(m[1]).replace(/^[^:：]+[:：]\s*/, '').trim())
+      .filter((t) => t && !/^命定[:：]?$/.test(t));
+    const bondedZh = bondedDivs.length > 0 ? bondedDivs.join(' / ') : undefined;
+    return { nameZh, effectZh, bondedZh };
+  };
+
+  const resolveAugmentClasses = (aug) => {
+    const out = new Set();
+    for (const info of Object.values(aug?.categories ?? {})) {
+      const target = info?.target;
+      if (target === 'All Equipment') {
+        for (const c of WEAPON_CLASSES) if (!SOCKETLESS_CLASSES.has(c)) out.add(c);
+      } else if (target === 'Weapon') {
+        for (const def of WEAPON_CLASS_DEFS) if (def.macro === 'weapon' && !SOCKETLESS_CLASSES.has(def.id)) out.add(def.id);
+      } else if (Array.isArray(target)) {
+        for (const t of target) {
+          const hit = WEAPON_CLASS_DEFS.find(
+            (def) => def.id === t || def.slug.replace(/_/g, ' ') === t
+          );
+          if (hit && !SOCKETLESS_CLASSES.has(hit.id)) out.add(hit.id);
+        }
+      }
+    }
+    return [...out];
+  };
+
+  const cleanAugmentTextEn = (arr) =>
+    Array.isArray(arr) && arr.length > 0 ? arr.map((s) => cleanModText(s)).filter(Boolean).join(' / ') : undefined;
+
+  console.log(`Fetching PoE2DB Warping Rune pages (${WARPING_RUNE_DEFS.length} runes)...`);
+  const twWarpByEnKey = new Map();
+  const runes = [];
+  for (const def of WARPING_RUNE_DEFS) {
+    const aug = rawAugments[def.rawId];
+    const bi = baseItems[def.rawId];
+    if (!aug || !bi) {
+      throw new Error(`Missing RePoE data for warping rune ${def.id} (${def.rawId})`);
+    }
+    const [twHtml, enHtml] = await Promise.all([
+      fetchText(`${POE2DB_TW_BASE}${def.slug}`),
+      fetchText(`${POE2DB_US_BASE}${def.slug}`),
+    ]);
+    const card = extractRuneCardText(twHtml);
+    const catInfo = Object.values(aug.categories ?? {})[0] ?? {};
+    const statIds = (catInfo.stats ?? []).map((s) => s.id);
+    const shiftP = statIds.includes('local_maximum_prefixes_allowed_+') ? 1 : 0;
+    const shiftS = statIds.includes('local_maximum_suffixes_allowed_+') ? 1 : 0;
+    const affixLimitShift = shiftP !== 0 || shiftS !== 0 ? { P: shiftP, S: shiftS } : undefined;
+    const effectEn = cleanAugmentTextEn(catInfo.stat_text) ?? bi.name;
+    const bondedEn = cleanAugmentTextEn(catInfo.bonded_stat_text);
+
+    const twRows = parseRuneModRows(twHtml);
+    const enRows = parseRuneModRows(enHtml);
+    if (def.tag) {
+      if (twRows.length !== enRows.length || twRows.length === 0) {
+        console.warn(`  [warn] ${def.slug}: TW/EN rune mod table mismatch (${twRows.length} vs ${enRows.length})`);
+      } else {
+        for (let i = 0; i < twRows.length; i++) {
+          const tw = twRows[i];
+          const en = enRows[i];
+          const key = `${def.tag}|${en.side}|${en.level}|${modTextKey(en.text)}`;
+          twWarpByEnKey.set(key, {
+            nameZh: tw.name,
+            textZh: cleanModTextZh(tw.text),
+            textEn: hyphenate(en.text),
+          });
+        }
+      }
+      console.log(`  [${def.slug}] nameZh=${card.nameZh ?? '?'} | mods=${twRows.length}`);
+    } else {
+      console.log(`  [${def.slug}] nameZh=${card.nameZh ?? '?'} | shift=${JSON.stringify(affixLimitShift)}`);
+    }
+
+    runes.push({
+      id: def.id,
+      rawId: def.rawId,
+      name: bi.name,
+      nameZh: card.nameZh || bi.name,
+      iconPath: ddsToWebp(bi.visual_identity?.dds_file),
+      itemClasses: resolveAugmentClasses(aug),
+      ...(def.tag ? { addsTags: [def.tag] } : {}),
+      ...(affixLimitShift ? { affixLimitShift } : {}),
+      effectEn,
+      effectZh: card.effectZh || effectEn,
+      ...(bondedEn ? { bondedEn } : {}),
+      ...(card.bondedZh ? { bondedZh: card.bondedZh } : {}),
+    });
+  }
+
   const mods = [];
   let itemModCount = 0;
   let desecratedModCount = 0;
   let bloodmarkedModCount = 0;
+  let warpingModCount = 0;
   let exactModZh = 0;
   let fallbackModZh = 0;
   const guessedMods = [];
@@ -1037,11 +1193,13 @@ async function main() {
     if (m.generation_type !== 'prefix' && m.generation_type !== 'suffix') continue;
     if (!Array.isArray(m.spawn_weights) || m.spawn_weights.length === 0) continue;
 
+    const warpTagHit = m.spawn_weights.find((sw) => sw.weight > 0 && WARPING_TAGS.has(sw.tag));
     const canSpawnOnWeapon = m.spawn_weights.some(
       (sw) => sw.weight > 0 && (allWeaponTags.has(sw.tag) || isAddedTag(sw.tag))
     );
-    if (!canSpawnOnWeapon) continue;
+    if (!canSpawnOnWeapon && !warpTagHit) continue;
 
+    const runeId = warpTagHit ? WARPING_TAG_TO_RUNE_ID.get(warpTagHit.tag) : undefined;
     const side = m.generation_type === 'prefix' ? 'P' : 'S';
     const domain = m.domain === 'desecrated' ? 'desecrated' : m.domain === 'conquerors' ? 'bloodmarked' : 'item';
     const groups = Array.isArray(m.groups) && m.groups.length > 0 ? m.groups : [m.type || id];
@@ -1052,9 +1210,10 @@ async function main() {
         ? (m.implicit_tags ?? []).map((t) => BLOODVIAL_TAG_MAP[t]).filter(Boolean)
         : [];
     const relevantWeights = m.spawn_weights
-      .filter((sw) => allWeaponTags.has(sw.tag) || isAddedTag(sw.tag) || sw.tag === 'default')
+      .filter((sw) => allWeaponTags.has(sw.tag) || WARPING_TAGS.has(sw.tag) || isAddedTag(sw.tag) || sw.tag === 'default')
       .map((sw) => [sw.tag, sw.weight > 0 ? 1 : 0]);
 
+    if (runeId) warpingModCount++;
     if (domain === 'item') itemModCount++;
     else if (domain === 'desecrated') desecratedModCount++;
     else bloodmarkedModCount++;
@@ -1062,25 +1221,33 @@ async function main() {
     // Resolve Official Traditional Chinese mod name & text with tag/keyword disambiguation
     const rawSpawnTags = m.spawn_weights.map((sw) => sw.tag);
     const cleanedText = cleanModText(m.text);
-    // PoE2DB lists mods without a family under an empty one.
-    const families = !m.groups?.length ? [...groups, ''] : groups;
-    const candidates = families.flatMap((g) => twModByGroup.get(`${domain}|${side}|${g}`) ?? []);
     const enKey = modTextKey(cleanedText);
-    const sameText = candidates.filter((c) => c.enKey && c.enKey === enKey);
-    // Many modifiers share a group and level, so go by the English text and guess from keywords only without it.
-    const pool = sameText.length > 0 ? sameText : candidates;
-    const distance = (c) => Math.abs(c.level - requiredLevel);
-    const nearest = Math.min(...pool.map(distance));
-    const hit =
-      MANUAL_MOD_ZH_FALLBACKS[id] ??
-      pickBestModCandidate(pool.filter((c) => distance(c) === nearest), id, cleanedText, rawSpawnTags);
+    const warpHit = warpTagHit
+      ? twWarpByEnKey.get(`${warpTagHit.tag}|${side}|${requiredLevel}|${enKey}`)
+      : undefined;
+    let hit = MANUAL_MOD_ZH_FALLBACKS[id] ?? warpHit ?? null;
     if (MANUAL_MOD_ZH_FALLBACKS[id]) {
       fallbackModZh++;
-    } else if (sameText.length > 0) {
+    } else if (warpHit) {
       exactModZh++;
-    } else if (hit) {
-      fallbackModZh++;
-      guessedMods.push(`${id}: ${cleanedText} => ${hit.textZh}`);
+    } else {
+      // PoE2DB lists mods without a family under an empty one.
+      const families = !m.groups?.length ? [...groups, ''] : groups;
+      const candidates = families.flatMap((g) => twModByGroup.get(`${domain}|${side}|${g}`) ?? []);
+      const sameText = candidates.filter((c) => c.enKey && c.enKey === enKey);
+      // Many modifiers share a group and level, so go by the English text and guess from keywords only without it.
+      const pool = sameText.length > 0 ? sameText : candidates;
+      const distance = (c) => Math.abs(c.level - requiredLevel);
+      const nearest = Math.min(...pool.map(distance));
+      hit =
+        MANUAL_MOD_ZH_FALLBACKS[id] ??
+        pickBestModCandidate(pool.filter((c) => distance(c) === nearest), id, cleanedText, rawSpawnTags);
+      if (sameText.length > 0) {
+        exactModZh++;
+      } else if (hit) {
+        fallbackModZh++;
+        guessedMods.push(`${id}: ${cleanedText} => ${hit.textZh}`);
+      }
     }
 
     if (hit?.textZh && !autoGroupLabelsZh[primaryGroup]) {
@@ -1101,6 +1268,7 @@ async function main() {
       text: unwrap(fullerEnglish(hit?.textEn ?? '') || cleanedText),
       ...(hit?.textZh ? { textZh: hit.textZh } : {}),
       ...(bloodvials.length > 0 ? { bloodvials } : {}),
+      ...(runeId ? { runeId } : {}),
       spawnWeights: relevantWeights,
     });
   }
@@ -1195,8 +1363,8 @@ async function main() {
     await mapWithConcurrency(missingCurr, 4, async (c) => {
       const html = await fetchText(`${POE2DB_TW_BASE}${encodeURIComponent(toSlug(c.name))}`);
       if (!html) return;
-      const t = (html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || ['', ''])[1].split(' - ')[0].trim();
-      if (t && !/^[\x00-\x7F]+$/.test(t)) {
+      const t = extractTwPageName(html);
+      if (t) {
         c.nameZh = t;
       }
     });
@@ -1231,6 +1399,7 @@ async function main() {
     groupLabelsZh: autoGroupLabelsZh,
     bases,
     mods,
+    runes,
     currencies,
   };
 
@@ -1250,7 +1419,8 @@ async function main() {
   console.log(`  GameVersion: ${versionRes.gameVersion ?? 'unknown'} | UpstreamUpdatedAt: ${upstreamUpdatedAt ?? 'unknown'} | FromCache: ${fromCache}`);
   console.log(`  Size: ${(stat.size / 1024).toFixed(1)} KB (${(stat.size / (1024 * 1024)).toFixed(2)} MB)`);
   console.log(`  Classes: ${WEAPON_CLASS_DEFS.length} | Bases: ${bases.length} (skipped runeforged: ${runeforgedSkipped}, Unique leaks: ${uniqueCheck}) | nameZh=${baseZhCount}/${bases.length} | icon=${baseIconCount}/${bases.length}`);
-  console.log(`  Mods: ${mods.length} (item=${itemModCount}, desecrated=${desecratedModCount}, bloodmarked=${bloodmarkedModCount}) | sameTextZh=${exactModZh}, guessedZh=${fallbackModZh}, totalZh=${exactModZh + fallbackModZh}/${mods.length}`);
+  console.log(`  Mods: ${mods.length} (item=${itemModCount}, desecrated=${desecratedModCount}, bloodmarked=${bloodmarkedModCount}, warping=${warpingModCount}) | sameTextZh=${exactModZh}, guessedZh=${fallbackModZh}, totalZh=${exactModZh + fallbackModZh}/${mods.length}`);
+  console.log(`  Runes: ${runes.length} | missingZh=${runes.filter((r) => r.nameZh === r.name).length}`);
   console.log(`  GroupLabelsZh: ${Object.keys(autoGroupLabelsZh).length}`);
   console.log(`  Currencies: total=${allCurrEntries.length} | nameZh=${currZhCount}/${allCurrEntries.length} | icon=${currIconCount}/${allCurrEntries.length}`);
   const oneLanguage = bases.filter((b) => b.implicitZh && !b.implicitEn).map((b) => b.name);

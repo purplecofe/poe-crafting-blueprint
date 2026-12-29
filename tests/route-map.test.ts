@@ -219,11 +219,13 @@ describe('Concrete items never get stuck on the solved policy', () => {
     }, 60000);
   }
 
-  const magicStuck: readonly {
+  const extraStuck: readonly {
     readonly name: string;
     readonly fixture: GoalFixture;
-    readonly magicStart: MagicStartSpec;
+    readonly magicStart?: MagicStartSpec;
     readonly off?: readonly string[];
+    readonly trials?: number;
+    readonly maxStepsPerTrial?: number;
   }[] = [
     {
       name: 'magic start without Transmutation, so no new base',
@@ -233,11 +235,66 @@ describe('Concrete items never get stuck on the solved policy', () => {
       },
       off: ['transmute'],
     },
+    {
+      name: 'Elegant Wraps + Serle with two-attribute abyss suffix',
+      fixture: {
+        id: '',
+        title: '',
+        description: '',
+        baseId: 'Metadata/Items/Armours/Gloves/FourGlovesDexInt2Endgame',
+        ilvl: 82,
+        runes: ['serle'],
+        targets: [
+          { ...abyss('Dexterity', 'S'), modId: 'AbyssModArmourJewelleryKurgalSuffixDexterityAndIntelligence' },
+          t('LocalAttributeRequirements', 'S', 60),
+        ],
+      },
+      maxStepsPerTrial: 3000,
+    },
+    {
+      name: 'Sirenscale Gloves + Serle with two-attribute abyss suffix',
+      fixture: {
+        id: '',
+        title: '',
+        description: '',
+        baseId: 'Metadata/Items/Armours/Gloves/FourGlovesInt6Endgame',
+        ilvl: 82,
+        runes: ['serle'],
+        targets: [
+          { ...abyss('Dexterity', 'S'), modId: 'AbyssModArmourJewelleryKurgalSuffixDexterityAndIntelligence' },
+          t('IncreasedAttackSpeed', 'S', 60),
+        ],
+      },
+      maxStepsPerTrial: 3000,
+    },
+    {
+      name: 'Warded Helm Magic start Strength2 with Strength+Intelligence abyss suffix',
+      fixture: {
+        id: '',
+        title: '',
+        description: '',
+        baseId: 'Metadata/Items/Armours/Helmets/FourHelmetStrDex2Endgame',
+        ilvl: 82,
+        targets: [
+          { ...abyss('Strength', 'S'), modId: 'AbyssModArmourJewelleryAmanamuSuffixStrengthAndIntelligence' },
+          t('BaseLocalDefences', 'P', 46),
+        ],
+      },
+      magicStart: { modIds: ['Strength2'] },
+      maxStepsPerTrial: 3000,
+    },
   ];
-  for (const mcCase of magicStuck) {
+  for (const mcCase of extraStuck) {
     it(mcCase.name, () => {
-      const { ctx, graph, sol } = solveGoal({ ...mcCase.fixture, magicStart: mcCase.magicStart, disabledCurrencies: mcCase.off });
-      const mc = runConcreteMonteCarlo(ctx, graph, sol.policyNames, sol.stepV[graph.startId], { trials: 5000 });
+      const { ctx, graph, sol } = solveGoal({
+        ...mcCase.fixture,
+        ...(mcCase.magicStart ? { magicStart: mcCase.magicStart } : {}),
+        ...(mcCase.off ? { disabledCurrencies: mcCase.off } : {}),
+      });
+      const mc = runConcreteMonteCarlo(ctx, graph, sol.policyNames, sol.stepV[graph.startId], {
+        trials: mcCase.trials ?? 5000,
+        ...(mcCase.maxStepsPerTrial ? { maxStepsPerTrial: mcCase.maxStepsPerTrial } : {}),
+      });
       expect(mc.timeoutCount).toBe(0);
       expect(mc.missingPolicyHits).toBe(0);
       expect(Math.abs(mc.gapPct)).toBeLessThan(10);
@@ -473,4 +530,31 @@ describe('Flexible resistance and attribute pool route maps', () => {
       }
     });
   }
+
+  it('tracks Warping Rune consumption in route.runes and shopping and never gets stuck', () => {
+    const glovesId = 'Metadata/Items/Armours/Gloves/FourGlovesDex6Endgame';
+    const { ctx, graph, sol } = solveGoal({
+      id: 'kolr_serle_route',
+      title: 'Kolr + Serle Gloves',
+      description: '',
+      baseId: glovesId,
+      ilvl: 82,
+      runes: ['kolr', 'serle'],
+      targets: [
+        t('IncreasedLife', 'P', 60),
+        { id: 'proj', label: '+2 Proj Skills', side: 'S', isDesecrated: false, group: 'IncreaseSocketedGemLevel', modIds: ['MarksmanInfluenceProjectileSkills2'], minReq: 65 },
+        t('FireResistance', 'S', 71),
+        t('ColdResistance', 'S', 71),
+      ],
+    });
+    const map = extractRouteMap(graph, sol);
+    assertRouteMap(ctx, map);
+    expect(map.bases).toBeGreaterThan(1);
+    expect(map.runes?.map((r) => r.name)).toEqual(["Kolr's Hunt", "Serle's Triumph"]);
+    for (const r of map.runes!) {
+      expect(r.count).toBeCloseTo(map.bases, 6);
+      const inShop = map.shopping.find((m) => m.name === r.name);
+      expect(inShop?.count).toBeCloseTo(map.bases, 6);
+    }
+  });
 });

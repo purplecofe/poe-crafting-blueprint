@@ -1,8 +1,9 @@
-import { minRarityOfClass } from './baseRules';
+import { maxRuneSocketsOfClass, minRarityOfClass } from './baseRules';
 
 export type AffixSide = 'P' | 'S';
 export type ModDomain = 'item' | 'desecrated' | 'bloodmarked';
 export type BloodvialId = 'komaki' | 'eldra' | 'rithva' | 'sevira';
+export type CraftingRuneId = 'kolr' | 'katla' | 'uhtred' | 'vorana' | 'thrud' | 'medved' | 'serle';
 export type WeightProvenance = 'repoe_exact' | 'community_estimated' | 'manual_override';
 export type CurrencyTier = 'normal' | 'greater' | 'perfect';
 
@@ -360,18 +361,55 @@ const shiftLimits = (limits: AffixLimits, shift: AffixLimits): AffixLimits => ({
 });
 
 /**
- * The class profile with the base's own affix limits. The game shifts the limit of the item's rarity, so a
- * Magic Dusk Ring holds two prefixes and no suffix.
+ * The class profile with the base's and socketed runes' affix limits. The game shifts the limit of the
+ * item's rarity, so a Magic Dusk Ring holds two prefixes and no suffix, and Serle's Triumph gives +1 suffix
+ * to both Magic (1P+2S) and Rare (3P+4S) items.
  */
-export function profileOfBase(base: WeaponBase): ItemCategoryProfile {
+export function profileOfBase(base: WeaponBase, runes?: readonly CraftingRuneMeta[]): ItemCategoryProfile {
   const profile = getItemProfile(base.itemClass);
-  const shift = base.affixLimitShift ?? affixLimitShift(base.implicitEn);
-  if (shift.P === 0 && shift.S === 0) return profile;
+  const baseShift = base.affixLimitShift ?? affixLimitShift(base.implicitEn);
+  let P = baseShift.P;
+  let S = baseShift.S;
+  if (runes) {
+    for (const r of runes) {
+      if (r.affixLimitShift) {
+        P += r.affixLimitShift.P;
+        S += r.affixLimitShift.S;
+      }
+    }
+  }
+  if (P === 0 && S === 0) return profile;
+  const shift: AffixLimits = { P, S };
   return {
     ...profile,
     magicLimits: shiftLimits(profile.magicLimits, shift),
     rareLimits: shiftLimits(profile.rareLimits, shift),
   };
+}
+
+/**
+ * Valid, deduplicated Warping Runes compatible with `base`, capped by `maxRuneSocketsOfClass`.
+ * All Phase-1 Warping Runes have `limit: 1`.
+ */
+export function resolveRunes(
+  dataset: Pick<WeaponDataset, 'runes'>,
+  base: WeaponBase,
+  runeIds?: readonly string[]
+): readonly CraftingRuneMeta[] {
+  if (!runeIds || runeIds.length === 0) return [];
+  const cap = maxRuneSocketsOfClass(base.itemClass);
+  if (cap <= 0) return [];
+  const out: CraftingRuneMeta[] = [];
+  const seen = new Set<string>();
+  for (const id of runeIds) {
+    if (seen.has(id)) continue;
+    const rune = dataset.runes.find((r) => r.id === id);
+    if (!rune || !rune.itemClasses.includes(base.itemClass)) continue;
+    seen.add(id);
+    out.push(rune);
+    if (out.length >= cap) break;
+  }
+  return out;
 }
 
 /** A starting Magic item requires at least one available Magic modifier slot on the base. */
@@ -444,6 +482,23 @@ export interface RawWeaponMod {
   readonly spawnWeights: readonly (readonly [string, number])[];
   /** Bloodvials that can grant this modifier when domain === 'bloodmarked'. */
   readonly bloodvials?: readonly BloodvialId[];
+  /** Warping Rune whose item tag unlocks this modifier. */
+  readonly runeId?: CraftingRuneId;
+}
+
+export interface CraftingRuneMeta {
+  readonly id: CraftingRuneId;
+  readonly rawId: string;
+  readonly name: string;
+  readonly nameZh: string;
+  readonly iconPath: string;
+  readonly itemClasses: readonly string[];
+  readonly addsTags?: readonly string[];
+  readonly affixLimitShift?: AffixLimits;
+  readonly effectEn: string;
+  readonly effectZh: string;
+  readonly bondedEn?: string;
+  readonly bondedZh?: string;
 }
 
 export interface CurrencyMeta {
@@ -469,6 +524,7 @@ export interface WeaponDataset extends DatasetVersionMeta {
   readonly groupLabelsZh: Readonly<Record<string, string>>;
   readonly bases: readonly WeaponBase[];
   readonly mods: readonly RawWeaponMod[];
+  readonly runes: readonly CraftingRuneMeta[];
   readonly currencies: {
     readonly orbs: readonly CurrencyMeta[];
     readonly essences: readonly CurrencyMeta[];
@@ -535,6 +591,8 @@ export interface ResolvedWeaponPool {
    * (domain 'item') and the Otherworldly ones an Altered Collarbone reveals (domain 'desecrated').
    */
   readonly heldOnlyMods: readonly ResolvedMod[];
+  /** Active Warping Runes socketed in this base. */
+  readonly runes: readonly CraftingRuneMeta[];
 }
 
 export interface EssenceOption {
@@ -548,7 +606,7 @@ export type FlexPoolId = 'any_res' | 'any_attr';
 
 export interface CraftingTargetPool {
   readonly id: FlexPoolId;
-  /** Number of distinct pool members required (1..3). */
+  /** Number of distinct pool members required (1..4). */
   readonly count: number;
   /** Only for `any_res`: also accept ChaosResistance as an asymmetric member. */
   readonly includeChaos?: boolean;
@@ -608,6 +666,8 @@ export interface CraftingGoal {
   readonly magicStart?: MagicStartSpec;
   /** At most one of `magicStart` and `rareStart`. */
   readonly rareStart?: RareStartSpec;
+  /** Active Warping Runes socketed into the base item (limit 1 each). */
+  readonly runes?: readonly CraftingRuneId[];
 }
 
 export type LichId = 'ulaman' | 'amanamu' | 'kurgal';
@@ -681,6 +741,11 @@ export interface LevelCState {
    * roll until that junk is removed. The junk itself is also counted in lowP..highS.
    */
   readonly blk: number;
+  /**
+   * Targets currently blocked by a second natural modifier (for multi-group targets such as hybrid
+   * attribute abyss suffixes). Always a subset of `blk`.
+   */
+  readonly blk2?: number;
   /** -1 = none, 0..n-1 = target idx, 10..19 = fractured pool mod (`fracPoolCode`), 100/101 = high junk P/S, 103/104 = low junk P/S, 102 = junk that shuts a target out (dead item) */
   readonly fracId: number;
   /**
