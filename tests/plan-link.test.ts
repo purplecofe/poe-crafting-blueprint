@@ -292,4 +292,51 @@ describe('plan links', () => {
     expect(planFromHash(data, '#base=Nope').plan).toEqual(DEFAULT_PLAN);
     expect(planFromHash(data, '#base=Nope').note).toBeTruthy();
   });
+
+  it('round-trips Warping Runes and pool:resc:4 and drops incompatible runes', () => {
+    const gloves = data.bases.find((b) => b.id === 'Metadata/Items/Armours/Gloves/FourGlovesDex6Endgame')!;
+    const kinds = kindsFor(data, gloves.id, 82, ['kolr', 'serle']);
+    const anyRes = kinds.find((k) => k.pool?.id === 'any_res')!;
+    const plan: Plan = {
+      ...DEFAULT_PLAN,
+      base: gloves,
+      runes: ['kolr', 'serle'],
+      picks: [{ key: anyRes.key, minReq: 60, count: 4, includeChaos: true }],
+    };
+    const hash = planToHash(plan, kinds);
+    expect(hash).toContain('runes=kolr,serle');
+    expect(hash).toContain('mods=pool:resc:4:FireResist6');
+    expect(planFromHash(data, hash)).toEqual({ plan, note: null });
+
+    const trimmed = planFromHash(data, '#base=Items/Armours/Gloves/FourGlovesDex6Endgame&ilvl=82&runes=kolr,serle,katla,thrud,bogus');
+    expect(trimmed.plan.runes).toEqual(['kolr', 'serle']);
+  });
+
+  it('round-trips Katla faster and slower leech as separate mods in plan links', () => {
+    const gloves = data.bases.find((b) => b.id === 'Metadata/Items/Armours/Gloves/FourGlovesDex6Endgame')!;
+    const kinds = kindsFor(data, gloves.id, 82, ['katla']);
+    const fasterKind = kinds.find((k) => k.tiers.some((t) => t.id === 'DecayInfluenceFasterLeech1'))!;
+    const slowerKind = kinds.find((k) => k.tiers.some((t) => t.id === 'DecayInfluenceSlowerLeech1'))!;
+    expect(fasterKind.key).not.toBe(slowerKind.key);
+
+    const fasterPlan: Plan = {
+      ...DEFAULT_PLAN,
+      base: gloves,
+      runes: ['katla'],
+      picks: [{ key: fasterKind.key, minReq: 45 }],
+    };
+    const fasterHash = planToHash(fasterPlan, kinds);
+    expect(fasterHash).toContain('mods=DecayInfluenceFasterLeech1');
+    expect(planFromHash(data, fasterHash)).toEqual({ plan: fasterPlan, note: null });
+
+    const slowerPlan: Plan = {
+      ...DEFAULT_PLAN,
+      base: gloves,
+      runes: ['katla'],
+      picks: [{ key: slowerKind.key, minReq: 45 }],
+    };
+    const slowerHash = planToHash(slowerPlan, kinds);
+    expect(slowerHash).toContain('mods=DecayInfluenceSlowerLeech1');
+    expect(planFromHash(data, slowerHash)).toEqual({ plan: slowerPlan, note: null });
+  });
 });

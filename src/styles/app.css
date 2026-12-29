@@ -187,6 +187,14 @@ input::placeholder { color: #aaa8a2; opacity: 1; }
 .lim-all { font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 7px; background: #232428; color: #dcd9d1; min-height: 26px; transition: transform 150ms var(--ease-out), background-color 150ms ease; }
 .lim-all:active:not(:disabled) { transform: scale(0.97); }
 .cur-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
+.rune-sec { margin: 10px 0 4px; }
+.rune-sec h2 { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.rune-sec h2 small { font-weight: 600; color: #a8b7c4; }
+.rune-chip { min-height: 32px; padding: 3px 9px 3px 6px; width: auto; }
+.rune-chip[aria-pressed=false] { text-decoration: none; color: #b8c2cc; }
+.rune-chip[aria-pressed=false] img { opacity: .6; filter: none; }
+.rune-chip[aria-pressed=true] { background: #1d4e6e; border-color: #5eaad9; color: #fff; }
+.rune-tag { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 999px; background: #1d4e6e; color: #bfe5ff; font-size: 11px; vertical-align: middle; }
 .cur-chip {
   display: flex;
   align-items: center;

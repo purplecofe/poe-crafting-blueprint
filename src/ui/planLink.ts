@@ -6,6 +6,8 @@ import {
   MAX_ITEM_LEVEL,
   modsShareGroup,
   profileOfBase,
+  resolveRunes,
+  type CraftingRuneId,
   type CurrencyTier,
   type MechanismId,
   type WeaponBase,
@@ -35,6 +37,8 @@ export interface Plan {
   readonly magic: MagicPlan | null;
   /** Set while the plan starts from a Rare item; `magic` is null then. */
   readonly rare?: RarePlan | null;
+  /** Active Warping Runes socketed into the base item. */
+  readonly runes?: readonly CraftingRuneId[];
 }
 
 export const offSetOfPlan = (plan: { readonly mechs: Plan['mechs']; readonly disabled?: Plan['disabled'] }) =>
@@ -104,6 +108,7 @@ export function planToHash(plan: Plan, kinds: readonly AffixKind[]): string {
   if (plan.rare) {
     q.set('rare', [...plan.rare.mods.map((x) => x.modId + SOURCE_CODE[x.source]), ...plan.rare.unread.map(() => UNREAD)].join(','));
   }
+  if (plan.runes?.length) q.set('runes', plan.runes.join(','));
   return `#${q.toString().replace(/%2F/g, '/').replace(/%2C/g, ',').replace(/%3A/g, ':').replace(/%2B/g, '+')}`;
 }
 
@@ -143,9 +148,12 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
 
   const level = Number(q.get('ilvl') ?? DEFAULT_PLAN.ilvl);
   const ilvl = Number.isInteger(level) && level >= 1 && level <= MAX_ITEM_LEVEL ? level : DEFAULT_PLAN.ilvl;
-  const pool = resolveWeaponPool(data, base.id, ilvl, DEFAULT_COMMUNITY_OVERLAY);
+  const rawRunes = q.get('runes')?.split(',').filter(Boolean);
+  const resolvedRunes = resolveRunes(data, base, rawRunes);
+  const runeIds = resolvedRunes.map((r) => r.id);
+  const pool = resolveWeaponPool(data, base.id, ilvl, DEFAULT_COMMUNITY_OVERLAY, runeIds);
   const kinds = buildKinds(pool);
-  const profile = profileOfBase(base);
+  const profile = profileOfBase(base, resolvedRunes);
   let rare: RarePlan | null = null;
   let rareLost = 0;
   const rawRare = q.get('rare')?.split(',').filter(Boolean);
@@ -163,7 +171,7 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
   const chosenEntries: { kind: AffixKind; pick: Pick }[] = [];
   const picks: Pick[] = [];
   for (const id of ids) {
-    const pm = /^pool:(res|resc|attr):([1-3]):(\w+)$/.exec(id);
+    const pm = /^pool:(res|resc|attr):([1-4]):(\w+)$/.exec(id);
     if (pm) {
       const [, code, rawCount, modId] = pm;
       const poolId = code === 'attr' ? 'any_attr' : 'any_res';
@@ -172,7 +180,7 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
       if (!kind?.pool) continue;
       const includeChaos = code === 'resc' && Boolean(kind.pool.extraGroup && kind.pool.extraTiers.length > 0);
       if (code === 'resc' && !includeChaos) continue;
-      const maxCount = Math.min(3, kind.pool.symGroups.length + (includeChaos ? 1 : 0));
+      const maxCount = Math.min(profile.rareLimits.S, kind.pool.symGroups.length + (includeChaos ? 1 : 0));
       if (count < 1 || count > maxCount) continue;
       const pick: Pick = {
         key: kind.key,
@@ -237,6 +245,7 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
       orbTier: isOrbTier(orb) ? orb : DEFAULT_PLAN.orbTier,
       magic,
       ...(rare ? { rare } : {}),
+      ...(runeIds.length ? { runes: runeIds } : {}),
     },
     note: lost ? { code: 'affixesLost', count: lost } : null,
   };

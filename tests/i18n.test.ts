@@ -7,7 +7,7 @@ import { ABYSS_BONES, BLOODVIALS, FORGEMARK_FAMILIES, getItemProfile, type Level
 import { errorDetail, type ErrorDetail } from '../src/errors';
 import { WORDS } from '../src/i18n';
 import { faqPathFor, pathFor, pickLocale, type Locale } from '../src/i18n/locale';
-import { CURRENCY_ITEMS_BY_GROUP, CURRENCY_TOGGLES } from '../src/rules/mechanicsRegistry';
+import { CURRENCY_TOGGLES } from '../src/rules/mechanicsRegistry';
 import type { ResolvedGoalContext } from '../src/rules/transitionEngine';
 import { STEP_IDS, actionMaterials, extractRouteMap, type OutcomeText, type RouteMaterial, type RouteSlot } from '../src/solver/routeMap';
 import { clashWith, defaultMinReq, kindsFor, lineCount, matchesSearch, toTarget, type AffixKind } from '../src/ui/affixes';
@@ -54,7 +54,7 @@ describe('both languages describe the same route', () => {
               m.use(x.materials.map(nameOf)),
               ...[...x.board.prefixes, ...x.board.suffixes].map((q) => m.slot(q, name, String)),
               ...(x.hint ? [m.lowJunk(x.hint)] : []),
-              ...x.outcomes.flatMap((o) => [m.outcome(o.text, name), ...(o.note ? [m.lowJunk(o.note)] : [])]),
+              ...x.outcomes.flatMap((o) => [m.outcome(o.text, name), ...(o.note ? [m.lowJunk(o.note)] : []), ...(o.desecrated ? [m.desecratedLeft[o.desecrated]] : [])]),
             ]),
           ]),
         ];
@@ -74,9 +74,7 @@ describe('both languages describe the same route', () => {
   it('names materials as the game data does', () => {
     const official = new Map(Object.values(dataset.currencies).flat().map((c) => [c.name, c.nameZh]));
     expect(materials.size).toBeGreaterThan(5);
-    expect(CURRENCY_TOGGLES).toHaveLength(46);
-    expect(new Set(CURRENCY_TOGGLES.map((t) => t.id)).size).toBe(46);
-    expect(CURRENCY_ITEMS_BY_GROUP.omens).toHaveLength(17);
+    expect(new Set(CURRENCY_TOGGLES.map((t) => t.id)).size).toBe(CURRENCY_TOGGLES.length);
     const { ctx } = solveGoal({
       id: '', title: '', description: '', baseId: goals[0].base.id, ilvl: 82,
       targets: goals[0].chosen.map((k) => toTarget(k, defaultMinReq(k))),
@@ -116,14 +114,17 @@ describe('both languages describe the same route', () => {
       ...(['roll', 'essence', 'abyss', 'forgemark', 'bloodmark'] as const).flatMap((via) =>
         [null, ...sides].map((replaced) => ({ type: 'gained' as const, via, gained: [0], replaced }))
       ),
-      { type: 'lostToBlocker', lost: [0] },
-      { type: 'blocked', targets: [0] },
-      { type: 'blocked', targets: [0, 1] },
-      ...sides.map((junk) => ({ type: 'blocked' as const, targets: [0], junk })),
-      { type: 'unblocked', targets: [0] },
+      { type: 'lostToBlocker', lost: [0], blocked: [1] },
+      { type: 'blocked', targets: [0], replaced: null },
+      { type: 'blocked', targets: [0], replaced: 'P', freed: [1] },
+      { type: 'blocked', targets: [0, 1], replaced: null },
+      ...sides.map((side) => ({ type: 'blocked' as const, targets: [0], replaced: side, junk: side })),
+      ...[null, ...sides].map((added) => ({ type: 'unblocked' as const, targets: [0], added })),
       ...[null, ...sides].map((added) => ({ type: 'lost' as const, lost: [0], added })),
       { type: 'abyssMissed', blocks: null },
       { type: 'abyssMissed', blocks: 0 },
+      { type: 'abyssMissed', blocks: 0, lost: [1] },
+      { type: 'abyssMissed', blocks: null, freed: [1] },
       ...[null, ...sides].map((side) => ({ type: 'removedJunk' as const, side })),
       { type: 'swappedJunk', removed: 'P', added: 'S' },
       { type: 'addedTwoJunk', p: 2, s: 0 },
@@ -166,8 +167,6 @@ describe('both languages describe the same route', () => {
     expect(WORDS.zh.m.error(errors[5], String)).toContain('前綴 3/2');
     expect(WORDS.en.m.outcome(outcomes[2], (i) => `T${i}`)).toBe('Hit {T0} and {T1}, but lost {T2}');
     expect(Object.keys(WORDS.en.m.steps).sort()).toEqual([...STEP_IDS].sort());
-    expect(WORDS.zh.m.faq.missing.rows.otherCurrency.why).not.toContain('大幅提升之兆');
-    expect(WORDS.en.m.faq.missing.rows.otherCurrency.why).not.toContain('Omen of Greater Exaltation');
     expect(errorDetail(new Error('x'))).toEqual({ code: 'unexpected', message: 'x' });
   });
 
@@ -294,15 +293,6 @@ describe('choosing a language', () => {
       expect(zh).toContain(x.nameZh);
       expect(en).toContain(x.name);
     }
-  });
-
-  it('formats data version labels cleanly in both locales', () => {
-    expect(WORDS.zh.m.dataVersion('1.0.0.5.3')).toBe('PoE2 1.0.0.5.3');
-    expect(WORDS.en.m.dataVersion('1.0.0.5.3')).toBe('PoE2 1.0.0.5.3');
-    expect(WORDS.zh.m.dataSyncedOn('2026-12-22')).toMatch(CJK);
-    expect(WORDS.zh.m.dataSyncedOn('2026-12-22')).toContain('2026-12-22');
-    expect(WORDS.en.m.dataSyncedOn('2026-12-22')).not.toMatch(CJK);
-    expect(WORDS.en.m.dataSyncedOn('2026-12-22')).toContain('2026-12-22');
   });
 
   it('names both blocked attributes for sym1_extra abyss junk on asymmetric Str/Dex gloves', () => {

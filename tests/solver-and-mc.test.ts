@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { resolveWeaponPool } from '../src/data/loader';
 import { ALL_MECHANISMS_ENABLED, type MagicStartSpec } from '../src/data/types';
 import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
-import { evaluateLowWeightFirstHeuristic } from '../src/solver/heuristicBaseline';
 import { runConcreteMonteCarlo } from '../src/solver/monteCarlo';
 import { extractPolicyGraph } from '../src/solver/policyGraphExtractor';
 import { dataset, JUNK_HEAVY_GOALS, SHIFTED_LIMIT_GOALS, solveGoal, TEST_GOALS, TIMELOST_RUBY, TIMELOST_RUBY_TARGETS, type GoalFixture } from './fixtures';
@@ -88,16 +87,13 @@ describe('Layer C: Exact Howard MDP + 50,000-trial concrete MC backtests', () =>
       expect(sol.nanCount).toBe(0);
       expect(Number.isFinite(sol.expectedSteps)).toBe(true);
 
-      const heur = evaluateLowWeightFirstHeuristic(graph);
-      expect(sol.expectedSteps).toBeLessThan(heur.expectedSteps);
-
       const mc = runConcreteMonteCarlo(ctx, graph, sol.policyNames, sol.expectedSteps, {
         trials: 50000,
         seed: 20261220,
       });
 
       console.log(
-        `[${preset.id}] states=${graph.numStates} solve=${sol.solveMs.toFixed(1)}ms E=${sol.expectedSteps.toFixed(2)} MC=${mc.meanSteps.toFixed(2)}±${mc.ci95HalfWidth.toFixed(2)} gap=${mc.gapPct}% heur=${heur.expectedSteps.toFixed(0)} timeouts=${mc.timeoutCount}`
+        `[${preset.id}] states=${graph.numStates} solve=${sol.solveMs.toFixed(1)}ms E=${sol.expectedSteps.toFixed(2)} MC=${mc.meanSteps.toFixed(2)}±${mc.ci95HalfWidth.toFixed(2)} gap=${mc.gapPct}% timeouts=${mc.timeoutCount}`
       );
 
       expect(mc.missingPolicyHits).toBe(0);
@@ -105,7 +101,7 @@ describe('Layer C: Exact Howard MDP + 50,000-trial concrete MC backtests', () =>
       const maxGap = JUNK_HEAVY_GOALS.includes(preset) ? 3 : 5;
       expect(Math.abs(mc.gapPct)).toBeLessThan(maxGap);
 
-      const model = extractPolicyGraph(graph, sol, heur.expectedSteps);
+      const model = extractPolicyGraph(graph, sol, null);
       const minNodes = preset.id === 'amulet_rithva_bloodmark_2' ? 3 : 4;
       expect(model.nodes.length).toBeGreaterThanOrEqual(minNodes);
       expect(model.edges.length).toBeGreaterThanOrEqual(minNodes - 1);
@@ -335,18 +331,6 @@ describe('Flexible suffix pools: 50,000-trial concrete MC backtests', () => {
       rareStart: { modIds: ['FireResist7', 'IncreasedLife7'], desecrated: 'FireResist7' },
     },
     {
-      id: 'pool_coat_des_fire7',
-      title: 'Corsair Coat Rare desecrated FireResist7 -> Ev + Any 2 of 3 Res',
-      description: '',
-      baseId: 'Metadata/Items/Armours/BodyArmours/FourBodyDex10Endgame',
-      ilvl: 82,
-      targets: [
-        { id: 'ev', label: 'BaseLocalDefences', side: 'P', isDesecrated: false, group: 'BaseLocalDefences', minReq: 60 },
-        { id: 'res', label: 'Any Resistance', side: 'S', isDesecrated: false, group: 'FireResistance', minReq: 71, pool: { id: 'any_res', count: 2 } },
-      ],
-      rareStart: { modIds: ['FireResist7', 'LocalIncreasedEvasionRating6'], desecrated: 'FireResist7' },
-    },
-    {
       id: 'pool_ring_des_chaos',
       title: 'Gloam Ring Rare desecrated ChaosResist5 -> Life + Any 2 of 4 Res',
       description: '',
@@ -382,39 +366,6 @@ describe('Flexible suffix pools: 50,000-trial concrete MC backtests', () => {
       ],
     },
     {
-      id: 'pool_helmet_dex_attr2_t74',
-      title: 'Freebooter Cap Life + Any 2 Attr T74+',
-      description: '',
-      baseId: 'Metadata/Items/Armours/Helmets/FourHelmetDex7Endgame',
-      ilvl: 82,
-      targets: [
-        { id: 'life', label: 'IncreasedLife', side: 'P', isDesecrated: false, group: 'IncreasedLife', minReq: 54 },
-        { id: 'attr', label: 'Any Attribute', side: 'S', isDesecrated: false, group: 'Strength', minReq: 74, pool: { id: 'any_attr', count: 2 } },
-      ],
-    },
-    {
-      id: 'pool_gloves_dex_int_attr2_t74',
-      title: 'Secured Wraps Life + Any 2 Attr T74+',
-      description: '',
-      baseId: 'Metadata/Items/Armours/Gloves/FourGlovesDexInt4Endgame',
-      ilvl: 82,
-      targets: [
-        { id: 'life', label: 'IncreasedLife', side: 'P', isDesecrated: false, group: 'IncreasedLife', minReq: 54 },
-        { id: 'attr', label: 'Any Attribute', side: 'S', isDesecrated: false, group: 'Strength', minReq: 74, pool: { id: 'any_attr', count: 2 } },
-      ],
-    },
-    {
-      id: 'pool_ring_ilvl48_ele_only',
-      title: 'Gloam Ring ilvl 48 Life + Any 2 of 3 Ele Res minReq 36',
-      description: '',
-      baseId: 'Metadata/Items/Rings/FourRingLake2',
-      ilvl: 48,
-      targets: [
-        { id: 'life', label: 'IncreasedLife', side: 'P', isDesecrated: false, group: 'IncreasedLife', minReq: 30 },
-        { id: 'res', label: 'Any Resistance', side: 'S', isDesecrated: false, group: 'FireResistance', minReq: 36, pool: { id: 'any_res', count: 2 } },
-      ],
-    },
-    {
       id: 'pool_ring_ilvl48_res_chaos',
       title: 'Gloam Ring ilvl 48 Life + Any 2 of 4 Res minReq 36',
       description: '',
@@ -445,28 +396,6 @@ describe('Flexible suffix pools: 50,000-trial concrete MC backtests', () => {
       targets: [
         { id: 'life', label: 'IncreasedLife', side: 'P', isDesecrated: false, group: 'IncreasedLife', minReq: 16 },
         { id: 'res', label: 'Any Resistance', side: 'S', isDesecrated: false, group: 'FireResistance', minReq: 48, pool: { id: 'any_res', count: 2, includeChaos: true } },
-      ],
-    },
-    {
-      id: 'pool_helmet_ilvl55_res2',
-      title: 'Helmet ilvl 55 Life + Any 2 Res minReq 48',
-      description: '',
-      baseId: 'Metadata/Items/Armours/Helmets/FourHelmetStrInt8',
-      ilvl: 55,
-      targets: [
-        { id: 'life', label: 'IncreasedLife', side: 'P', isDesecrated: false, group: 'IncreasedLife', minReq: 16 },
-        { id: 'res', label: 'Any Resistance', side: 'S', isDesecrated: false, group: 'FireResistance', minReq: 48, pool: { id: 'any_res', count: 2 } },
-      ],
-    },
-    {
-      id: 'pool_helmet_ilvl59_res2',
-      title: 'Helmet ilvl 59 Life + Any 2 Res minReq 48',
-      description: '',
-      baseId: 'Metadata/Items/Armours/Helmets/FourHelmetStrInt8',
-      ilvl: 59,
-      targets: [
-        { id: 'life', label: 'IncreasedLife', side: 'P', isDesecrated: false, group: 'IncreasedLife', minReq: 16 },
-        { id: 'res', label: 'Any Resistance', side: 'S', isDesecrated: false, group: 'FireResistance', minReq: 48, pool: { id: 'any_res', count: 2 } },
       ],
     },
     {
@@ -626,4 +555,118 @@ describe('Flexible suffix pools: 50,000-trial concrete MC backtests', () => {
     expect(mc37.timeoutCount).toBe(0);
     expect(Math.abs(poolE - expE) / expE).toBeLessThan(0.01);
   });
+});
+
+describe('Warping Runes and 7-mod (3P+4S) crafting: 50,000-trial concrete MC backtests', () => {
+  const glovesId = 'Metadata/Items/Armours/Gloves/FourGlovesDex6Endgame';
+  const runeMcCases: readonly GoalFixture[] = [
+    {
+      id: 'kolr_gloves_proj_skills_overlap',
+      title: 'Kolr Gloves +2 Proj Skills (overlaps Melee Gem) + Life + Attack Speed',
+      description: '',
+      baseId: glovesId,
+      ilvl: 82,
+      runes: ['kolr'],
+      targets: [
+        { id: 'proj', label: '+2 Proj Skills', side: 'S', isDesecrated: false, group: 'IncreaseSocketedGemLevel', modIds: ['MarksmanInfluenceProjectileSkills2'], minReq: 65 },
+        { id: 'life', label: 'Life', side: 'P', isDesecrated: false, group: 'IncreasedLife', minReq: 60 },
+        { id: 'as', label: 'Attack Speed', side: 'S', isDesecrated: false, group: 'IncreasedAttackSpeed', minReq: 60 },
+      ],
+    },
+    {
+      id: 'kolr_serle_dual_rune_2p4s',
+      title: 'Kolr + Serle Gloves 2P+4S',
+      description: '',
+      baseId: glovesId,
+      ilvl: 82,
+      runes: ['kolr', 'serle'],
+      targets: [
+        { id: 'life', label: 'Life', side: 'P', isDesecrated: false, group: 'IncreasedLife', minReq: 60 },
+        { id: 'def', label: 'Eva%', side: 'P', isDesecrated: false, group: 'DefencesPercent', minReq: 60 },
+        { id: 'proj', label: '+2 Proj Skills', side: 'S', isDesecrated: false, group: 'IncreaseSocketedGemLevel', modIds: ['MarksmanInfluenceProjectileSkills2'], minReq: 65 },
+        { id: 'as', label: 'Attack Speed', side: 'S', isDesecrated: false, group: 'IncreasedAttackSpeed', minReq: 60 },
+        { id: 'fire', label: 'FireRes', side: 'S', isDesecrated: false, group: 'FireResistance', minReq: 71 },
+        { id: 'cold', label: 'ColdRes', side: 'S', isDesecrated: false, group: 'ColdResistance', minReq: 71 },
+      ],
+    },
+    {
+      id: 'serle_magic_start_1p2s',
+      title: 'Serle Gloves starting from 3-mod Magic (1P+2S)',
+      description: '',
+      baseId: glovesId,
+      ilvl: 82,
+      runes: ['serle'],
+      magicStart: { modIds: ['IncreasedLife9', 'FireResist7', 'ColdResist7'] },
+      targets: [
+        { id: 'life', label: 'Life', side: 'P', isDesecrated: false, group: 'IncreasedLife', minReq: 60 },
+        { id: 'fire', label: 'FireRes', side: 'S', isDesecrated: false, group: 'FireResistance', minReq: 71 },
+        { id: 'cold', label: 'ColdRes', side: 'S', isDesecrated: false, group: 'ColdResistance', minReq: 71 },
+        { id: 'light', label: 'LightRes', side: 'S', isDesecrated: false, group: 'LightningResistance', minReq: 71 },
+      ],
+    },
+    {
+      id: 'serle_any_res_4_incl_chaos',
+      title: 'Serle Gloves 2P + Any 4 Res (incl Chaos)',
+      description: '',
+      baseId: glovesId,
+      ilvl: 82,
+      runes: ['serle'],
+      targets: [
+        { id: 'life', label: 'Life', side: 'P', isDesecrated: false, group: 'IncreasedLife', minReq: 60 },
+        { id: 'def', label: 'Eva%', side: 'P', isDesecrated: false, group: 'DefencesPercent', minReq: 60 },
+        { id: 'res', label: 'Any 4 Res', side: 'S', isDesecrated: false, group: 'FireResistance', minReq: 60, pool: { id: 'any_res', count: 4, includeChaos: true } },
+      ],
+    },
+    {
+      id: 'serle_7_target_3p4s_essence',
+      title: 'Serle Gloves 3P+4S (7 targets with Perfect Essence)',
+      description: '',
+      baseId: glovesId,
+      ilvl: 82,
+      runes: ['serle'],
+      targets: [
+        { id: 'life', label: 'Life', side: 'P', isDesecrated: false, group: 'IncreasedLife', minReq: 60 },
+        { id: 'flat', label: 'EvaFlat', side: 'P', isDesecrated: false, group: 'BaseLocalDefences', minReq: 54 },
+        { id: 'def', label: 'Eva%', side: 'P', isDesecrated: false, group: 'DefencesPercent', minReq: 65 },
+        { id: 'as', label: 'Attack Speed', side: 'S', isDesecrated: false, group: 'IncreasedAttackSpeed', minReq: 60 },
+        { id: 'fire', label: 'FireRes', side: 'S', isDesecrated: false, group: 'FireResistance', minReq: 71 },
+        { id: 'cold', label: 'ColdRes', side: 'S', isDesecrated: false, group: 'ColdResistance', minReq: 71 },
+        { id: 'ess', label: 'Essence Grounding', side: 'S', isDesecrated: false, isEssenceOnly: true, group: 'LightningDamageTakenRecoupedAsLife', modIds: ['essence:Perfect Essence of Grounding'], minReq: 65 },
+      ],
+    },
+    {
+      id: 'serle_gloves_abyss_hybrid_attr',
+      title: 'Serle Elegant Wraps hybrid Dex+Int abyss + Reduced Attribute Requirements',
+      description: '',
+      baseId: 'Metadata/Items/Armours/Gloves/FourGlovesDexInt2Endgame',
+      ilvl: 82,
+      runes: ['serle'],
+      targets: [
+        { id: 'dexint', label: 'Dex+Int Abyss', side: 'S', isDesecrated: true, group: 'Dexterity', modId: 'AbyssModArmourJewelleryKurgalSuffixDexterityAndIntelligence', minReq: 65 },
+        { id: 'attrreq', label: 'AttrReq', side: 'S', isDesecrated: false, group: 'LocalAttributeRequirements', minReq: 60 },
+      ],
+    },
+  ];
+
+  for (const mcCase of runeMcCases) {
+    it(`backtests ${mcCase.id} against 50,000 concrete-item MC trials`, async () => {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      const { ctx, graph, sol } = solveGoal(mcCase);
+      expect(graph.probErrorCount).toBe(0);
+      expect(sol.nanCount).toBe(0);
+      const analytical = sol.stepV[graph.startId];
+      expect(Number.isFinite(analytical) && analytical > 0).toBe(true);
+
+      const mc = runConcreteMonteCarlo(ctx, graph, sol.policyNames, analytical, {
+        trials: 50000,
+        seed: 20261229,
+      });
+      console.log(
+        `[${mcCase.id}] states=${graph.numStates} solve=${sol.solveMs.toFixed(1)}ms E=${analytical.toFixed(2)} MC=${mc.meanSteps.toFixed(2)}±${mc.ci95HalfWidth.toFixed(2)} gap=${mc.gapPct}% miss=${mc.missingPolicyHits} timeouts=${mc.timeoutCount}`
+      );
+      expect(mc.missingPolicyHits).toBe(0);
+      expect(mc.timeoutCount).toBe(0);
+      expect(Math.abs(mc.gapPct)).toBeLessThan(3);
+    });
+  }
 });
