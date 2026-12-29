@@ -144,6 +144,8 @@ function error(e: ErrorDetail, name: TargetName): string {
     case 'noSafeRoute':
       return 'No route can finish this item without the risk of ruining it, and this base cannot be replaced. A locked junk modifier may be taking the place of a target. Change a target or allow more methods.';
     case 'badProbabilities': return `Transition odds add up to ${e.sum} instead of 1.`;
+    case 'missingPrice': return `Missing price for ${e.item}.`;
+    case 'priceFetchFailed': return 'Could not fetch poe.ninja prices right now. Try again later.';
     case 'notSolvedYet': return 'Solve a route before running the Monte Carlo check.';
     case 'solveTimedOut': return `Solving took more than ${e.seconds} seconds and was stopped. Pick fewer modifiers or simplify your limits.`;
     case 'workerCrashed': return 'The solver stopped responding. Reload the page and try again.';
@@ -224,33 +226,60 @@ export const en: Messages = {
   solving: 'Finding the best route',
   unsolvable: 'No route found',
   averageUses: (n) => `${count(n, 'use')} on average`,
+  averageCost: (cost) => `${cost} on average`,
   solved: (uses, bases, _unit, baseRarity = 0) =>
     `Takes *${uses}* currency ${noun(uses, 'use')} and *${bases}* ${baseRarity === 1 ? 'Magic' : 'white'} ${noun(bases, 'base')} on average`,
+  solvedCost: (cost, bases, _unit, baseRarity = 0) =>
+    `Costs *${cost}* and *${bases}* ${baseRarity === 1 ? 'Magic' : 'white'} ${noun(bases, 'base')} on average`,
   solvedMagicOnly: (uses) => `From this Magic item, takes *${uses}* currency ${noun(uses, 'use')} on average`,
+  solvedCostMagicOnly: (cost) => `From this Magic item, costs *${cost}* on average`,
   solvedMagicNoFresh: (uses, saved, baseRarity = 0) =>
     `From this Magic item, takes *${uses}* currency ${noun(uses, 'use')} on average, saving *${saved}* over a ${baseRarity === 1 ? 'Magic' : 'white'} base`,
+  solvedCostMagicNoFresh: (cost, saved, baseRarity = 0) =>
+    `From this Magic item, costs *${cost}* on average, saving *${saved}* over a ${baseRarity === 1 ? 'Magic' : 'white'} base`,
   solvedMagicWithFresh: (uses, saved, bases, _unit, baseRarity = 0) =>
     `From this Magic item, takes *${uses}* currency ${noun(uses, 'use')} on average, saving *${saved}* over a ${baseRarity === 1 ? 'Magic' : 'white'} base, plus *${bases}* backup ${baseRarity === 1 ? 'Magic' : 'white'} ${noun(bases, 'base')}`,
+  solvedCostMagicWithFresh: (cost, saved, bases, _unit, baseRarity = 0) =>
+    `From this Magic item, costs *${cost}* on average, saving *${saved}* over a ${baseRarity === 1 ? 'Magic' : 'white'} base, plus *${bases}* backup ${baseRarity === 1 ? 'Magic' : 'white'} ${noun(bases, 'base')}`,
   solvedMagicDiscard: (uses, bases, _unit, baseRarity = 0) =>
     `!Not worth keeping (saves 0 uses)! Start from a ${baseRarity === 1 ? 'Magic' : 'white'} base instead for *${uses}* currency ${noun(uses, 'use')} and *${bases}* ${baseRarity === 1 ? 'Magic' : 'white'} ${noun(bases, 'base')} on average`,
+  solvedCostMagicDiscard: (cost, bases, _unit, baseRarity = 0) =>
+    `!Not worth keeping (saves 0)! Start from a ${baseRarity === 1 ? 'Magic' : 'white'} base instead for *${cost}* and *${bases}* ${baseRarity === 1 ? 'Magic' : 'white'} ${noun(bases, 'base')} on average`,
 
   solvedRareOnly: (uses) => `From this Rare item, takes *${uses}* currency ${noun(uses, 'use')} on average`,
+  solvedCostRareOnly: (cost) => `From this Rare item, costs *${cost}* on average`,
   solvedRare: (uses, fresh, bases, _unit, baseRarity = 0) => {
     const base = baseRarity === 1 ? 'Magic' : 'white';
     return `From this Rare item, takes *${uses}* currency ${noun(uses, 'use')} on average, or *${fresh}* from a ${base} base${bases === null ? '' : `. Expect *${bases}* backup ${base} ${noun(bases, 'base')}`}`;
+  },
+  solvedCostRare: (cost, fresh, bases, _unit, baseRarity = 0) => {
+    const base = baseRarity === 1 ? 'Magic' : 'white';
+    return `From this Rare item, costs *${cost}* on average, or *${fresh}* from a ${base} base${bases === null ? '' : `. Expect *${bases}* backup ${base} ${noun(bases, 'base')}`}`;
   },
   solvedRareDiscard: (fresh, keep, bases, _unit, baseRarity = 0) => {
     const base = baseRarity === 1 ? 'Magic' : 'white';
     return `!This Rare item is not worth keeping!: ${keep === null ? 'it cannot be finished' : `working on it takes about *${keep}* ${noun(keep, 'use')}`}. A ${base} base takes *${fresh}* currency ${noun(fresh, 'use')} and *${bases}* ${noun(bases, 'base')} on average`;
   },
+  solvedCostRareDiscard: (fresh, keep, bases, _unit, baseRarity = 0) => {
+    const base = baseRarity === 1 ? 'Magic' : 'white';
+    return `!This Rare item is not worth keeping!: ${keep === null ? 'it cannot be finished' : `working on it costs about *${keep}*`}. A ${base} base costs *${fresh}* and *${bases}* ${base} ${noun(bases, 'base')} on average`;
+  },
   solvedRareClose: (fresh, keep, bases, _unit, baseRarity = 0) => {
     const base = baseRarity === 1 ? 'Magic' : 'white';
     return `Keeping this Rare item or not makes little difference: working on it takes about *${keep}* ${noun(keep, 'use')}, while a ${base} base takes *${fresh}* currency ${noun(fresh, 'use')} and *${bases}* ${noun(bases, 'base')} on average. The route starts from a ${base} base`;
   },
+  solvedCostRareClose: (fresh, keep, bases, _unit, baseRarity = 0) => {
+    const base = baseRarity === 1 ? 'Magic' : 'white';
+    return `Keeping this Rare item or not makes little difference: working on it costs about *${keep}*, while a ${base} base costs *${fresh}* and *${bases}* ${base} ${noun(bases, 'base')} on average. The route starts from a ${base} base`;
+  },
   aboutEqual: 'Both take about the same number of uses, so keeping it is up to you.',
+  aboutEqualCost: 'Both cost about the same, so keeping it is up to you.',
   refining: 'Sharpening the count with a simulation…',
+  refiningCost: 'Sharpening the cost with a simulation…',
   refined: (trials, percent) =>
     `Count checked with ${trials} simulated crafts, to within ±${percent}%. The weights are estimates, and that error is not included.`,
+  refinedCost: (trials, percent) =>
+    `Cost checked with ${trials} simulated crafts, to within ±${percent}%. Weight estimates and market swings are not included.`,
 
   pickClass: 'Pick a type',
   classGroups: 'Item categories',
@@ -325,6 +354,18 @@ export const en: Messages = {
   },
 
   limits: 'Methods',
+  modeAndPrices: 'Mode & prices',
+  modes: { steps: 'Fewest uses', cost: 'Lowest cost' },
+  unitLabels: { exalted: 'Exalted', divine: 'Divine', chaos: 'Chaos' },
+  unitShort: { exalted: 'Ex', divine: 'Div', chaos: 'C' },
+  priceGroups: { ...currencyGroups, runes: 'Runes' },
+  priceSource: 'Prices from poe.ninja',
+  priceLoading: 'Fetching poe.ninja prices…',
+  priceError: 'Could not fetch poe.ninja prices. Retry or try again later.',
+  priceNeedData: 'Wait for poe.ninja prices to load.',
+  refreshPrices: 'Refresh',
+  searchPrices: 'Find currency',
+  priceRateNote: (league, exPerDiv, chaosPerDiv) => `${league} · 1 Div = ${exPerDiv} Ex = ${chaosPerDiv} C`,
   everythingAllowed: 'All allowed',
   without: (off) => `No ${or.format(off.map((m) => methods[m]))}`,
   withoutItems: (names) => `No ${or.format(names)}`,
@@ -385,10 +426,14 @@ export const en: Messages = {
   intro: 'Pick an item type and the modifiers you want. The route will appear here.',
   askAffixes: 'Now pick the prefixes and suffixes you want.',
   shopping: 'Average materials',
+  shoppingTotal: 'Estimated total (excl. base)',
   whiteBase: 'White base',
   blueBase: 'Magic base',
   freshMagicBase: 'New Magic base',
   disclaimer: 'Odds use community weight estimates, not official numbers. The route aims for the fewest currency uses and ignores prices.',
+  costDisclaimer: (league) =>
+    `Odds use community weight estimates. Cost uses ${league || 'poe.ninja'} prices, excluding base item cost.`,
+  costNoteRune: ' (rune cost per fresh base included)',
   dataVersion: (v) => `PoE2 ${v}`,
   dataSyncedOn: (date) => `Data synced ${date}`,
   dataVersionTitle: 'View synced data version and source',
@@ -420,6 +465,7 @@ export const en: Messages = {
   again: 'Do it again',
   removedOwn: (mods) => `Removed: ${mods.join(' or ')}`,
   then: (step, uses) => `Next: ${step}. About ${uses} more ${noun(uses, 'use')}`,
+  thenCost: (step, cost) => `Next: ${step}. About ${cost} more`,
 
   moveView: 'Move the view',
   usesDone: (n) => `${count(n, 'use')} done`,
@@ -532,10 +578,15 @@ export const en: Messages = {
         colours: faq('What do the colours mean?', { show: 'colours' }),
         average: faq(
           'What does "18 uses on average" mean?',
-          'Using one currency item counts as one use, and so does activating one or more Omens together with the currency they affect, or picking up a fresh Magic base for items with no white base (like jewels), ignoring currency and Omen prices. 18 is the average over many attempts at the same target. Yours may take fewer or more.'
+          'In "Fewest uses" mode, using one currency item counts as one use, and so does activating one or more Omens together with the currency they affect, or picking up a fresh Magic base for items with no white base (like jewels), ignoring currency and Omen prices. 18 is the average over many attempts at the same target. Yours may take fewer or more.'
+        ),
+        cost: faq(
+          'How does "Lowest cost" mode price a route?',
+          'Switching to "Lowest cost" fetches live currency, essence, Omen, abyssal bone, Forgemark, Bloodvial and Rune prices from poe.ninja (read-only). You can switch the display between Exalted, Divine and Chaos Orbs. Cached prices and display units stay in your browser; shared links only carry the mode.',
+          'This mode counts only currency consumables and the Rune cost per fresh base. Base items are treated as free, including Magic bases with no white version.'
         ),
         shopping: faq('Should I buy exactly the average materials?', 'No. It is what you use on average, not an amount that is sure to be enough. Bad luck takes more, so bring some extra.'),
-        brick: faq('Why does it keep telling me to start a new base?', 'Because saving this item takes more uses on average than starting over. The route only counts uses, so it gives up early.'),
+        brick: faq('Why does it keep telling me to start a new base?', 'Because saving this item takes more uses or currency cost on average than starting over. The route picks the cheaper option for the active mode.'),
       },
     },
     accuracy: {

@@ -370,6 +370,7 @@ export function resolveGoalContext(
 
   const offSet = offSetFromGoal(goal.enabledMechanisms, goal.disabledCurrencies);
   const disabledEssenceTiers = disabledEssenceTiersFromOffSet(offSet);
+  const costPrices = goal.costModel?.mode === 'cost' ? goal.costModel.prices : undefined;
   const isCurrencyOn = (id: string) => !offSet.has(id);
 
   // Assign poolIdx so `any_res` always gets 0 (the only slot with `extra` bits in `poolBits`).
@@ -399,7 +400,7 @@ export function resolveGoalContext(
         const blockerIds = new Set(blockerMods.map((m) => m.id));
         const essence =
           spec.essenceName !== null
-            ? findEssenceForMods(pool.base.itemClass, matchingIds, disabledEssenceTiers)
+            ? findEssenceForMods(pool.base.itemClass, matchingIds, disabledEssenceTiers, costPrices)
             : null;
         return { group, minReq, matchingMods, matchingIds, blockerMods, blockerIds, blockerIsLow: false, essence };
       };
@@ -511,7 +512,7 @@ export function resolveGoalContext(
 
     const essence =
       !spec.isDesecrated && !spec.isBloodmarked && spec.essenceName !== null
-        ? findEssenceForMods(pool.base.itemClass, matchingIds, disabledEssenceTiers)
+        ? findEssenceForMods(pool.base.itemClass, matchingIds, disabledEssenceTiers, costPrices)
         : null;
 
     let bloodvialId: BloodvialId | null = null;

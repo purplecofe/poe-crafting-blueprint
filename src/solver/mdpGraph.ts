@@ -131,6 +131,7 @@ export function buildMdpGraph(ctx: ResolvedGoalContext, maxStates = 150000): Mdp
   if (own && !ctx.canRestart) {
     const { kept, actions } = withoutDeadEnds(actionsByState, isGoalArr);
     const keys = kept.map((s) => stateKeys[s]);
+    ctx.rareRolls.clear();
     return {
       ctx,
       startId,
@@ -146,6 +147,7 @@ export function buildMdpGraph(ctx: ResolvedGoalContext, maxStates = 150000): Mdp
     };
   }
 
+  ctx.rareRolls.clear();
   return {
     ctx,
     startId,

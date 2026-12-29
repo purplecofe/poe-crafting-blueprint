@@ -7,10 +7,12 @@ import {
   getItemProfile,
   ORB_MIN_MOD_LEVEL,
   type AbyssBoneSpec,
+  type CraftingRuneMeta,
   type CurrencyTier,
   type EssenceOption,
   type MechanismId,
   type OrbFamily,
+  type PriceBook,
 } from '../data/types';
 
 /** Every action a route can show: its name without the orb tier or target index. */
@@ -269,24 +271,82 @@ export function normalizeOffSet(offSet: ReadonlySet<string>): {
 }
 
 /**
- * Strongest essence whose guaranteed modifier satisfies one of `acceptedModIds` on this weapon class.
+ * Strongest essence whose guaranteed modifier satisfies one of `acceptedModIds` on this weapon class,
+ * or the cheapest qualifying one when `prices` is supplied for Cost Mode.
  * Accepted ids come from the item's own pool, so modifiers above its item level never match.
  */
 export function findEssenceForMods(
   itemClass: string,
   acceptedModIds: ReadonlySet<string>,
-  disabledEssenceTiers?: ReadonlySet<EssenceTier>
+  disabledEssenceTiers?: ReadonlySet<EssenceTier>,
+  prices?: PriceBook
 ): EssenceOption | null {
   if (!getItemProfile(itemClass).allowEssences) return null;
+  let best: { ess: EssenceOption; price: number } | null = null;
   for (const e of WEAPON_ESSENCES) {
     if (disabledEssenceTiers?.has(e.tier)) continue;
     const grant = essenceGrantFor(e, itemClass);
     if (!grant) continue;
     const ids = grant.modIds ?? (grant.modId ? [grant.modId] : [perfectEssenceModId(e)]);
     const matched = ids.find((id) => acceptedModIds.has(id));
-    if (matched) return { name: e.name, tier: e.tier, modId: matched };
+    if (!matched) continue;
+    const ess: EssenceOption = { name: e.name, tier: e.tier, modId: matched };
+    if (!prices) return ess;
+    const price = prices[e.name] ?? Infinity;
+    if (!best || price < best.price) best = { ess, price };
   }
-  return null;
+  return best?.ess ?? null;
+}
+
+export interface PriceableMaterial {
+  readonly name: string;
+  readonly nameZh: string;
+  readonly iconPath: string;
+  readonly group: CurrencyGroupId | 'runes';
+}
+
+/** Single canonical list of every consumable currency and Warping Rune priced in Cost Mode. */
+export function listPriceableMaterials(runes: readonly CraftingRuneMeta[]): readonly PriceableMaterial[] {
+  const out: PriceableMaterial[] = [];
+  const seen = new Set<string>();
+  const push = (item: PriceableMaterial) => {
+    if (seen.has(item.name)) return;
+    seen.add(item.name);
+    out.push(item);
+  };
+  for (const family of ['transmute', 'augment', 'regal', 'exalt', 'chaos'] as const) {
+    for (const tier of ['normal', 'greater', 'perfect'] as const) {
+      push({
+        name: TIER_PREFIX_EN[tier] + ORB_BASE_EN[family],
+        nameZh: TIER_PREFIX_ZH[tier] + ORB_BASE_ZH[family],
+        iconPath: ICON[family],
+        group: 'orbs',
+      });
+    }
+  }
+  push({ name: 'Orb of Annulment', nameZh: '無效石', iconPath: ICON.annul, group: 'orbs' });
+  push({ name: 'Fracturing Orb', nameZh: '破裂石', iconPath: ICON.fracture, group: 'orbs' });
+  for (const item of CURRENCY_ITEMS_BY_GROUP.omens) {
+    push({ name: item.name, nameZh: item.nameZh, iconPath: item.iconPath, group: 'omens' });
+  }
+  for (const e of WEAPON_ESSENCES) {
+    push({ name: e.name, nameZh: e.nameZh, iconPath: e.iconPath, group: 'essences' });
+  }
+  for (const bone of Object.values(ABYSS_BONES)) {
+    push({ name: bone.name, nameZh: bone.nameZh, iconPath: bone.iconPath, group: 'desecration' });
+  }
+  for (const family of Object.values(FORGEMARK_FAMILIES)) {
+    for (const spec of Object.values(family)) {
+      if (spec) push({ name: spec.name, nameZh: spec.nameZh, iconPath: spec.iconPath, group: 'forgemark' });
+    }
+  }
+  for (const vial of Object.values(BLOODVIALS)) {
+    push({ name: vial.name, nameZh: vial.nameZh, iconPath: vial.iconPath, group: 'bloodmark' });
+  }
+  for (const rune of runes) {
+    push({ name: rune.name, nameZh: rune.nameZh, iconPath: rune.iconPath, group: 'runes' });
+  }
+  return out;
 }
 
 const STATIC_ACTIONS: Readonly<Record<string, Omit<ActionMeta, 'key'>>> = {

@@ -1,9 +1,13 @@
+import type { OptimizeMode } from '../data/types';
+import type { ActionCostFn } from './actionCost';
 import type { CompiledAction, MdpGraph } from './mdpGraph';
 
 export interface SolverSolution {
+  readonly mode: OptimizeMode;
   readonly restartPenalty: number;
   readonly objective: number;
   readonly expectedSteps: number;
+  readonly expectedCost: number;
   readonly expectedRestarts: number;
   /** Proven limit on how much more this policy costs than the best one, as a share of the cost. */
   readonly gap: number;
@@ -36,6 +40,8 @@ interface PolicySystem {
   readonly lu: Float64Array;
   /** Actions before the state changes, 0 for goals and restarts. */
   readonly steps: Float64Array;
+  /** Normalized action cost before the state changes, 0 for goals and restarts. */
+  readonly costRhs: Float64Array;
   readonly wins: Float64Array;
 }
 
@@ -165,7 +171,11 @@ function postOrder(graph: MdpGraph, policy: Int32Array): Int32Array {
   return rowOf;
 }
 
-function compilePolicySystem(graph: MdpGraph, policy: Int32Array): PolicySystem {
+function compilePolicySystem(
+  graph: MdpGraph,
+  policy: Int32Array,
+  costs: readonly Float64Array[]
+): PolicySystem {
   const n = graph.numStates;
   const rowOf = postOrder(graph, policy);
   const stateOf = new Int32Array(n);
@@ -184,6 +194,7 @@ function compilePolicySystem(graph: MdpGraph, policy: Int32Array): PolicySystem 
   const val = new Float64Array(rowPtr[n]);
   const diagAt = new Int32Array(n);
   const steps = new Float64Array(n);
+  const costRhs = new Float64Array(n);
   const wins = new Float64Array(n);
   const entry = new Float64Array(n);
 
@@ -199,6 +210,7 @@ function compilePolicySystem(graph: MdpGraph, policy: Int32Array): PolicySystem 
       for (let i = 0; i < act.targets.length; i++) if (act.targets[i] === s) stay += act.probs[i];
       const inv = 1 / Math.max(1 - stay, 1e-14);
       steps[r] = inv;
+      costRhs[r] = costs[s][policy[s]] * inv;
       for (let i = 0; i < act.targets.length; i++) {
         if (act.targets[i] === s) continue;
         const c = rowOf[act.targets[i]];
@@ -212,7 +224,7 @@ function compilePolicySystem(graph: MdpGraph, policy: Int32Array): PolicySystem 
       if (colIdx[k] === r) diagAt[r] = k;
     }
   }
-  return { n, rowOf, rowPtr, colIdx, val, diagAt, lu: incompleteLu(n, rowPtr, colIdx, val, diagAt), steps, wins };
+  return { n, rowOf, rowPtr, colIdx, val, diagAt, lu: incompleteLu(n, rowPtr, colIdx, val, diagAt), steps, costRhs, wins };
 }
 
 /** ILU(0). Safe without pivoting because I - P is an M-matrix. */
@@ -267,11 +279,17 @@ const KRYLOV_SIZE = 60;
 const KRYLOV_ROUNDS = 10;
 
 /**
- * Improve `x` until no row of `b - A x` is off by more than `tol` per action, with ILU-preconditioned GMRES.
+ * Improve `x` until no row of `b - A x` is off by more than `tol` times `rowScale[i]`, with ILU-preconditioned GMRES.
  * Each round starts from the true residual, so the next one corrects its rounding.
  */
-function solveLinear(sys: PolicySystem, b: Float64Array, x: Float64Array, tol: number): { iters: number; converged: boolean } {
-  const { n, steps } = sys;
+function solveLinear(
+  sys: PolicySystem,
+  b: Float64Array,
+  x: Float64Array,
+  rowScale: Float64Array,
+  tol: number
+): { iters: number; converged: boolean } {
+  const { n } = sys;
   const r = new Float64Array(n);
   const update = new Float64Array(n);
   const basis: Float64Array[] = [];
@@ -281,7 +299,7 @@ function solveLinear(sys: PolicySystem, b: Float64Array, x: Float64Array, tol: n
     let worst = 0;
     for (let i = 0; i < n; i++) {
       r[i] = b[i] - r[i];
-      worst = Math.max(worst, Math.abs(r[i]) / (steps[i] || 1));
+      worst = Math.max(worst, Math.abs(r[i]) / (rowScale[i] || 1));
     }
     if (worst <= tol) return { iters, converged: true };
     if (round === KRYLOV_ROUNDS) return { iters, converged: false };
@@ -351,19 +369,20 @@ interface PolicyValue {
 function evalPolicy(
   graph: MdpGraph,
   policy: Int32Array,
-  restartPenalty: number,
+  costs: readonly Float64Array[],
+  restartPenaltyNorm: number,
   tol: number,
   start?: PolicyValue
 ): PolicyValue {
   breakClosedPolicyCycles(graph, policy);
-  const sys = compilePolicySystem(graph, policy);
+  const sys = compilePolicySystem(graph, policy, costs);
   const { n, rowOf } = sys;
   const x = new Float64Array(n);
-  const solve = (b: Float64Array, from: Float64Array | undefined, eachRow: number) => {
+  const solve = (b: Float64Array, from: Float64Array | undefined, rowScale: Float64Array, eachRow: number) => {
     const out = new Float64Array(n);
     // Goals and restarts keep their exact value, which no longer changes.
     for (let s = 0; s < n; s++) x[rowOf[s]] = from && sys.steps[rowOf[s]] > 0 ? from[s] : b[rowOf[s]];
-    const { iters: used, converged: ok } = solveLinear(sys, b, x, eachRow);
+    const { iters: used, converged: ok } = solveLinear(sys, b, x, rowScale, eachRow);
     iters += used;
     converged &&= ok;
     for (let s = 0; s < n; s++) out[s] = x[rowOf[s]];
@@ -371,33 +390,37 @@ function evalPolicy(
   };
   let iters = 0;
   let converged = true;
-  const steps = solve(sys.steps, start?.steps, tol / 2);
+  const steps = solve(sys.costRhs, start?.steps, sys.costRhs, tol / 2);
   let win = start?.win;
   let objective = start?.objective ?? 1;
-  // An error in the chance to win counts once per action of the whole route, so a rarer win has to be more exact.
-  for (let guess = 0; guess < objective + restartPenalty; ) {
-    guess = 2 * (objective + restartPenalty);
-    win = solve(sys.wins, win, tol / 2 / guess).map((p) => Math.min(p, 1));
-    objective = (steps[0] + (1 - win[0]) * restartPenalty) / win[0];
+  // An error in the chance to win counts once per unit cost of the whole route, so a rarer win has to be more exact.
+  for (let guess = 0; guess < objective + restartPenaltyNorm; ) {
+    guess = 2 * (objective + restartPenaltyNorm);
+    win = solve(sys.wins, win, sys.steps, tol / 2 / guess).map((p) => Math.min(p, 1));
+    objective = (steps[0] + (1 - win[0]) * restartPenaltyNorm) / win[0];
     if (!(win[0] > 0)) return { steps, win, objective: HOPELESS, iters, converged: false };
+    if (objective === 0) break;
   }
   return { steps, win: win!, objective, iters, converged };
 }
 
 function warmInitPolicy(
   graph: MdpGraph,
+  costs: readonly Float64Array[],
   forcedRestart: Uint8Array,
-  restartPenalty: number,
+  restartPenaltyNorm: number,
+  maxNormCost: number,
+  isUnit: boolean,
   policy: Int32Array
 ): number {
   const n = graph.numStates;
   const V = new Float64Array(n);
-  let rInit = 80000;
+  let rInit = 80000 * (isUnit ? 1 : Math.max(1, Math.sqrt(maxNormCost)));
   let totalSweeps = 0;
   const restartIdx = graph.actionsByState.map(restartIndex);
 
   for (let attempt = 0; attempt < 6; attempt++) {
-    const restartVal = rInit + restartPenalty;
+    const restartVal = rInit + restartPenaltyNorm;
     V.fill(restartVal);
     for (let s = 0; s < n; s++) if (graph.isGoal[s]) V[s] = 0;
 
@@ -419,9 +442,10 @@ function warmInitPolicy(
         let bestQ = list[bestIdx].isRestart ? restartVal : Infinity;
         for (let a = 0; a < list.length; a++) {
           if (list[a].isRestart) continue;
-          const q = actionQValue(graph, s, a, V, restartVal);
+          const q = actionQValue(graph, s, a, V, restartVal, costs[s][a]);
+          const gain = isUnit ? MIN_GAIN : MIN_GAIN * Math.max(costs[s][a], 1e-12);
           // A smaller gain could be rounding error, and following those can lead around in circles.
-          if (q < bestQ - MIN_GAIN) {
+          if (q < bestQ - gain) {
             bestQ = q;
             bestIdx = a;
           }
@@ -498,35 +522,77 @@ export function actionQValue(
   stateId: number,
   actionIdx: number,
   V: Float64Array,
-  restartVal: number
+  restartVal: number,
+  cost = 1
 ): number {
   const flat = flatOf(graph);
   const a = flat.firstAction[stateId] + actionIdx;
   if (flat.isRestart[a]) return restartVal;
   const { targets, probs } = flat;
   const end = flat.start[a + 1];
-  let sum = 1;
+  let sum = cost;
   for (let i = flat.start[a]; i < end; i++) sum += probs[i] * V[targets[i]];
   const selfP = flat.selfProb[a];
   return selfP < 1 - 1e-12 ? sum / (1 - selfP) : Infinity;
 }
 
 /**
- * Policy iteration that proves how good its answer is.
+ * Policy iteration that proves how good its answer is for general non-negative action costs.
  *
- * Let `slack` be the most that one action, chosen once from any state, saves on the values V of a policy. Then no
- * policy beats V(start) / (1 + slack), because if every action cost that much more, none would save anything.
- * Every round gives such a bound, so the search ends when the best policy so far is close enough to the highest.
+ * Internally scales all costs by `cScale = min_{c > 0} c(s, a)` so every positive cost and RHS row is >= 1
+ * (keeping GMRES's stopping check aligned with relative residuals). Let `r = max_s max(0, V[s] - restartVal)`
+ * charged onto every exit from state 0. Then `eps = max((move * V[s] - nextV + charge) / c - 1)` gives a
+ * dimensionless lower bound `V(start) / (1 + eps)` that degenerates identically to Steps Mode when all costs = 1.
  */
 export function solveMdp(
   graph: MdpGraph,
-  { restartPenalty = 0 }: { restartPenalty?: number } = {}
+  {
+    restartPenalty = 0,
+    costOf,
+    mode = 'steps',
+    warmPolicy,
+  }: {
+    restartPenalty?: number;
+    costOf?: ActionCostFn;
+    mode?: OptimizeMode;
+    warmPolicy?: Int32Array;
+  } = {}
 ): SolverSolution {
   const t0 = performance.now();
   const n = graph.numStates;
+  const isUnit = !costOf;
+  const rawCosts: Float64Array[] = graph.actionsByState.map((acts, s) =>
+    Float64Array.from(acts, (act, a) => (act.isRestart ? 0 : costOf ? costOf(s, a) : 1))
+  );
+
+  let minAll = Infinity;
+  let minZero = Infinity;
+  let maxCost = 0;
+  if (!isUnit) {
+    for (let s = 0; s < n; s++) {
+      const acts = graph.actionsByState[s];
+      const row = rawCosts[s];
+      for (let a = 0; a < acts.length; a++) {
+        if (acts[a].isRestart) continue;
+        const c = row[a];
+        if (c > maxCost) maxCost = c;
+        if (c > 0 && c < minAll) minAll = c;
+        if (s === 0 && c > 0 && c < minZero) minZero = c;
+      }
+    }
+  }
+  const cScale = isUnit ? 1 : Number.isFinite(minAll) ? minAll : 1;
+  const minZeroNorm = isUnit ? 1 : Number.isFinite(minZero) ? minZero / cScale : 1;
+  const costs = cScale === 1 ? rawCosts : rawCosts.map((row) => Float64Array.from(row, (v) => v / cScale));
+  const restartPenaltyNorm = restartPenalty / cScale;
+  const maxNormCost = isUnit ? 1 : maxCost / cScale;
+
   const forcedRestart = computeForcedRestart(graph);
-  const policy = new Int32Array(n);
-  let totalMatVecs = warmInitPolicy(graph, forcedRestart, restartPenalty, policy);
+  const policy = warmPolicy && warmPolicy.length === n ? Int32Array.from(warmPolicy) : new Int32Array(n);
+  let totalMatVecs =
+    warmPolicy && warmPolicy.length === n
+      ? (breakClosedPolicyCycles(graph, policy), 0)
+      : warmInitPolicy(graph, costs, forcedRestart, restartPenaltyNorm, maxNormCost, isUnit, policy);
 
   const V = new Float64Array(n);
   let value: PolicyValue | undefined;
@@ -539,10 +605,10 @@ export function solveMdp(
 
   while (outerIters < MAX_POLICY_ITERS) {
     outerIters++;
-    value = evalPolicy(graph, policy, restartPenalty, EVAL_TOL, value);
+    value = evalPolicy(graph, policy, costs, restartPenaltyNorm, EVAL_TOL, value);
     totalMatVecs += value.iters;
     for (let s = 0; s < n; s++) {
-      V[s] = graph.isGoal[s] ? 0 : value.steps[s] + (1 - value.win[s]) * (value.objective + restartPenalty);
+      V[s] = graph.isGoal[s] ? 0 : value.steps[s] + (1 - value.win[s]) * (value.objective + restartPenaltyNorm);
     }
     // On a tie the later one wins, because its values are the ones the proof below is about.
     const better = !best?.value.converged || value.objective <= best.value.objective * (1 + EVAL_TOL);
@@ -550,24 +616,38 @@ export function solveMdp(
       best = { policy: Int32Array.from(policy), value, V: Float64Array.from(V) };
     }
 
-    const { slack, changed } = improvePolicy(graph, V, restartPenalty, policy);
+    const { eps, changed } = improvePolicy(graph, costs, V, restartPenaltyNorm, minZeroNorm, isUnit, policy);
     gap = 0;
     for (let i = 0; i < starts.length; i++) {
-      lower[i] = Math.max(lower[i], V[starts[i]] / (1 + slack));
-      if (!graph.isGoal[starts[i]]) gap = Math.max(gap, best.V[starts[i]] / lower[i] - 1);
+      const lb = Number.isFinite(eps) ? V[starts[i]] / (1 + eps) : 0;
+      lower[i] = Math.max(lower[i], lb);
+      if (!graph.isGoal[starts[i]]) {
+        gap =
+          best.V[starts[i]] === 0 && lower[i] === 0
+            ? 0
+            : Math.max(gap, lower[i] > 0 ? best.V[starts[i]] / lower[i] - 1 : Infinity);
+      }
     }
     if (gap <= MAX_GAP || changed === 0) break;
   }
 
   const chosen = best!;
   const { steps, win } = chosen.value;
-  const expectedSteps = steps[0] / win[0];
+  const expectedNorm = steps[0] / win[0];
+  const expectedTotal = expectedNorm * cScale;
+  const scaledV = cScale === 1 ? chosen.V : Float64Array.from(chosen.V, (v) => v * cScale);
+  const stepV =
+    mode === 'steps'
+      ? Float64Array.from(chosen.V, (_, s) => (graph.isGoal[s] ? 0 : (steps[s] + (1 - win[s]) * expectedNorm) * cScale))
+      : scaledV;
   let nanCount = 0;
-  for (const v of chosen.V) if (!Number.isFinite(v) || v < -1e-4) nanCount++;
+  for (const v of scaledV) if (!Number.isFinite(v) || v < -1e-4) nanCount++;
   return {
+    mode,
     restartPenalty,
-    objective: chosen.value.objective,
-    expectedSteps,
+    objective: chosen.value.objective * cScale,
+    expectedSteps: mode === 'steps' ? expectedTotal : 0,
+    expectedCost: mode === 'cost' ? expectedTotal : 0,
     expectedRestarts: (1 - win[0]) / win[0],
     gap,
     converged: gap <= MAX_GAP && chosen.value.converged,
@@ -575,24 +655,42 @@ export function solveMdp(
     totalMatVecs,
     solveMs: performance.now() - t0,
     nanCount,
-    V: chosen.V,
-    stepV: Float64Array.from(chosen.V, (_, s) => (graph.isGoal[s] ? 0 : steps[s] + (1 - win[s]) * expectedSteps)),
+    V: scaledV,
+    stepV,
     policy: chosen.policy,
     policyNames: policyNamesOf(graph, chosen.policy),
   };
 }
 
-/** Switch every state to its best action under V. `slack` covers all states, also those left alone. */
-function improvePolicy(graph: MdpGraph, V: Float64Array, restartPenalty: number, policy: Int32Array) {
-  const restartVal = V[0] + restartPenalty;
+/** Switch every state to its best action under V and return the dimensionless relative gap bound `eps`. */
+function improvePolicy(
+  graph: MdpGraph,
+  costs: readonly Float64Array[],
+  V: Float64Array,
+  restartPenaltyNorm: number,
+  minZeroNorm: number,
+  isUnit: boolean,
+  policy: Int32Array
+) {
+  const restartVal = V[0] + restartPenaltyNorm;
   const { firstAction, isRestart, selfProb, start, targets, probs } = flatOf(graph);
-  let slack = 0;
-  let restartSlack = 0;
+  let rMax = 0;
+  for (let s = 0; s < V.length; s++) {
+    if (graph.isGoal[s]) continue;
+    const first = firstAction[s];
+    const count = graph.actionsByState[s].length;
+    for (let i = 0; i < count; i++) {
+      if (isRestart[first + i]) rMax = Math.max(rMax, V[s] - restartVal);
+    }
+  }
+
+  let eps = 0;
   let changed = 0;
   for (let s = 0; s < V.length; s++) {
     if (graph.isGoal[s]) continue;
     const first = firstAction[s];
     const count = graph.actionsByState[s].length;
+    const rowCosts = costs[s];
     let bestIdx = policy[s];
     let bestSaved = -Infinity;
     let ownSaved = 0;
@@ -601,14 +699,17 @@ function improvePolicy(graph: MdpGraph, V: Float64Array, restartPenalty: number,
       let perAction: number;
       if (isRestart[a]) {
         perAction = V[s] - restartVal;
-        restartSlack = Math.max(restartSlack, perAction);
       } else {
-        let next = 1;
-        for (let k = start[a]; k < start[a + 1]; k++) next += probs[k] * V[targets[k]];
+        const c = rowCosts[i];
+        let nextV = 0;
+        for (let k = start[a]; k < start[a + 1]; k++) nextV += probs[k] * V[targets[k]];
         const move = 1 - selfProb[a];
         if (move <= 1e-12) continue;
-        slack = Math.max(slack, move * V[s] - next);
-        perAction = V[s] - next / move;
+        const charge = s === 0 ? move * rMax : 0;
+        const deficit = move * V[s] - nextV + charge;
+        if (c > 0) eps = Math.max(eps, deficit / c - 1);
+        else if (deficit > 1e-9) eps = Infinity;
+        perAction = V[s] - (c + nextV) / move;
       }
       if (i === policy[s]) ownSaved = perAction;
       if (perAction > bestSaved) {
@@ -616,10 +717,19 @@ function improvePolicy(graph: MdpGraph, V: Float64Array, restartPenalty: number,
         bestIdx = i;
       }
     }
-    if (bestIdx !== policy[s] && bestSaved - ownSaved > MIN_GAIN) {
+    const thresh = isUnit
+      ? MIN_GAIN
+      : isRestart[first + bestIdx]
+      ? MIN_GAIN * minZeroNorm
+      : MIN_GAIN *
+        Math.max(
+          Math.min(rowCosts[bestIdx], isRestart[first + policy[s]] ? rowCosts[bestIdx] : rowCosts[policy[s]]),
+          1e-12
+        );
+    if (bestIdx !== policy[s] && bestSaved - ownSaved > thresh) {
       policy[s] = bestIdx;
       changed++;
     }
   }
-  return { slack: slack + restartSlack, changed };
+  return { eps, changed };
 }

@@ -1,7 +1,8 @@
 import { CURRENCY_ICON_PATHS as ICON, getEssenceIconPath } from '../data/assets';
 import { WEAPON_ESSENCES } from '../data/essences';
+import { cheapestSymPoolEssence, poolSymEssenceWeights } from '../data/prices';
 import { desPoolHitOf, desPoolJunkOf, fracPoolOf, getPoolCounts, type DesPoolJamKind } from '../data/pools';
-import type { AffixSide, LevelCState } from '../data/types';
+import type { AffixSide, LevelCState, OptimizeMode } from '../data/types';
 import {
   getEssenceNameZh,
   ORB_BASE_EN,
@@ -14,6 +15,7 @@ import {
   type StepId,
 } from '../rules/mechanicsRegistry';
 import { DES_PLAIN_TARGET, desJunkOf, FRAC_DEAD, fracJunkOf, getStateCountsC, type ResolvedGoalContext } from '../rules/transitionEngine';
+import type { ActionCostFn } from './actionCost';
 import type { SolverSolution } from './howardSolver';
 import type { MdpGraph } from './mdpGraph';
 
@@ -146,6 +148,7 @@ export interface RareRouteInfo extends MagicRouteInfo {
 }
 
 export interface RouteMap {
+  readonly mode: OptimizeMode;
   readonly steps: readonly RouteStep[];
   readonly shopping: readonly (RouteMaterial & { readonly count: number })[];
   readonly bases: number;
@@ -154,6 +157,7 @@ export interface RouteMap {
   /** Minimum non-unique rarity of the base item (0 = white base, 1 = Magic base). */
   readonly baseRarity: 0 | 1;
   readonly expectedSteps: number;
+  readonly expectedCost: number;
   readonly startSituationId: string | null;
   readonly restartSituationId: string | null;
   readonly magic: MagicRouteInfo | null;
@@ -242,6 +246,15 @@ export function actionMaterials(
         return [...lead, { name, nameZh: ess?.nameZh ?? name, iconPath: getEssenceIconPath(name) }];
       }
       if (pool.symEssenceTier && pool.symEssences.length > 0) {
+        if (ctx.goal.costModel?.mode === 'cost') {
+          const pc = getPoolCounts(st.poolBits, pool.poolIdx);
+          if (pc.symHave + pc.symBlk === 0) {
+            const cheapest = cheapestSymPoolEssence(pool, ctx.goal.costModel.prices);
+            if (cheapest) {
+              return [...lead, { name: cheapest.name, nameZh: getEssenceNameZh(cheapest.name), iconPath: getEssenceIconPath(cheapest.name) }];
+            }
+          }
+        }
         const symGroups = pool.symMembers.map((m) => m.group);
         return [
           ...lead,
@@ -704,8 +717,14 @@ function occupancyFrom(graph: MdpGraph, sol: SolverSolution, rootId: number) {
   return { visits, time, finished, restarted };
 }
 
-export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = graph.startId): RouteMap {
+export function extractRouteMap(
+  graph: MdpGraph,
+  sol: SolverSolution,
+  startId = graph.startId,
+  costOf?: ActionCostFn
+): RouteMap {
   const { ctx } = graph;
+  const valV = sol.mode === 'cost' ? sol.V : sol.stepV;
   const actionOf = (s: number) => graph.actionsByState[s][sol.policy[s]];
 
   const totalVisits = new Float64Array(graph.numStates);
@@ -728,7 +747,7 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = 
       totalTime[s] = occB.time[s] + whiteBases * (occW.time[s] + timeOffset * occW.visits[s]);
     }
     bases = whiteBases;
-    start = { freshSteps: sol.stepV[0], discardFirst };
+    start = { freshSteps: valV[0], discardFirst };
   } else {
     const occ = occupancyFrom(graph, sol, 0);
     const ownItem = (ctx.rareStart ?? ctx.magicStart) !== null;
@@ -797,7 +816,7 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = 
           removed: null,
           nextStepId: nextSituationId ? drafts.get(nextSituationId)!.stepId : null,
           nextSituationId,
-          remaining: ((prev?.remaining ?? 0) * (prev?.prob ?? 0) + sol.stepV[t] * prob) / total,
+          remaining: ((prev?.remaining ?? 0) * (prev?.prob ?? 0) + valV[t] * prob) / total,
         });
       }
     }
@@ -810,9 +829,30 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = 
     );
 
     const materials = actionMaterials(d.action, st, ctx);
-    for (const m of materials) {
-      const prev = shopping.get(m.name);
-      shopping.set(m.name, { ...m, count: (prev?.count ?? 0) + weight });
+    const parsedAct = parseAction(d.action);
+    const symPool =
+      ctx.goal.costModel?.mode === 'cost' && parsedAct.baseKey === 'ESSENCE_REGAL' && parsedAct.extraSlot === 0
+        ? ctx.targets[parsedAct.targetIdx]?.pool
+        : undefined;
+    if (symPool && symPool.symEssences.length > 0) {
+      const lead = OMEN[d.stepId] ?? [];
+      for (const m of lead) {
+        const prev = shopping.get(m.name);
+        shopping.set(m.name, { ...m, count: (prev?.count ?? 0) + weight });
+      }
+      for (const s of d.states) {
+        const pc = getPoolCounts(graph.states[s].poolBits, symPool.poolIdx);
+        for (const { ess, weight: ew } of poolSymEssenceWeights(symPool, pc.symHave + pc.symBlk, ctx.goal.costModel!.prices)) {
+          const mat: RouteMaterial = { name: ess.name, nameZh: getEssenceNameZh(ess.name), iconPath: getEssenceIconPath(ess.name) };
+          const prev = shopping.get(mat.name);
+          shopping.set(mat.name, { ...mat, count: (prev?.count ?? 0) + totalVisits[s] * ew });
+        }
+      }
+    } else {
+      for (const m of materials) {
+        const prev = shopping.get(m.name);
+        shopping.set(m.name, { ...m, count: (prev?.count ?? 0) + weight });
+      }
     }
 
     let hint: LowJunk | null = null;
@@ -831,17 +871,19 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = 
       hint,
       materials,
       visits: weight,
-      remaining: d.states.reduce((a, s) => a + sol.stepV[s] * totalVisits[s], 0) / weight,
+      remaining: d.states.reduce((a, s) => a + valV[s] * totalVisits[s], 0) / weight,
       outcomes: outcomes.sort((a, b) => toneRank(a) - toneRank(b) || b.prob - a.prob),
     });
     steps.set(d.stepId, step);
   }
 
-  const keepSteps = () => Math.min(
-    ...graph.actionsByState[startId].filter((a) => !a.isRestart).map((a) =>
-      a.targets.reduce((sum, t, i) => sum + a.probs[i] * sol.stepV[t], 1)
-    )
-  );
+  const keepSteps = () =>
+    Math.min(
+      ...graph.actionsByState[startId]
+        .map((a, idx) => ({ a, idx }))
+        .filter(({ a }) => !a.isRestart)
+        .map(({ a, idx }) => a.targets.reduce((sum, t, i) => sum + a.probs[i] * valV[t], costOf ? costOf(startId, idx) : 1))
+    );
   const startSituationId = situationOf.get(startId) ?? situationOf.get(0) ?? null;
   const restartSituationId = situationOf.get(0) ?? null;
   const startStepId = startSituationId ? drafts.get(startSituationId)!.stepId : null;
@@ -859,6 +901,7 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = 
   }
 
   return {
+    mode: sol.mode,
     steps: [...steps.entries()]
       .sort(([idA, a], [idB, b]) => stepOrder(idA, a) - stepOrder(idB, b))
       .map(([id, s]) => {
@@ -878,7 +921,8 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = 
     bases,
     ...(runes.length > 0 ? { runes } : {}),
     baseRarity: ctx.profile.minRarity,
-    expectedSteps: sol.stepV[startId],
+    expectedSteps: sol.mode === 'steps' ? valV[startId] : 0,
+    expectedCost: sol.mode === 'cost' ? valV[startId] : 0,
     startSituationId,
     restartSituationId,
     magic: ctx.rareStart ? null : start,

@@ -4,6 +4,7 @@ import { resolveWeaponPool } from '../data/loader';
 import { AppError, errorDetail, type ErrorDetail } from '../errors';
 import type { CraftingGoal, ResolvedWeaponPool, SpawnWeightOverlay, WeaponDataset } from '../data/types';
 import { FORGET_AFTER, resolveGoalContext, type ResolvedGoalContext } from '../rules/transitionEngine';
+import { buildActionCostFn } from './actionCost';
 import { solveMdp, type SolverSolution } from './howardSolver';
 import { buildMdpGraph, type MdpGraph } from './mdpGraph';
 import { runConcreteMonteCarlo, type MonteCarloReport } from './monteCarlo';
@@ -17,6 +18,10 @@ export type WorkerRequest =
       dataset: WeaponDataset;
       goal: CraftingGoal;
       overlay: SpawnWeightOverlay;
+    }
+  | {
+      type: 'RESOLVE';
+      goal: CraftingGoal;
     }
   | {
       type: 'RUN_MC';
@@ -67,37 +72,78 @@ function refine(graph: MdpGraph, sol: SolverSolution, route: RouteMap) {
   if (hasFresh) post(own, refineSteps(graph, sol, { fresh: true, budgetMs: REFINE_BUDGET_MS / 2 }), true);
 }
 
+let lastDataset: WeaponDataset | null = null;
+let lastOverlay: SpawnWeightOverlay | null = null;
 let lastCtx: ResolvedGoalContext | null = null;
 let lastGraph: MdpGraph | null = null;
 let lastSol: SolverSolution | null = null;
+
+function essencesMatch(a: ResolvedGoalContext, b: ResolvedGoalContext): boolean {
+  if (a.targets.length !== b.targets.length) return false;
+  for (let i = 0; i < a.targets.length; i++) {
+    const ta = a.targets[i];
+    const tb = b.targets[i];
+    if (ta.essence?.name !== tb.essence?.name) return false;
+    if (ta.pool && tb.pool) {
+      if (ta.pool.symEssences.map((e) => e.name).join() !== tb.pool.symEssences.map((e) => e.name).join()) return false;
+      if (ta.pool.extraEssence?.name !== tb.pool.extraEssence?.name) return false;
+      if (ta.pool.extra2Essence?.name !== tb.pool.extra2Essence?.name) return false;
+    }
+  }
+  return true;
+}
+
+function solveAndPost(graph: MdpGraph, goal: CraftingGoal, warmPolicy?: Int32Array) {
+  const mode = goal.costModel?.mode ?? 'steps';
+  const costOf = buildActionCostFn(graph, goal.costModel);
+  const sol = solveMdp(graph, { restartPenalty: goal.restartPenalty, costOf, mode, warmPolicy });
+  const model = extractPolicyGraph(graph, sol, null);
+
+  lastCtx = graph.ctx;
+  lastGraph = graph;
+  lastSol = sol;
+
+  const route = extractRouteMap(graph, sol, graph.startId, costOf);
+  const response: WorkerResponse = { type: 'SOLVED', model, route };
+  self.postMessage(response);
+  try {
+    refine(graph, sol, route);
+  } catch {
+    const failed: WorkerResponse = { type: 'REFINED', own: null, fresh: null, done: true };
+    self.postMessage(failed);
+  }
+}
 
 self.onmessage = (event: MessageEvent<WorkerRequest>) => {
   const msg = event.data;
   try {
     if (msg.type === 'SOLVE') {
+      lastDataset = msg.dataset;
+      lastOverlay = msg.overlay;
       const pool = resolveWeaponPool(msg.dataset, msg.goal.baseId, msg.goal.ilvl, msg.overlay, msg.goal.runes);
       const graph = graphWithinCap(pool, msg.goal);
       if (!graph.isGoal.includes(1)) {
         throw new AppError({ code: graph.ctx.rareStart && !graph.ctx.canRestart ? 'noSafeRoute' : 'unreachable' });
       }
-      const sol = solveMdp(graph, { restartPenalty: msg.goal.restartPenalty });
-      // The low-weight-first baseline costs another linear solve and the UI never shows it.
-      const model = extractPolicyGraph(graph, sol, null);
+      solveAndPost(graph, msg.goal);
+      return;
+    }
 
-      lastCtx = graph.ctx;
-      lastGraph = graph;
-      lastSol = sol;
-
-      const route = extractRouteMap(graph, sol);
-      const response: WorkerResponse = { type: 'SOLVED', model, route };
-      self.postMessage(response);
-      try {
-        refine(graph, sol, route);
-      } catch {
-        // The route on screen stands on its own; only the sharper number is missing.
-        const failed: WorkerResponse = { type: 'REFINED', own: null, fresh: null, done: true };
-        self.postMessage(failed);
+    if (msg.type === 'RESOLVE') {
+      if (!lastDataset || !lastOverlay || !lastGraph || !lastSol || !lastCtx) {
+        throw new AppError({ code: 'notSolvedYet' });
       }
+      const pool = resolveWeaponPool(lastDataset, msg.goal.baseId, msg.goal.ilvl, lastOverlay, msg.goal.runes);
+      const nextCtx = resolveGoalContext(pool, msg.goal, lastCtx.forgetAfter);
+      // If a price edit changed which essence satisfies a target, rebuild the graph cleanly.
+      const reused = essencesMatch(lastCtx, nextCtx);
+      const graph = reused
+        ? ({ ...lastGraph, ctx: { ...lastCtx, goal: msg.goal } } as MdpGraph)
+        : graphWithinCap(pool, msg.goal);
+      if (!graph.isGoal.includes(1)) {
+        throw new AppError({ code: graph.ctx.rareStart && !graph.ctx.canRestart ? 'noSafeRoute' : 'unreachable' });
+      }
+      solveAndPost(graph, msg.goal, reused ? lastSol.policy : undefined);
       return;
     }
 

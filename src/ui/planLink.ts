@@ -10,6 +10,7 @@ import {
   type CraftingRuneId,
   type CurrencyTier,
   type MechanismId,
+  type OptimizeMode,
   type WeaponBase,
   type WeaponDataset,
 } from '../data/types';
@@ -39,6 +40,8 @@ export interface Plan {
   readonly rare?: RarePlan | null;
   /** Active Warping Runes socketed into the base item. */
   readonly runes?: readonly CraftingRuneId[];
+  /** Optimization objective ('steps' omitted in links to keep existing links unchanged). */
+  readonly mode?: OptimizeMode;
 }
 
 export const offSetOfPlan = (plan: { readonly mechs: Plan['mechs']; readonly disabled?: Plan['disabled'] }) =>
@@ -109,6 +112,7 @@ export function planToHash(plan: Plan, kinds: readonly AffixKind[]): string {
     q.set('rare', [...plan.rare.mods.map((x) => x.modId + SOURCE_CODE[x.source]), ...plan.rare.unread.map(() => UNREAD)].join(','));
   }
   if (plan.runes?.length) q.set('runes', plan.runes.join(','));
+  if (plan.mode === 'cost') q.set('mode', 'cost');
   return `#${q.toString().replace(/%2F/g, '/').replace(/%2C/g, ',').replace(/%3A/g, ':').replace(/%2B/g, '+')}`;
 }
 
@@ -234,6 +238,7 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
   }
   const { mechs, disabled } = normalizeOffSet(offSet);
   const orb = q.get('orb');
+  const mode: OptimizeMode = q.get('mode') === 'cost' ? 'cost' : 'steps';
   const lost = ids.length - picks.length + magicLost + rareLost;
   return {
     plan: {
@@ -246,6 +251,7 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
       magic,
       ...(rare ? { rare } : {}),
       ...(runeIds.length ? { runes: runeIds } : {}),
+      ...(mode === 'cost' ? { mode } : {}),
     },
     note: lost ? { code: 'affixesLost', count: lost } : null,
   };

@@ -41,7 +41,13 @@ describe('plan links', () => {
     };
     const hash = planToHash(plan, kinds);
     expect(hash).not.toContain('blue=');
+    expect(hash).not.toContain('mode=');
     expect(planFromHash(data, hash)).toEqual({ plan, note: null });
+
+    const costPlan: Plan = { ...plan, mode: 'cost' };
+    const costHash = planToHash(costPlan, kinds);
+    expect(costHash).toContain('mode=cost');
+    expect(planFromHash(data, costHash)).toEqual({ plan: costPlan, note: null });
   });
 
   it('round-trips individual disabled currencies and compact inverted essence groups', () => {
