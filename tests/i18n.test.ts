@@ -10,7 +10,7 @@ import { faqPathFor, pathFor, pickLocale, type Locale } from '../src/i18n/locale
 import { CURRENCY_ITEMS_BY_GROUP, CURRENCY_TOGGLES } from '../src/rules/mechanicsRegistry';
 import type { ResolvedGoalContext } from '../src/rules/transitionEngine';
 import { STEP_IDS, actionMaterials, extractRouteMap, type OutcomeText, type RouteMaterial, type RouteSlot } from '../src/solver/routeMap';
-import { clashWith, defaultMinReq, kindsFor, matchesSearch, toTarget, type AffixKind } from '../src/ui/affixes';
+import { clashWith, defaultMinReq, kindsFor, lineCount, matchesSearch, toTarget, type AffixKind } from '../src/ui/affixes';
 import { dataset, solveGoal } from './fixtures';
 
 const CJK = /[\p{Script=Han}\u3000-\u303f]/u;
@@ -304,6 +304,64 @@ describe('choosing a language', () => {
     expect(WORDS.en.m.dataSyncedOn('2026-12-22')).not.toMatch(CJK);
     expect(WORDS.en.m.dataSyncedOn('2026-12-22')).toContain('2026-12-22');
   });
+
+  it('names both blocked attributes for sym1_extra abyss junk on asymmetric Str/Dex gloves', () => {
+    const baseId = 'Metadata/Items/Armours/Gloves/FourGlovesStrDex4Endgame';
+    const kinds = kindsFor(dataset, baseId, 82);
+    const life = kinds.find((k) => !k.pool && k.groups.has('IncreasedLife'))!;
+    const attr = kinds.find((k) => k.pool?.id === 'any_attr')!;
+    const { graph, sol } = solveGoal({
+      id: 'gloves-sym1-extra',
+      title: '',
+      description: '',
+      baseId,
+      ilvl: 82,
+      targets: [
+        toTarget(life, 54),
+        toTarget(attr, { key: attr.key, minReq: 66, count: 1 }),
+        {
+          id: 'ailment',
+          label: 'Ailment',
+          side: 'S',
+          isDesecrated: true,
+          group: 'AilmentEffect',
+          modId: 'AbyssModGlovesUlamanSuffixAilmentMagnitude',
+          minReq: 65,
+        },
+      ],
+    });
+    const map = extractRouteMap(graph, sol);
+    expect(map.poolGroups?.[1]).toEqual({ sym: ['Strength'], extra: 'Dexterity', extra2: null });
+    const jamSlots = map.steps
+      .flatMap((s) => s.situations)
+      .flatMap((x) => x.board.suffixes)
+      .filter((s) => s.kind === 'abyssJunk' && s.poolJam);
+    expect(jamSlots.length).toBeGreaterThan(0);
+    const name = (locale: Locale) => (i: number, variant?: 'sym' | 'extra' | 'extra2') => {
+      if (i !== 1 || !variant) return i === 1 ? attr.label[locale] : life.label[locale];
+      const names = WORDS[locale].m.poolAttrShort;
+      if (variant === 'extra') return names.Dexterity;
+      if (variant === 'extra2') return '';
+      return names.Strength;
+    };
+    const zhTexts = jamSlots.map((s) => WORDS.zh.m.slot(s, name('zh'), String));
+    const enTexts = jamSlots.map((s) => WORDS.en.m.slot(s, name('en'), String));
+    expect(zhTexts.some((t) => t.includes('力量') && t.includes('敏捷'))).toBe(true);
+    expect(zhTexts.some((t) => t.includes('2 條力量'))).toBe(false);
+    expect(enTexts.some((t) => t.includes('Str') && t.includes('Dex'))).toBe(true);
+    expect(enTexts.some((t) => t.includes('2 Str'))).toBe(false);
+    const sym1ExtraOutcome = {
+      type: 'abyssMissed' as const,
+      blocks: null,
+      poolJam: { target: 1, kind: 'sym1_extra' as const },
+    };
+    const zhOut = WORDS.zh.m.outcome(sym1ExtraOutcome, name('zh'));
+    const enOut = WORDS.en.m.outcome(sym1ExtraOutcome, name('en'));
+    expect(zhOut).toContain('力量');
+    expect(zhOut).toContain('敏捷');
+    expect(enOut).toContain('Str');
+    expect(enOut).toContain('Dex');
+  });
 });
 
 it('leaves no Chinese wording outside the catalog and the game data', () => {
@@ -326,4 +384,15 @@ it('leaves no Chinese wording outside the catalog and the game data', () => {
     visit(source);
   }
   expect(found).toEqual([]);
+});
+
+it('counts the lines the game prints for one modifier', () => {
+  const base = dataset.bases.find((b) => b.name === 'Vagabond Armour')!;
+  const lines = Object.fromEntries(kindsOf(base.id).filter((k) => k.source === 'roll' && k.side === 'P').map((k) => [k.label.en, lineCount(k)]));
+  expect(lines).toMatchObject({
+    '+# to Armour, +# to Evasion Rating': 2,
+    '#% increased Armour and Evasion': 1,
+    '#% increased Armour and Evasion, +# to Armour, +# to Evasion Rating': 3,
+  });
+  expect(lines).not.toHaveProperty('+# to Armour');
 });

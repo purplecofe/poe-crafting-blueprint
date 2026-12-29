@@ -1,11 +1,12 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { getEssenceIconPath, getFallbackAssetUrl, getPrimaryAssetUrl } from '../data/assets';
+import { chaosMinReqForEle } from '../data/pools';
 import { requiredLevelOf, type AffixSide, type ResolvedMod, type WeaponBase } from '../data/types';
 import { useWords, type Messages } from '../i18n';
 import type { ModName, TargetName } from '../i18n/zh';
-import { getEssenceNameZh, type EssenceTier } from '../rules/mechanicsRegistry';
+import { getEssenceNameZh, poolEssenceName, type EssenceTier } from '../rules/mechanicsRegistry';
 import type { RouteOutcome, RouteSituation, RouteStep } from '../solver/routeMap';
-import { accepted, defaultMinReq, essenceFor, matchesSearch, rollChance, SOURCES_OF, type AffixKind, type ModSource, type Pick } from './affixes';
+import { accepted, defaultMinReq, essenceFor, lineCount, matchesSearch, rollChance, SOURCES_OF, type AffixKind, type ModSource, type Pick } from './affixes';
 
 export const pct = (p: number) => {
   const v = p * 100;
@@ -144,7 +145,7 @@ export function AffixPicker({ kinds, side, chosen, blocked, itemClass, disabledE
           return (
             <li key={k.key}>
               <button disabled={!!why} onClick={() => onAdd(k)} title={textOf(k.tiers[0])}>
-                <span className="nm">{k.label[locale]}</span>
+                <span className="nm">{k.label[locale]}{lineCount(k) > 1 && <small>{m.oneModifier(lineCount(k))}</small>}</span>
                 {why && <small>{why}</small>}
                 {!why && ess && <Img path={getEssenceIconPath(ess.name)} alt={m.canUseEssence(nameOf(essence(ess.name)))} />}
                 {!why && k.source === 'roll' && <em>{pct(chance)}</em>}
@@ -159,7 +160,7 @@ export function AffixPicker({ kinds, side, chosen, blocked, itemClass, disabledE
   );
 }
 
-export function Picked({ kind, pick, itemClass, held, follows, disabledEssenceTiers, onTier, onRemove }: {
+export function Picked({ kind, pick, itemClass, held, follows, pool, disabledEssenceTiers, onTier, onPick, onRemove }: {
   kind: AffixKind;
   pick: Pick;
   itemClass: string;
@@ -167,8 +168,15 @@ export function Picked({ kind, pick, itemClass, held, follows, disabledEssenceTi
   held: ResolvedMod | null;
   /** Whether it is a target because the item has it, so that taking it off the item is what removes it. */
   follows: boolean;
+  /** Extra state and controls for flexible suffix pools (`any_res` / `any_attr`). */
+  pool?: {
+    readonly maxCount: number;
+    readonly heldCount: number;
+    readonly chaosBlockedReason: string | null;
+  };
   disabledEssenceTiers?: ReadonlySet<EssenceTier>;
   onTier: (minReq: number) => void;
+  onPick?: (next: Pick) => void;
   onRemove: () => void;
 }) {
   const { locale, m, nameOf, textOf } = useWords();
@@ -178,12 +186,59 @@ export function Picked({ kind, pick, itemClass, held, follows, disabledEssenceTi
   const heldTier = held ? kind.tiers.findIndex((t) => t.id === held.id) + 1 : 0;
   const met = held !== null && held.requiredLevel >= pick.minReq;
   const ess = met ? null : essenceFor(kind, pick.minReq, itemClass, disabledEssenceTiers);
+  const count = pick.count ?? 1;
+  const chaosMin =
+    kind.pool?.extraGroup && pick.includeChaos && kind.pool.extraTiers.length > 0
+      ? chaosMinReqForEle(pick.minReq, kind.pool.extraTiers)
+      : null;
+  const chaosLowest = chaosMin !== null ? kind.pool!.extraTiers.find((t) => t.requiredLevel === chaosMin) ?? null : null;
+  const essText = ess
+    ? kind.pool?.id === 'any_res'
+      ? poolEssenceName(ess.tier, locale)
+      : m.essenceGuarantees(nameOf(essence(ess.name)))
+    : null;
   return (
     <div className="n picked">
       {!follows && <button className="x" onClick={onRemove} aria-label={m.remove(label)}>✕</button>}
-      <b>{label}</b>
+      <b>{label}{kind.pool ? ` ×${count}` : ''}</b>
       {held && (
         <span className={`role ${met ? 'hit' : 'blocker'}`}>{met ? m.onItem(heldTier) : m.onItemReplace(heldTier, ok.length)}</span>
+      )}
+      {kind.pool && pool && pool.heldCount > 0 && (
+        <span className={`role ${pool.heldCount >= count ? 'hit' : 'blocker'}`}>
+          {m.poolProgress(pool.heldCount, count)}
+          {pool.heldCount < count ? ` · ${m.poolNeedMore(count - pool.heldCount)}` : ''}
+        </span>
+      )}
+      {kind.pool && pool && onPick && (
+        <div className="tools">
+          <div className="tiers" role="group" aria-label={m.poolCount}>
+            {[1, 2, 3].map((n) => (
+              <button
+                key={n}
+                type="button"
+                className={count === n ? 'on' : ''}
+                aria-pressed={count === n}
+                disabled={n > pool.maxCount}
+                onClick={() => onPick({ ...pick, count: n })}
+              >
+                ×{n}
+              </button>
+            ))}
+          </div>
+          {kind.pool.extraGroup && kind.pool.extraTiers.length > 0 && (
+            <button
+              type="button"
+              className="chip"
+              aria-pressed={Boolean(pick.includeChaos)}
+              disabled={!pick.includeChaos && pool.chaosBlockedReason !== null}
+              title={pool.chaosBlockedReason ?? undefined}
+              onClick={() => onPick({ ...pick, includeChaos: !pick.includeChaos })}
+            >
+              {m.poolIncludeChaos}
+            </button>
+          )}
+        </div>
       )}
       <Tiers
         kind={kind}
@@ -193,7 +248,8 @@ export function Picked({ kind, pick, itemClass, held, follows, disabledEssenceTi
         onPick={(t) => onTier(t.requiredLevel)}
       />
       <span className="range">{ok.length > 1 ? m.atLeast(lowest) : lowest}</span>
-      {ess && <span className="ess"><Img path={getEssenceIconPath(ess.name)} />{m.essenceGuarantees(nameOf(essence(ess.name)))}</span>}
+      {chaosLowest && <span className="range">{m.poolChaosAlso(textOf(chaosLowest))}</span>}
+      {ess && essText && <span className="ess"><Img path={getEssenceIconPath(ess.name)} />{essText}</span>}
     </div>
   );
 }
@@ -247,6 +303,7 @@ export function HeldAffixPicker({ kinds, side, title, targets, blocked, onPick, 
                 <li key={k.key}>
                   <button disabled={!!why} onClick={() => onPick(k)} title={textOf(k.tiers[0])}>
                     {k.label[locale]}
+                    {lineCount(k) > 1 && <small>{m.oneModifier(lineCount(k))}</small>}
                     {(why || k.source !== 'roll') && <small>{why ?? m.sources[k.source]}</small>}
                   </button>
                 </li>

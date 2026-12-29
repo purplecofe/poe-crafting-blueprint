@@ -20,7 +20,8 @@ describe('plan links', () => {
         // Only a target while the Rare item has it; see the Rare links below.
         if (isHeldOnly(kind)) continue;
         for (const minReq of new Set(kind.tiers.map((m) => m.requiredLevel))) {
-          const plan: Plan = { ...DEFAULT_PLAN, base, picks: [{ key: kind.key, minReq }] };
+          const pick = kind.pool ? { key: kind.key, minReq, count: 1 } : { key: kind.key, minReq };
+          const plan: Plan = { ...DEFAULT_PLAN, base, picks: [pick] };
           expect(planFromHash(data, planToHash(plan, kinds)), `${itemClass} ${kind.key}`).toEqual({ plan, note: null });
         }
       }
@@ -258,6 +259,31 @@ describe('plan links', () => {
     expect(plan.ilvl).toBe(82);
     expect(plan.orbTier).toBe('perfect');
     expect(note).toEqual({ code: 'affixesLost', count: 2 });
+  });
+
+  it('round-trips flexible pool picks and drops clashing member affixes', () => {
+    const base = data.bases.find((b) => b.id === 'Metadata/Items/Armours/BodyArmours/FourBodyDex10Endgame')!;
+    const kinds = kindsOf(base.id, 82);
+    const anyRes = kinds.find((k) => k.pool?.id === 'any_res')!;
+    const fire = kinds.find((k) => k.groups.has('FireResistance') && !k.pool)!;
+    const chaos = kinds.find((k) => k.groups.has('ChaosResistance') && !k.pool)!;
+    const elePlan: Plan = { ...DEFAULT_PLAN, base, picks: [{ key: anyRes.key, minReq: 71, count: 2 }] };
+    expect(planToHash(elePlan, kinds)).toContain('mods=pool:res:2:FireResist7');
+    expect(planFromHash(data, planToHash(elePlan, kinds))).toEqual({ plan: elePlan, note: null });
+
+    const chaosPlan: Plan = { ...DEFAULT_PLAN, base, picks: [{ key: anyRes.key, minReq: 60, count: 2, includeChaos: true }] };
+    expect(planToHash(chaosPlan, kinds)).toContain('mods=pool:resc:2:FireResist6');
+    expect(planFromHash(data, planToHash(chaosPlan, kinds))).toEqual({ plan: chaosPlan, note: null });
+
+    // Coexistence with Fire or Chaos (when includeChaos is on) is rejected.
+    expect(planFromHash(data, `${planToHash(chaosPlan, kinds)},${fire.tiers[0].id}`).note).toEqual({ code: 'affixesLost', count: 1 });
+    expect(planFromHash(data, `${planToHash(chaosPlan, kinds)},${chaos.tiers[0].id}`).note).toEqual({ code: 'affixesLost', count: 1 });
+    // Chaos alone IS allowed when includeChaos is off.
+    const co = planFromHash(data, `${planToHash(elePlan, kinds)},${chaos.tiers[0].id}`);
+    expect(co.note).toBeNull();
+    expect(co.plan.picks).toHaveLength(2);
+    // Count above suffix limit (3) is dropped.
+    expect(planFromHash(data, `#base=Items/Armours/BodyArmours/FourBodyDex10Endgame&ilvl=82&mods=pool:res:3:FireResist7,EvasionGrantsDeflection5`).note).toEqual({ code: 'affixesLost', count: 1 });
   });
 
   it('starts empty without a usable base', () => {

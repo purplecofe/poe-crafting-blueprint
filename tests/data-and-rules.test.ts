@@ -12,6 +12,7 @@ import {
 } from '../src/data/weightOverlay';
 import { describeAction, findEssenceForMods } from '../src/rules/mechanicsRegistry';
 import { classifyMagicMod, enumerateActionsC, getStateCountsC, resolveGoalContext, startStateC } from '../src/rules/transitionEngine';
+import { availablePoolSlots, canKeep, clashEntriesFor, clashWith, kindsFor, toTarget } from '../src/ui/affixes';
 
 describe('Layer A: RePoE weapon dataset & pluggable weight overlay', () => {
   it('loads released non-unique PoE2 weapon bases and includes desecrated mods', () => {
@@ -1241,5 +1242,101 @@ describe('Omen of Greater Exaltation (B3) and per-currency toggles', () => {
     // Turning off one Lich omen or one Forgemark leaves the others alone.
     expect(has(actionsOf(['omen_liege'], 2), 'DESECRATE_SINISTRAL_LICH')).toBe(true);
     expect(has(actionsOf(['sovereign_iron'], 2), 'FORGEMARK_S_GREATER')).toBe(true);
+  });
+
+  it('every offered flexible pool tier resolves across item classes and item levels', () => {
+    const seen = new Set<string>();
+    const ilvls = [12, 13, 24, 25, 37, 48, 60, 71, 75, 82, 86];
+    for (const base of dataset.bases) {
+      const arch = base.defenceArchetype ?? '';
+      if (seen.has(`${base.itemClass}|${arch}`)) continue;
+      seen.add(`${base.itemClass}|${arch}`);
+      for (const ilvl of ilvls) {
+        const pool = resolveWeaponPool(dataset, base.id, ilvl, DEFAULT_COMMUNITY_OVERLAY);
+        const kinds = kindsFor(dataset, base.id, ilvl);
+        for (const kind of kinds) {
+          if (!kind.pool) continue;
+          expect(kind.tiers.length, `${base.id} ilvl=${ilvl} ${kind.key}`).toBeGreaterThan(0);
+          for (const t of kind.tiers) {
+            const target = toTarget(kind, { key: kind.key, minReq: t.requiredLevel, count: 1 });
+            expect(
+              () => resolveGoalContext(pool, {
+                id: 'pool-tier-check',
+                title: '',
+                description: '',
+                baseId: base.id,
+                ilvl,
+                targets: [target],
+                enabledMechanisms: ALL_MECHANISMS_ENABLED,
+                restartPenalty: 0,
+              }),
+              `${base.itemClass}(${arch}) ${base.id} ilvl=${ilvl} ${kind.key} minReq=${t.requiredLevel}`
+            ).not.toThrow();
+            if (kind.pool.extraGroup && kind.pool.extraTiers.length > 0) {
+              const targetChaos = toTarget(kind, { key: kind.key, minReq: t.requiredLevel, count: 1, includeChaos: true });
+              expect(
+                () => resolveGoalContext(pool, {
+                  id: 'pool-tier-check-chaos',
+                  title: '',
+                  description: '',
+                  baseId: base.id,
+                  ilvl,
+                  targets: [targetChaos],
+                  enabledMechanisms: ALL_MECHANISMS_ENABLED,
+                  restartPenalty: 0,
+                }),
+                `${base.itemClass}(${arch}) ${base.id} ilvl=${ilvl} ${kind.key}+chaos minReq=${t.requiredLevel}`
+              ).not.toThrow();
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it('absorbs auto-kept Magic modifiers into flexible pools regardless of selection order', () => {
+    const coatId = 'Metadata/Items/Armours/BodyArmours/FourBodyDex10Endgame';
+    const coatProfile = getItemProfile('Body Armour');
+    const coatKinds = kindsFor(dataset, coatId, 82);
+    const anyRes = coatKinds.find((k) => k.pool?.id === 'any_res')!;
+    const fire = coatKinds.find((k) => !k.pool && k.groups.has('FireResistance'))!;
+    const chaos = coatKinds.find((k) => !k.pool && k.groups.has('ChaosResistance'))!;
+    const dex = coatKinds.find((k) => !k.pool && k.groups.has('Dexterity'))!;
+
+    const autoFire = { kind: fire, pick: { key: fire.key, minReq: 71 }, held: fire.tiers[0] };
+    const autoChaos = { kind: chaos, pick: { key: chaos.key, minReq: 68 }, held: chaos.tiers[0] };
+
+    // Order A: Magic FireResist held first -> auto-kept Fire does not block adding Any Resistance.
+    expect(clashWith(anyRes, clashEntriesFor(anyRes, [autoFire], []), coatProfile, 1)).toBeNull();
+    // Order B: Any Resistance picked first -> auto-kept Fire is dropped by canKeep.
+    const poolResEntry = { kind: anyRes, pick: { key: anyRes.key, minReq: 60, count: 2 } };
+    expect(canKeep({ kind: fire, mod: fire.tiers[0] }, [poolResEntry], coatProfile)).toBe(false);
+    // Same for Magic Strength -> Any Attribute (on an Amulet that rolls all three attributes).
+    const amuletProfile = getItemProfile('Amulet');
+    const amuletKinds = kindsFor(dataset, 'Metadata/Items/Amulets/FourAmulet8', 82);
+    const anyAttr = amuletKinds.find((k) => k.pool?.id === 'any_attr')!;
+    const str = amuletKinds.find((k) => !k.pool && k.groups.has('Strength'))!;
+    const autoStr = { kind: str, pick: { key: str.key, minReq: 66 }, held: str.tiers[0] };
+    expect(clashWith(anyAttr, clashEntriesFor(anyAttr, [autoStr], []), amuletProfile, 1)).toBeNull();
+    // Auto-kept Chaos does not block expanding Any Resistance with includeChaos.
+    const resWithChaosPick = { key: anyRes.key, minReq: 60, count: 2, includeChaos: true };
+    const chosenWithAutoChaos = [autoChaos, { kind: anyRes, pick: { key: anyRes.key, minReq: 60, count: 2 } }];
+    const pickedOnlyPool = [{ kind: anyRes, pick: { key: anyRes.key, minReq: 60, count: 2 } }];
+    expect(clashWith(anyRes, clashEntriesFor(anyRes, [autoChaos], [], resWithChaosPick), coatProfile, 1, resWithChaosPick)).toBeNull();
+    expect(availablePoolSlots(anyRes, resWithChaosPick, chosenWithAutoChaos, pickedOnlyPool, coatProfile.rareLimits.S)).toBe(3);
+    // Full suffix side with auto-kept Fire still frees Fire's slot when picking Any Resistance.
+    const defl = coatKinds.find((k) => !k.pool && k.groups.has('EvasionAppliesToDeflection'))!;
+    const explicit1 = { kind: defl, pick: { key: defl.key, minReq: 66 } };
+    const explicit2 = { kind: dex, pick: { key: dex.key, minReq: 66 } };
+    const chosenFull = [autoFire, explicit1, explicit2];
+    const pickedTwo = [explicit1, explicit2];
+    expect(clashWith(anyRes, clashEntriesFor(anyRes, chosenFull, pickedTwo), coatProfile, 1)).toBeNull();
+    expect(availablePoolSlots(anyRes, { key: anyRes.key, minReq: 60, count: 1 }, chosenFull, pickedTwo, coatProfile.rareLimits.S)).toBe(1);
+    // Explicit Fire in `picked` STILL blocks Any Resistance with sameGroup.
+    const explicitFire = { kind: fire, pick: { key: fire.key, minReq: 71 } };
+    expect(clashWith(anyRes, clashEntriesFor(anyRes, [explicitFire], [explicitFire]), coatProfile, 1)).toEqual({
+      code: 'sameGroup',
+      other: fire,
+    });
   });
 });

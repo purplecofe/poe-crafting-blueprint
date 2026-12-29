@@ -1,10 +1,12 @@
 import type { AffixSide, CurrencyTier, DefenceArchetype, MacroCategory } from '../data/types';
 import type { ErrorDetail } from '../errors';
 import type { CurrencyGroupId, EssenceTier } from '../rules/mechanicsRegistry';
-import type { LowJunk, OutcomeText, RouteSlot, StepId } from '../solver/routeMap';
+import type { LowJunk, OutcomeText, RouteSlot, StepId, TargetRef } from '../solver/routeMap';
 import type { AffixSource, ModSource } from '../ui/affixes';
 import type { Messages } from './index';
 import { faq, type Method, type ModName, type TargetName } from './zh';
+
+const refName = (ref: TargetRef, name: TargetName) => (typeof ref === 'number' ? name(ref) : name(ref.target, ref.variant));
 
 const SIDE: Readonly<Record<AffixSide, string>> = { P: 'prefix', S: 'suffix' };
 const and = new Intl.ListFormat('en', { type: 'conjunction' });
@@ -52,9 +54,10 @@ const steps: Readonly<Record<StepId, readonly [name: string, why: string]>> = {
 };
 
 function outcome(o: OutcomeText, name: TargetName): string {
-  const names = (targets: readonly number[]) => and.format(targets.map((t) => `{${name(t)}}`));
+  const names = (targets: readonly TargetRef[]) => and.format(targets.map((t) => `{${refName(t, name)}}`));
   switch (o.type) {
     case 'lockedBlocker': return 'Locked a modifier that keeps a target out';
+    case 'lockedPoolBlocker': return `Locked a related modifier blocking ${names([o.target])}`;
     case 'lockedTarget': return `Locked ${names([o.target])}`;
     case 'lockedJunk': return `Locked a junk ${SIDE[o.side]}`;
     case 'gainedAndLost': return `Hit ${names(o.gained)}, but lost ${names(o.lost)}`;
@@ -68,6 +71,16 @@ function outcome(o: OutcomeText, name: TargetName): string {
     case 'unblocked': return `Removed the modifier blocking ${names(o.targets)}`;
     case 'lost': return `Lost ${names(o.lost)}${o.added ? ` and rolled a junk ${SIDE[o.added]}` : ''}`;
     case 'abyssMissed':
+      if (o.poolJam) {
+        if (o.poolJam.kind === 'extra') return `Missed, and the junk you have to take blocks {${name(o.poolJam.target, 'extra')}}`;
+        if (o.poolJam.kind === 'extra2') return `Missed, and the junk you have to take blocks {${name(o.poolJam.target, 'extra2')}}`;
+        if (o.poolJam.kind === 'sym1_extra') {
+          return `Missed, and the junk you have to take blocks {${name(o.poolJam.target, 'sym')}} and {${name(o.poolJam.target, 'extra')}}`;
+        }
+        return o.poolJam.kind === 'sym2'
+          ? `Missed, and the junk you have to take blocks 2 {${name(o.poolJam.target, 'sym')}}`
+          : `Missed, and the junk you have to take blocks {${name(o.poolJam.target, 'sym')}}`;
+      }
       return o.blocks === null
         ? 'Missed, so you have to take a junk desecrated modifier'
         : `Missed, and the junk you have to take blocks ${names([o.blocks])}`;
@@ -83,15 +96,27 @@ function outcome(o: OutcomeText, name: TargetName): string {
 
 function slot(s: RouteSlot, name: TargetName, modName: ModName): string {
   switch (s.kind) {
-    case 'hit':
-    case 'locked': return name(s.target);
-    case 'blocker': return `Blocks ${name(s.target)}`;
+    case 'hit': return s.desecrated ? `${name(s.target, s.variant)} (Desecrated)` : name(s.target, s.variant);
+    case 'locked': return name(s.target, s.variant);
+    case 'blocker':
+    case 'lockedBlocker': return `Blocks ${name(s.target, s.variant)}`;
     case 'junk':
     case 'lockedJunk': return `Junk ${SIDE[s.side]}`;
     case 'empty': return `Open ${SIDE[s.side]}`;
     case 'ownJunk':
     case 'lockedOwnJunk': return modName(s.modId);
-    case 'abyssJunk': return s.blocks === null ? 'Desecrated junk' : `Desecrated junk, blocks ${name(s.blocks)}`;
+    case 'abyssJunk':
+      if (s.poolJam) {
+        if (s.poolJam.kind === 'extra') return `Desecrated junk, blocks ${name(s.poolJam.target, 'extra')}`;
+        if (s.poolJam.kind === 'extra2') return `Desecrated junk, blocks ${name(s.poolJam.target, 'extra2')}`;
+        if (s.poolJam.kind === 'sym1_extra') {
+          return `Desecrated junk, blocks ${name(s.poolJam.target, 'sym')} and ${name(s.poolJam.target, 'extra')}`;
+        }
+        return s.poolJam.kind === 'sym2'
+          ? `Desecrated junk, blocks 2 ${name(s.poolJam.target, 'sym')}`
+          : `Desecrated junk, blocks ${name(s.poolJam.target, 'sym')}`;
+      }
+      return s.blocks === null ? 'Desecrated junk' : `Desecrated junk, blocks ${name(s.blocks)}`;
   }
 }
 
@@ -254,6 +279,25 @@ export const en: Messages = {
   remove: (affix) => `Remove ${affix}`,
   lowestTier: 'Lowest tier to accept',
   atLeast: (affix) => `At least ${affix}`,
+  oneModifier: (lines) => `One modifier, shown on ${lines} lines in game`,
+  poolCount: 'Count',
+  poolIncludeChaos: 'Include Chaos',
+  poolProgress: (have, need) => `${have} / ${need} on item`,
+  poolNeedMore: (n) => `${n} more`,
+  poolChaosAlso: (text) => `Chaos min: ${text}`,
+  poolEleName: 'Elemental Resistance',
+  poolChaosName: 'Chaos Resistance',
+  poolGroupName: {
+    FireResistance: 'Fire Res',
+    ColdResistance: 'Cold Res',
+    LightningResistance: 'Lightning Res',
+    ChaosResistance: 'Chaos Res',
+    Strength: 'Str',
+    Dexterity: 'Dex',
+    Intelligence: 'Int',
+  },
+  poolAttrShort: { Strength: 'Str', Dexterity: 'Dex', Intelligence: 'Int' },
+  poolAttrName: 'Attribute',
   sideFull: (side) => `No open ${SIDE[side]}`,
   sameGroup: (other) => `Cannot be combined with ${other}`,
   oneAbyss: 'Only one desecrated modifier per item',
@@ -305,6 +349,7 @@ export const en: Messages = {
   askHeldMod: (side) => `Which ${SIDE[side]} does it have?`,
   startFrom: 'Starting item',
   startFresh: (baseRarity) => (baseRarity === 1 ? 'Magic' : 'Normal or Magic'),
+  haveRare: 'Have a Rare item? Choose "Rare" first.',
   heldHintRare: 'Fill in every modifier on this Rare item, then tick the ones to keep.',
   rareOnlyBase: 'This base is always Rare. A ruined one cannot be replaced, so only routes that cannot ruin it are shown.',
   askHeldRare: (side) => `Which ${SIDE[side]} does this Rare item have?`,
@@ -427,6 +472,11 @@ export const en: Messages = {
           'Yes. Paste it, or pick its base and choose "Rare", then fill in every modifier and mark which is fractured, desecrated or crafted. Tick the ones to keep (none are ticked at first) and pick what to add.',
           'The planner compares working on it with starting over from a fresh base, and says so when the item is not worth keeping. Some bases are always Rare. A ruined one cannot be replaced, so only routes that cannot ruin it are shown.',
           'An estimate shows first, then a simulation sharpens the count, usually within a few seconds to a minute.'
+        ),
+        lines: faq(
+          'Why can I not find "+# to Armour" and "+# to Evasion Rating" separately?',
+          'One modifier can show as several lines in game. On a base with both Armour and Evasion, the two are a single prefix, listed as "+# to Armour, +# to Evasion Rating". The list says so under every modifier like this.',
+          'To see which lines belong together on your own item, copy it with Ctrl+Alt+C: each modifier gets its own header.'
         ),
         limits: faq(
           'What if I do not want to use some currency?',
@@ -551,7 +601,7 @@ export const en: Messages = {
         },
         manyTargets: {
           what: 'Items with many targets',
-          why: 'Everything runs in your browser, and it stops at 80,000 item states.',
+          why: 'Everything runs in your browser, and it stops at 150,000 item states.',
           instead: 'Remove one or two targets and try again.',
         },
       },
