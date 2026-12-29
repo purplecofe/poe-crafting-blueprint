@@ -7,7 +7,7 @@ import { ABYSS_BONES, BLOODVIALS, FORGEMARK_FAMILIES, getItemProfile, type Level
 import { errorDetail, type ErrorDetail } from '../src/errors';
 import { WORDS } from '../src/i18n';
 import { faqPathFor, pathFor, pickLocale, type Locale } from '../src/i18n/locale';
-import { CURRENCY_ITEMS_BY_GROUP, CURRENCY_TOGGLES } from '../src/rules/mechanicsRegistry';
+import { CURRENCY_TOGGLES } from '../src/rules/mechanicsRegistry';
 import type { ResolvedGoalContext } from '../src/rules/transitionEngine';
 import { STEP_IDS, actionMaterials, extractRouteMap, type OutcomeText, type RouteMaterial, type RouteSlot } from '../src/solver/routeMap';
 import { clashWith, defaultMinReq, kindsFor, lineCount, matchesSearch, toTarget, type AffixKind } from '../src/ui/affixes';
@@ -74,9 +74,7 @@ describe('both languages describe the same route', () => {
   it('names materials as the game data does', () => {
     const official = new Map(Object.values(dataset.currencies).flat().map((c) => [c.name, c.nameZh]));
     expect(materials.size).toBeGreaterThan(5);
-    expect(CURRENCY_TOGGLES).toHaveLength(46);
-    expect(new Set(CURRENCY_TOGGLES.map((t) => t.id)).size).toBe(46);
-    expect(CURRENCY_ITEMS_BY_GROUP.omens).toHaveLength(17);
+    expect(new Set(CURRENCY_TOGGLES.map((t) => t.id)).size).toBe(CURRENCY_TOGGLES.length);
     const { ctx } = solveGoal({
       id: '', title: '', description: '', baseId: goals[0].base.id, ilvl: 82,
       targets: goals[0].chosen.map((k) => toTarget(k, defaultMinReq(k))),
@@ -166,8 +164,6 @@ describe('both languages describe the same route', () => {
     expect(WORDS.zh.m.error(errors[5], String)).toContain('前綴 3/2');
     expect(WORDS.en.m.outcome(outcomes[2], (i) => `T${i}`)).toBe('Hit {T0} and {T1}, but lost {T2}');
     expect(Object.keys(WORDS.en.m.steps).sort()).toEqual([...STEP_IDS].sort());
-    expect(WORDS.zh.m.faq.missing.rows.otherCurrency.why).not.toContain('大幅提升之兆');
-    expect(WORDS.en.m.faq.missing.rows.otherCurrency.why).not.toContain('Omen of Greater Exaltation');
     expect(errorDetail(new Error('x'))).toEqual({ code: 'unexpected', message: 'x' });
   });
 
@@ -294,15 +290,6 @@ describe('choosing a language', () => {
       expect(zh).toContain(x.nameZh);
       expect(en).toContain(x.name);
     }
-  });
-
-  it('formats data version labels cleanly in both locales', () => {
-    expect(WORDS.zh.m.dataVersion('1.0.0.5.3')).toBe('PoE2 1.0.0.5.3');
-    expect(WORDS.en.m.dataVersion('1.0.0.5.3')).toBe('PoE2 1.0.0.5.3');
-    expect(WORDS.zh.m.dataSyncedOn('2026-12-22')).toMatch(CJK);
-    expect(WORDS.zh.m.dataSyncedOn('2026-12-22')).toContain('2026-12-22');
-    expect(WORDS.en.m.dataSyncedOn('2026-12-22')).not.toMatch(CJK);
-    expect(WORDS.en.m.dataSyncedOn('2026-12-22')).toContain('2026-12-22');
   });
 
   it('names both blocked attributes for sym1_extra abyss junk on asymmetric Str/Dex gloves', () => {

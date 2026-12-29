@@ -132,7 +132,7 @@ export type MagicModClass =
   | { readonly kind: 'target' | 'blocker'; readonly targetIdx: number }
   | { readonly kind: 'low' | 'high' };
 
-export function classifyMagicMod(
+function classifyMagicMod(
   ctx: Pick<ResolvedGoalContext, 'targets' | 'blockerSide' | 'blockerIsLow' | 'whittleRefReq' | 'trackLow'>,
   mod: ResolvedMod
 ): MagicModClass {

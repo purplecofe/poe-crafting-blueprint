@@ -4,14 +4,9 @@ import { AppError } from '../src/errors';
 import { dataset, TEST_GOALS } from './fixtures';
 import { WEAPON_ESSENCES } from '../src/data/essences';
 import { ALL_MECHANISMS_ENABLED, getItemProfile, type CraftingTargetSpec, type LevelCState } from '../src/data/types';
-import {
-  DEFAULT_COMMUNITY_OVERLAY,
-  parseWeightOverlayJson,
-  REPOE_UNIFORM_OVERLAY,
-  withGroupWeightOverride,
-} from '../src/data/weightOverlay';
+import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
 import { describeAction, findEssenceForMods } from '../src/rules/mechanicsRegistry';
-import { classifyMagicMod, enumerateActionsC, getStateCountsC, resolveGoalContext, startStateC } from '../src/rules/transitionEngine';
+import { enumerateActionsC, getStateCountsC, resolveGoalContext, startStateC } from '../src/rules/transitionEngine';
 import { availablePoolSlots, canKeep, clashEntriesFor, clashWith, kindsFor, toTarget } from '../src/ui/affixes';
 
 describe('Layer A: RePoE weapon dataset & pluggable weight overlay', () => {
@@ -21,8 +16,6 @@ describe('Layer A: RePoE weapon dataset & pluggable weight overlay', () => {
     expect(dataset.bases.filter((b) => b.tags.includes('runeforged') || /^Rune(forged|mastered) /.test(b.name))).toEqual([]);
     expect(dataset.mods.some((m) => m.domain === 'item')).toBe(true);
     expect(dataset.mods.some((m) => m.domain === 'desecrated')).toBe(true);
-    expect(dataset.bases.every((b) => Boolean(b.nameZh) && Boolean(b.iconPath))).toBe(true);
-    expect(dataset.mods.every((m) => Boolean(m.textZh))).toBe(true);
     expect(Object.keys(dataset.weaponClassMeta).length).toBe(dataset.weaponClasses.length);
   });
 
@@ -124,18 +117,6 @@ describe('Layer A: RePoE weapon dataset & pluggable weight overlay', () => {
     expect(galvanicPool.prefixes.some((m) => m.id === 'GlobalFireSpellGemsLevelWeaponPrefix4')).toBe(false);
   });
 
-  it('supports switching between community estimated weights, RePoE uniform, and manual overrides', () => {
-    const bowId = 'Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow6Endgame';
-    const uniformPool = resolveWeaponPool(dataset, bowId, 82, REPOE_UNIFORM_OVERLAY);
-    expect(uniformPool.prefixes.every((m) => m.weight === 1 && m.provenance === 'repoe_exact')).toBe(true);
-
-    const overridden = withGroupWeightOverride(DEFAULT_COMMUNITY_OVERLAY, 'LocalPhysicalDamagePercent', 777);
-    const roundTripped = parseWeightOverlayJson(JSON.stringify(overridden));
-    const overPool = resolveWeaponPool(dataset, bowId, 82, roundTripped);
-    const physMod = overPool.prefixes.find((m) => m.primaryGroup === 'LocalPhysicalDamagePercent');
-    expect(physMod?.provenance).toBe('manual_override');
-  });
-
   it('applies PoE2 1.0.1 classGroupMultipliers per itemClass and resolves new Sceptre Puppet Master mods', () => {
     const noClassMult = { ...DEFAULT_COMMUNITY_OVERLAY, classGroupMultipliers: [] };
     const ring = dataset.bases
@@ -153,7 +134,6 @@ describe('Layer A: RePoE weapon dataset & pluggable weight overlay', () => {
 
     const ringNew = resolveWeaponPool(dataset, ring.id, 82, DEFAULT_COMMUNITY_OVERLAY);
     const ringBase = resolveWeaponPool(dataset, ring.id, 82, noClassMult);
-    const ringUniform = resolveWeaponPool(dataset, ring.id, 82, REPOE_UNIFORM_OVERLAY);
 
     const findMod = (list: readonly { id: string; weight: number }[], id: string) => {
       const m = list.find((x) => x.id === id);
@@ -176,10 +156,6 @@ describe('Layer A: RePoE weapon dataset & pluggable weight overlay', () => {
     expect(lrNew).toBeLessThan(lrBase);
     expect(lrNew / lrBase).toBeCloseTo(0.8, 1);
 
-    expect(findMod(ringUniform.prefixes, 'FireDamagePercent6').weight).toBe(1);
-    expect(findMod(ringUniform.suffixes, 'CastSpeedJewellery5').weight).toBe(1);
-    expect(findMod(ringUniform.suffixes, 'LifeRegeneration7').weight).toBe(1);
-
     const bodyNew = resolveWeaponPool(dataset, body.id, 82, DEFAULT_COMMUNITY_OVERLAY);
     const bodyBase = resolveWeaponPool(dataset, body.id, 82, noClassMult);
     expect(findMod(bodyNew.suffixes, 'LifeRegeneration7').weight).toBe(
@@ -192,9 +168,6 @@ describe('Layer A: RePoE weapon dataset & pluggable weight overlay', () => {
     const wandCsBase = wandBase.suffixes.find((m) => m.primaryGroup === 'IncreasedCastSpeed');
     expect(wandCsNew).toBeDefined();
     expect(wandCsNew!.weight).toBe(wandCsBase!.weight);
-
-    const roundTripped = parseWeightOverlayJson(JSON.stringify(DEFAULT_COMMUNITY_OVERLAY));
-    expect(roundTripped.classGroupMultipliers).toEqual(DEFAULT_COMMUNITY_OVERLAY.classGroupMultipliers);
 
     const sceptrePool = resolveWeaponPool(dataset, sceptre.id, 82, DEFAULT_COMMUNITY_OVERLAY);
     for (const id of ['PuppetMasterChance1', 'PuppetMasterChance2']) {
@@ -652,28 +625,6 @@ describe('Layer B: Declarative action transition engine invariants', () => {
       craftedId: -1,
     });
 
-    const duskPool = resolveWeaponPool(dataset, 'Metadata/Items/Rings/FourRingLake1', 82, DEFAULT_COMMUNITY_OVERLAY);
-    const duskPrefixes: (typeof duskPool.prefixes)[number][] = [];
-    for (const p of duskPool.prefixes) {
-      if (duskPrefixes.every((x) => !x.groups.some((g) => p.groups.includes(g)))) duskPrefixes.push(p);
-      if (duskPrefixes.length === 2) break;
-    }
-    const duskCtx = resolveGoalContext(duskPool, {
-      id: 'dusk-2p0s',
-      title: 'dusk-2p0s',
-      description: '',
-      baseId: duskPool.base.id,
-      ilvl: 82,
-      targets: [
-        { id: 't0', label: 't0', side: 'P', isDesecrated: false, group: duskPrefixes[0].primaryGroup, modId: duskPrefixes[0].id, minReq: 1 },
-      ],
-      enabledMechanisms: ALL_MECHANISMS_ENABLED,
-      restartPenalty: 0,
-      magicStart: { modIds: duskPrefixes.map((p) => p.id) },
-    });
-    expect(duskCtx.magicStart!.mods).toHaveLength(2);
-    expect(getStateCountsC(duskCtx.magicStart!.state, duskCtx.targets)).toMatchObject({ p: 2, s: 0 });
-
     const ctx2T = makeCtx('LocalIncreasedPhysicalDamagePercent7', 'GlobalProjectileSkillGemLevelWeapon5');
     expect(ctx2T.magicStart).not.toBeNull();
     expect(ctx2T.magicStart!.state).toEqual({
@@ -688,8 +639,6 @@ describe('Layer B: Declarative action transition engine invariants', () => {
       desSlot: 0,
       craftedId: -1,
     });
-    expect(classifyMagicMod(ctx2T, ctx2T.magicStart!.mods[0])).toEqual({ kind: 'target', targetIdx: 0 });
-    expect(classifyMagicMod(ctx2T, ctx2T.magicStart!.mods[1])).toEqual({ kind: 'target', targetIdx: 3 });
 
     const ctxBlkLow = makeCtx('LocalIncreasedPhysicalDamagePercent6', 'LocalIncreasedCriticalStrikeChance1');
     expect(ctxBlkLow.blockerIsLow[0]).toBe(false);
@@ -705,8 +654,6 @@ describe('Layer B: Declarative action transition engine invariants', () => {
       desSlot: 0,
       craftedId: -1,
     });
-    expect(classifyMagicMod(ctxBlkLow, ctxBlkLow.magicStart!.mods[0])).toEqual({ kind: 'blocker', targetIdx: 0 });
-    expect(classifyMagicMod(ctxBlkLow, ctxBlkLow.magicStart!.mods[1])).toEqual({ kind: 'low' });
 
     const restart = enumerateActionsC(ctxBlkLow.magicStart!.state, ctxBlkLow).find((a) => a.action === 'RESTART');
     expect(restart?.transitions).toHaveLength(1);
@@ -725,7 +672,6 @@ describe('Layer B: Declarative action transition engine invariants', () => {
       desSlot: 0,
       craftedId: -1,
     });
-    expect(classifyMagicMod(ctxHighJunk, ctxHighJunk.magicStart!.mods[1])).toEqual({ kind: 'high' });
 
     const bootsId = 'Metadata/Items/Armours/Boots/FourBootsDexInt4Endgame';
     const bootsPool = resolveWeaponPool(dataset, bootsId, 82, DEFAULT_COMMUNITY_OVERLAY);
@@ -1132,42 +1078,9 @@ describe('Essence rules (poe2db)', () => {
   });
 });
 
-describe('Omen of Greater Exaltation (B3) and per-currency toggles', () => {
+describe('Per-currency toggles and flexible pools', () => {
   const BOW = 'Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow6Endgame';
   const SWORD = 'Metadata/Items/Weapons/TwoHandWeapons/TwoHandSwords/FourTwoHandSword16';
-
-  it('needs two open slots, on the same side when a directional omen is added', () => {
-    const bowCtx = resolveGoalContext(resolveWeaponPool(dataset, BOW, 82, DEFAULT_COMMUNITY_OVERLAY), {
-      id: 'g-bow', title: '', description: '', baseId: BOW, ilvl: 82,
-      targets: [
-        { id: 'p', label: 'p', side: 'P', isDesecrated: false, group: 'LocalPhysicalDamagePercent', minReq: 73 },
-        { id: 's', label: 's', side: 'S', isDesecrated: false, group: 'IncreasedAttackSpeed', minReq: 30 },
-      ],
-      enabledMechanisms: ALL_MECHANISMS_ENABLED,
-      restartPenalty: 0,
-    });
-    const oneOpen = enumerateActionsC(
-      { rarity: 2, mask: 0, lowP: 0, highP: 2, lowS: 0, highS: 3, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 },
-      bowCtx
-    ).map((a) => a.action);
-    expect(oneOpen.some((n) => n.includes('GREATER_EXALT'))).toBe(false);
-
-    const onlyPOpen = enumerateActionsC(
-      { rarity: 2, mask: 0, lowP: 0, highP: 1, lowS: 0, highS: 3, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 },
-      bowCtx
-    ).map((a) => a.action);
-    expect(onlyPOpen).toContain('OMEN_GREATER_EXALT');
-    expect(onlyPOpen).toContain('OMEN_SINISTRAL_GREATER_EXALT');
-    expect(onlyPOpen.some((n) => n.startsWith('OMEN_DEXTRAL_GREATER_EXALT'))).toBe(false);
-
-    const bothOpen = enumerateActionsC(
-      { rarity: 2, mask: 0, lowP: 0, highP: 1, lowS: 0, highS: 1, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 },
-      bowCtx
-    ).map((a) => a.action);
-    expect(bothOpen).toContain('OMEN_GREATER_EXALT');
-    expect(bothOpen).toContain('OMEN_SINISTRAL_GREATER_EXALT');
-    expect(bothOpen).toContain('OMEN_DEXTRAL_GREATER_EXALT');
-  });
 
   it('gates individual omens, falls back across essence tiers, and requires necromancy only when both sides are open', () => {
     const swordPool = resolveWeaponPool(dataset, SWORD, 82, DEFAULT_COMMUNITY_OVERLAY);

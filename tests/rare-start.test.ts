@@ -5,6 +5,7 @@ import { resolveWeaponPool } from '../src/data/loader';
 import { ALL_MECHANISMS_ENABLED, MAX_ITEM_LEVEL, profileOfBase, type CraftingGoal } from '../src/data/types';
 import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
 import { errorDetail } from '../src/errors';
+import { WORDS } from '../src/i18n';
 import { resolveGoalContext } from '../src/rules/transitionEngine';
 import { solveMdp } from '../src/solver/howardSolver';
 import { buildMdpGraph } from '../src/solver/mdpGraph';
@@ -210,6 +211,12 @@ describe('routes from a Rare item', () => {
       expect(Math.abs(mc.sample.mean - refined.steps)).toBeLessThan(noise);
 
       const map = extractRouteMap(graph, sol);
+      for (const s of map.steps.flatMap((x) => x.situations)) {
+        const [targetName, modName] = [(i: number) => goal.targets[i].label, (id: string) => id];
+        for (const slot of [...s.board.prefixes, ...s.board.suffixes]) expect(WORDS.zh.m.slot(slot, targetName, modName)).toBeTruthy();
+        const after = s.outcomes.reduce((sum, o) => sum + o.prob * o.remaining, 0);
+        expect((after + 1) / s.remaining).toBeCloseTo(1, 2);
+      }
       expect(map.magic).toBeNull();
       expect(map.rare!.keepSteps).toBeGreaterThanOrEqual(map.expectedSteps - 1e-6);
       if (isRareOnlyBase(goal.baseId)) {
