@@ -30,14 +30,14 @@ When you change any parameter, a dedicated Web Worker (`src/solver/solver.worker
 1. **Modifier Pool Resolution** (`src/data/loader.ts`): Combines the RePoE dataset (`public/data/poe2-weapons.json`), item base, item level, and weight overlay into rollable modifiers.
 2. **Goal & Roll Context** (`src/rules/transitionEngine.ts`): Computes target masks, group blockers, and per-action transition distributions.
 3. **MDP Graph Construction** (`src/solver/mdpGraph.ts`): Expands reachable abstract item states via BFS (capped at 150,000 states).
-4. **Policy Optimization** (`src/solver/howardSolver.ts`): Solves for the minimum expected action count using Howard policy iteration and proves the result is within 0.1% of the best possible.
+4. **Policy Optimization** (`src/solver/howardSolver.ts`): Solves for the minimum expected action count, or cost, using Howard policy iteration and proves the result is within 0.1% of the best possible.
 5. **Route Extraction** (`src/solver/routeMap.ts`): Converts the optimal policy into steps, situations, outcomes, and material counts, which the UI words in the chosen language (`src/i18n/`).
 
 Solver accuracy is cross-checked by an independent 50,000-trial Monte Carlo simulator (`src/solver/monteCarlo.ts`) operating on concrete item modifiers.
 
 ## Notes & Limitations
 
-- **Optimization Objective**: The solver minimizes the **expected number of crafting actions (currency uses)**, not market currency cost. There is no live trade pricing.
+- **Optimization Objective**: *Fewest uses* minimizes the **expected number of crafting actions (currency uses)** and needs no prices. *Thrifty*, *Balanced* and *Fast* minimize money plus the player's time, with currency prices from poe.ninja and a base price the player enters. Time per use and per base is an assumption, not a measurement (`src/data/effort.ts`).
 - **Estimated Weights**: RePoE only exposes binary (`0`/`1`) spawn eligibility. Relative modifier weights are **community estimates** (`src/data/weightOverlay.ts`), so all displayed probabilities and expected counts are for reference only.
 - **UI Languages**: English and Traditional Chinese (Taiwan-server terminology). The first visit follows your browser language; the button in the top bar switches without losing your plan or follow-along progress.
 

@@ -2,8 +2,9 @@ import { AppError, errorDetail } from '../errors';
 import { desPoolJunkCode, desPoolJunkOf } from '../data/pools';
 import type { CraftingGoal, LevelCState, ResolvedWeaponPool } from '../data/types';
 import { desJunkCode, desJunkOf, FORGET_AFTER, fracJunkCode, fracJunkOf, resolveGoalContext, stateKeyC } from '../rules/transitionEngine';
-import { solveMdp, type SolverSolution } from './howardSolver';
+import type { SolverSolution } from './howardSolver';
 import { buildMdpGraph, MAX_STATES, type MdpGraph } from './mdpGraph';
+import { solvePolicy } from './solveRoute';
 
 /** How long the page may be without a route before a simpler one is worked out first. */
 const DRAFT_AFTER_MS = 3_000;
@@ -34,7 +35,6 @@ interface SolveOptions {
  */
 export function solveStaged(pool: ResolvedWeaponPool, goal: CraftingGoal, opts: SolveOptions = {}): SolvedGoal {
   const { maxStates = MAX_STATES, draftAfterMs = DRAFT_AFTER_MS, onDraft } = opts;
-  const { restartPenalty } = goal;
   const { trackLow } = resolveGoalContext(pool, goal, 0);
 
   let draft = null as SolvedGoal | null;
@@ -46,7 +46,7 @@ export function solveStaged(pool: ResolvedWeaponPool, goal: CraftingGoal, opts: 
     const graph = buildMdpGraph(resolveGoalContext(pool, simple, 0), maxStates);
     // An item that cannot be replaced may need the omen to be safe, which says nothing about the real goal.
     if (!graph.isGoal.includes(1)) return;
-    draft = { graph, sol: solveMdp(graph, { restartPenalty }), skippedWhittling: trackLow };
+    draft = { graph, sol: solvePolicy(graph), skippedWhittling: trackLow };
     onDraft?.(draft);
   };
 
@@ -70,7 +70,7 @@ export function solveStaged(pool: ResolvedWeaponPool, goal: CraftingGoal, opts: 
     throw new AppError({ code: goal.rareStart && !graph.ctx.canRestart ? 'noSafeRoute' : 'unreachable' });
   }
   const guess = draft ? costsFrom(draft, graph) : undefined;
-  return { graph, sol: solveMdp(graph, { restartPenalty, guess }), skippedWhittling: false };
+  return { graph, sol: solvePolicy(graph, { guess }), skippedWhittling: false };
 }
 
 /** What each state of `graph` costs in a draft that does not tell low-level junk from the rest. */

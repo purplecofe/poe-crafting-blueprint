@@ -8,8 +8,8 @@ import {
   isFracDeadPoolBlocker,
   setPoolCounts,
 } from '../data/pools';
-import { ALL_MIN_MOD_LEVELS, DESECRATED_SLOT_SHARE, lichOfModId, type BloodvialId, type LichId, type ResolvedMod } from '../data/types';
-import { parseAction, type StepId } from '../rules/mechanicsRegistry';
+import { ALL_MIN_MOD_LEVELS, DESECRATED_SLOT_SHARE, lichOfModId, type BloodvialId, type CostModel, type LichId, type ResolvedMod } from '../data/types';
+import { ORB_BASE_EN, parseAction, TIER_PREFIX_EN, type StepId } from '../rules/mechanicsRegistry';
 import {
   CRAFTED_JUNK,
   DES_PLAIN_TARGET,
@@ -151,6 +151,8 @@ export function runConcreteMonteCarlo(
      * whatever V is, but trials differ far less because V already explains most of the luck.
      */
     values?: ArrayLike<number>;
+    /** When provided with `mode: 'cost'`, measures the money spent instead of the action count. Time is not included. */
+    costModel?: CostModel;
   } = {}
 ): MonteCarloReport {
   const trials = opts.trials ?? 50000;
@@ -922,6 +924,92 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
     fracCode = usePools ? encodeFracBig(rawFrac) : encodeFrac(rawFrac);
   };
 
+  const poolSymEssPrices = ctx.pools.map((p) =>
+    p.symEssences.map((e) => (opts.costModel?.mode === 'cost' ? opts.costModel.prices[e.name] ?? Infinity : 1))
+  );
+  const costPrices = opts.costModel?.mode === 'cost' ? opts.costModel.prices : null;
+  const priceOf = (name: string): number => {
+    if (!costPrices) return 0;
+    const v = costPrices[name];
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) throw new Error(`Missing MC price for ${name}`);
+    return v;
+  };
+  const freshCost = costPrices ? ctx.pool.runes.reduce((sum, r) => sum + priceOf(r.name), opts.costModel!.basePrice ?? 0) : 0;
+  const OMEN_COST_BY_CODE: Readonly<Partial<Record<number, readonly string[]>>> = costPrices
+    ? {
+        6: ['Omen of Sinistral Exaltation'],
+        7: ['Omen of Dextral Exaltation'],
+        33: ['Omen of Greater Exaltation'],
+        34: ['Omen of Sinistral Exaltation', 'Omen of Greater Exaltation'],
+        35: ['Omen of Dextral Exaltation', 'Omen of Greater Exaltation'],
+        9: ['Omen of Sinistral Erasure'],
+        10: ['Omen of Dextral Erasure'],
+        11: ['Omen of Whittling'],
+        13: ['Omen of Sinistral Annulment'],
+        14: ['Omen of Dextral Annulment'],
+        15: ['Omen of Light'],
+        16: ['Omen of Sinistral Crystallisation'],
+        17: ['Omen of Dextral Crystallisation'],
+      }
+    : {};
+  const concreteActionCost = (name: string, code: number, arg: number, extra: number): number => {
+    if (!costPrices || code === 0) return code === 0 ? 0 : 1;
+    if (code === 36) return rarity === 0 ? freshCost : 0;
+    const parsed = parseAction(name);
+    let total = 0;
+    for (const omenName of OMEN_COST_BY_CODE[code] ?? []) total += priceOf(omenName);
+    if (parsed.family === 'forgemark') {
+      const spec = ctx.profile.forgemark[parsed.tier];
+      return total + (spec ? priceOf(spec.name) : 0);
+    }
+    if (parsed.family) {
+      total += priceOf(TIER_PREFIX_EN[parsed.tier] + ORB_BASE_EN[parsed.family]);
+      if (code === 1 && rarity === 0) total += freshCost;
+      return total;
+    }
+    if (code === 32) {
+      const vial = ctx.targets[arg].bloodvial;
+      return total + (vial ? priceOf(vial.name) : 0);
+    }
+    if (code === 18) return total + priceOf('Fracturing Orb');
+    if (code === 12 || code === 13 || code === 14 || code === 15) return total + priceOf('Orb of Annulment');
+    if (code === 4 || code === 16 || code === 17 || code === 23) {
+      const pool = ctx.targets[arg].pool;
+      if (pool) {
+        if (extra === 2 && pool.extra2Essence) return total + priceOf(pool.extra2Essence.name);
+        if (extra === 1 && pool.extraEssence) return total + priceOf(pool.extraEssence.name);
+        const idxs = poolSymEssIdx[pool.poolIdx];
+        const prs = poolSymEssPrices[pool.poolIdx];
+        let best = Infinity;
+        for (let i = 0; i < idxs.length; i++) {
+          if (!groupTaken(S, idxs[i]) && prs[i] < best) best = prs[i];
+        }
+        return total + best;
+      }
+      const ess = ctx.targets[arg].essence;
+      return total + (ess ? priceOf(ess.name) : 0);
+    }
+    if (code >= 19 && code <= 29) {
+      const side = ctx.targets[arg].side;
+      const sideFull = side === 'P' ? pCnt >= maxP : sCnt >= maxS;
+      const otherFull = side === 'P' ? sCnt >= maxS : pCnt >= maxP;
+      if (!otherFull || sideFull) {
+        total += priceOf(side === 'P' ? 'Omen of Sinistral Necromancy' : 'Omen of Dextral Necromancy');
+      }
+      if (code >= 26 && code <= 29) {
+        const lich = ctx.targets[arg].lich;
+        if (lich === 'ulaman') total += priceOf('Omen of the Sovereign');
+        else if (lich === 'amanamu') total += priceOf('Omen of the Liege');
+        else if (lich === 'kurgal') total += priceOf('Omen of the Blackblooded');
+      }
+      if (code === 20 || code === 22 || code === 28 || code === 29) {
+        total += priceOf('Omen of Abyssal Echoes');
+      }
+      return total + priceOf(ctx.profile.abyssBone.name);
+    }
+    return total;
+  };
+
   const addEssence = (targetIdx: number, extra = 0) => {
     const t = ctx.targets[targetIdx];
     if (t.pool) {
@@ -946,9 +1034,21 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
         }
         return;
       }
-      const open = poolSymEssIdx[pIdx].filter((idx) => !groupTaken(S, idx));
-      if (open.length === 0) return;
-      const picked = open[Math.floor(rng() * open.length)];
+      const candidates = poolSymEssIdx[pIdx];
+      let picked = -1;
+      if (costPrices) {
+        let bestPrice = Infinity;
+        for (let i = 0; i < candidates.length; i++) {
+          if (!groupTaken(S, candidates[i]) && poolSymEssPrices[pIdx][i] < bestPrice) {
+            bestPrice = poolSymEssPrices[pIdx][i];
+            picked = candidates[i];
+          }
+        }
+      } else {
+        const open = candidates.filter((idx) => !groupTaken(S, idx));
+        if (open.length > 0) picked = open[Math.floor(rng() * open.length)];
+      }
+      if (picked < 0) return;
       addMod(S, picked, 0);
       if (ctx.trackCrafted) {
         craftedSlot = len - 1;
@@ -1187,13 +1287,20 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
   const removable = (side: -1 | 0 | 1) => Array.from(candBuf.slice(0, collectRemovable(side)));
   const slotsWhere = (test: (i: number) => boolean) => Array.from({ length: len }, (_, i) => i).filter(test);
 
+  const state0TransmuteMean = new Map<number, number>();
   /** Mean value after an action, or null where it has to be sampled. */
   const meanAfter = (code: number, arg: number, extra: number, minLvl: number): number | null => {
     const add = () => meanAfterAdd(-1, minLvl);
     const essence = () => undoAdded(() => { addEssence(arg, extra); return valueNow(); });
     switch (code) {
       case 0: return V![useBig ? slotOfBig.get(0n)! : slotOf.get(0)!];
-      case 1: return undoable(() => { clearItem(); rarity = 1; return add(); });
+      case 1: {
+        const hit = state0TransmuteMean.get(minLvl);
+        if (hit !== undefined) return hit;
+        const val = undoable(() => { clearItem(); rarity = 1; return add(); });
+        state0TransmuteMean.set(minLvl, val);
+        return val;
+      }
       case 2: case 5: return add();
       case 3: return undoAdded(() => { rarity = 2; return add(); });
       case 4: return ctx.targets[arg]?.pool ? null : undoAdded(() => { rarity = 2; addEssence(arg, extra); return valueNow(); });
@@ -1239,6 +1346,7 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
     if (rareSpec) seedRareItem();
     else if (magicSpec) seedMagicItem();
     let steps = 0;
+    let rawCost = 0;
     let score = V ? valueNow() : 0;
     let restarts = 0;
 
@@ -1263,6 +1371,7 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
       if (V && slot < 0) throw new Error('Simulated item is not in the graph');
       const before = V ? V[slot] : 0;
       const mean = V ? meanAfter(code, arg, extra, minLvl) : null;
+      const stepCost = slot >= 0 ? concreteActionCost(policyNames[slot], code, arg, extra) : 0;
 
       switch (code) {
         case 0:
@@ -1419,14 +1528,15 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
           throw new Error(`Unhandled MC code ${code}`);
       }
       if (code !== 0) steps++;
-      if (V) score += (code !== 0 ? 1 : 0) + (mean ?? valueNow()) - before;
+      rawCost += stepCost;
+      if (V) score += stepCost + (mean ?? valueNow()) - before;
 
       if (pCnt > (rarity === 1 ? magicMaxP : maxP) || sCnt > (rarity === 1 ? magicMaxS : maxS)) {
         throw new Error(`非法詞綴槽位數: P=${pCnt}, S=${sCnt}`);
       }
     }
 
-    if (!V) score = steps;
+    if (!V) score = costPrices ? rawCost : steps;
     stepsArr[tr] = steps;
     sumSteps += score;
     sumSq += score * score;

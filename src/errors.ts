@@ -19,6 +19,8 @@ export type ErrorDetail =
   /** The item has no replacement, and its locked junk takes a target's place or every way to finish could ruin it. */
   | { readonly code: 'noSafeRoute' }
   | { readonly code: 'badProbabilities'; readonly sum: number }
+  | { readonly code: 'missingPrice'; readonly item: string }
+  | { readonly code: 'priceFetchFailed' }
   | { readonly code: 'notSolvedYet' }
   | { readonly code: 'solveTimedOut'; readonly seconds: number }
   | { readonly code: 'workerCrashed' }

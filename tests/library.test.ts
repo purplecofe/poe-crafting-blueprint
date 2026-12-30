@@ -55,7 +55,7 @@ describe('names', () => {
 describe('shared sets', () => {
   it('opens a set by its code with every plan exactly as saved', async () => {
     const { put, get } = open();
-    const plans = [BOW, BOW_2, RARE_BOW, AMULET];
+    const plans = [BOW, BOW_2, RARE_BOW, AMULET, `${BOW}&mode=cost&baseprice=1.5div`];
     const code = await codeIn(await put(share({ visibility: 'link', items: plans.map((p, i) => item(`n${i}`, p)) })));
     expect(code).toMatch(/^\w{16}$/);
     const set = (await (await get(`s=${code}`)).json()) as { name: string; items: { plan: string; stamp: string }[] };

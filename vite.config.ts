@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { pageHtml } from './src/pages';
+import { fetchNinjaSnapshot } from './src/data/prices';
 
 const rawData = readFileSync('public/data/poe2-weapons.json');
 const dataHash = createHash('sha256').update(rawData).digest('hex').slice(0, 8);
@@ -72,9 +73,32 @@ const webAnalytics: Plugin = {
         ],
 };
 
+/** Serve live poe.ninja prices through /api/prices during local Vite development with a 15-minute cache. */
+const devPricesApi: Plugin = {
+  name: 'dev-prices-api',
+  apply: 'serve',
+  configureServer(server) {
+    let cached: { body: string; at: number } | null = null;
+    server.middlewares.use('/api/prices', async (_, res) => {
+      try {
+        if (!cached || Date.now() - cached.at > 15 * 60_000) {
+          cached = { body: JSON.stringify(await fetchNinjaSnapshot()), at: Date.now() };
+        }
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(cached.body);
+      } catch {
+        res.statusCode = 502;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ error: 'priceFetchFailed' }));
+      }
+    });
+  },
+};
+
 export default defineConfig({
   define: { __DATA_URL__: JSON.stringify(dataUrl), __DATA_META__: JSON.stringify(dataMeta) },
-  plugins: [react(), sharedPages, statusScreens, preloadData, webAnalytics],
+  plugins: [react(), sharedPages, statusScreens, preloadData, webAnalytics, devPricesApi],
   worker: {
     format: 'es',
   },
