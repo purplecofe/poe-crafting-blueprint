@@ -28,7 +28,7 @@ This skill checks the asynchronous interaction between the React planner UI and 
 ## Covered Code and Sync Commit
 
 - `src/App.tsx` — `Planner` solve `useEffect` with its `timer` and `deadline` (`SOLVE_TIMEOUT_MS`), `trail`/`active`, `onLocale`, and the `App` session `key` that remounts `Planner` (`onReset`, `paste` import, and `popstate` for Undo, back/forward and links), modelled as `RemountPlanner`. `"none"` in the model is any plan with nothing to solve: no base, no targets, `magicIncomplete`, or `nothingToMake`
-- `src/App.tsx` for `UndoHistory` — the 300 ms `replaceState` effect on `link`, `onReset`, `onPaste`, `undo`, `App` `go`, `canUndo`, and the `popstate` listener
+- `src/App.tsx` for `UndoHistory` — the 300 ms `replaceState` effect on `link`, `onReset`, `onPaste`, `undo`, `App` `go`, `canUndo`, and the `popstate` listener; `src/ui/opened.tsx` — the links to the other items of the opened set (`OpenLink`)
 - `src/solver/solver.worker.ts` — `self.onmessage` (`SOLVE` → `SOLVED`, for a draft followed by a second `SOLVED` or `DRAFT_KEPT` / `ERROR`)
 - `src/ui/nodes.tsx` — `Outcome` `onGo` click handler while `.kids.route.stale` is rendered
 - **Last confirmed sync commit:** `1cb892c7c9e1941e63090bc0b03fa59a9d3dffe9`. Use a commit on `master`: PRs are squash-merged, so branch commits are missing from other clones.
@@ -74,6 +74,8 @@ At `0d1db78d594148167735f72d9728f113bb107732`, no product bug was found, but the
 **Fixed:** `undo` clears the timer and writes `link` before `history.back()`, and `App` listens to `popstate`, which fires together with the move and also between equal hashes. All invariants hold.
 
 At `2a7cb160e6c849c48cc823e7af165c899ffb8d88`, no product bug was found, but the model had missed the 30 s deadline added in `9df024e` (#30). `deadline` and `SolveTimesOut` model it, and `DeadlineBelongsToSolve` holds (972 states generated, 108 distinct). Leaving out `clearTimeout(deadline)` on any path breaks it; after `SOLVED` or `ERROR` no other invariant notices. `UndoHistory` needed no change (6546 generated, 1260 distinct).
+
+The item library, built on `fa7d704`, added links inside the planner to the other items of a set. They are the first in-page navigation besides Undo, so `UndoHistory` got `OpenLink`. All invariants hold (23334 states generated, 4536 distinct; `OpenLink` fires 3216 times), and `PlannerLifecycle` needed no change because `RemountPlanner` already stands for any `popstate`. In the built app, 130 clicks timed 0–314 ms after an edit all opened the right item, with `popstate` in the same task each time. An edit made less than 300 ms before the click is not in the entry left behind. The data loading that moved from `App` to `src/ui/dataset.tsx` runs before `Planner` mounts and is outside both models. After this change is merged, move the sync commit to its commit on `master`.
 
 With the quick first route (`solveStaged`), a solve can post two routes. `WorkerDraft`, `WorkerBetter`, `WorkerKeepsDraft`, `ImproveTimesOut` and `ShowBetter` model it, and `solvedKind`/`followKind` tell the two routes of one plan apart. All invariants hold (2948 states generated, 300 distinct). `REFINED` only changes a number and is not modelled. Bump the sync commit once this is on `master`.
 

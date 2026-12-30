@@ -291,8 +291,21 @@ export function buildKinds(pool: ResolvedWeaponPool): AffixKind[] {
 }
 
 /** Every affix a base can have at an item level, with optional active Warping Runes. */
-export const kindsFor = (data: WeaponDataset, baseId: string, ilvl: number, runeIds?: readonly string[]) =>
-  buildKinds(resolveWeaponPool(data, baseId, ilvl, DEFAULT_COMMUNITY_OVERLAY, runeIds));
+export function kindsFor(data: WeaponDataset, baseId: string, ilvl: number, runeIds: readonly string[] = []): readonly AffixKind[] {
+  const cache = kindsCache.get(data) ?? new Map<string, readonly AffixKind[]>();
+  kindsCache.set(data, cache);
+  const key = `${baseId} ${ilvl} ${runeIds}`;
+  let kinds = cache.get(key);
+  if (!kinds) {
+    kinds = buildKinds(resolveWeaponPool(data, baseId, ilvl, DEFAULT_COMMUNITY_OVERLAY, runeIds));
+    if (cache.size >= MAX_KINDS) cache.clear();
+    cache.set(key, kinds);
+  }
+  return kinds;
+}
+const kindsCache = new WeakMap<WeaponDataset, Map<string, readonly AffixKind[]>>();
+/** Bounded, because the server reads plans from anyone. One page of search results needs up to 220. */
+const MAX_KINDS = 256;
 
 /** An item can have one of these, but nothing the planner knows can add it, so it is only a target while the item has it. */
 export const isHeldOnly = (kind: AffixKind) => kind.source === 'genesis' || kind.source === 'otherworldly';

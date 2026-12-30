@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+import { pageHtml } from './src/pages';
 import { fetchNinjaSnapshot } from './src/data/prices';
 
 const rawData = readFileSync('public/data/poe2-weapons.json');
@@ -23,6 +24,11 @@ const dataMeta = {
 // `public/_headers` lets browsers reuse the data for a day, so new code has to ask for new data by a new URL.
 const dataUrl = `/data/poe2-weapons.json?v=${dataHash}`;
 
+const sharedPages: Plugin = {
+  name: 'shared-pages',
+  transformIndexHtml: { order: 'pre', handler: (html, { path }) => pageHtml(path) ?? html },
+};
+
 /** Inlines the loading, error and 404 screens, because they have to work when no file under `/assets/` does. */
 const statusScreens: Plugin = {
   name: 'status-screens',
@@ -36,11 +42,11 @@ const statusScreens: Plugin = {
   }),
 };
 
-/** The planner needs the data before it can draw. Without this the download waits until the scripts have run. */
+/** The planner and the item library need the data before they can draw. Without this the download waits until the scripts have run. */
 const preloadData: Plugin = {
   name: 'preload-data',
   transformIndexHtml: (_, { path }) =>
-    path === '/index.html' || path === '/en/index.html'
+    /^\/(en\/)?(items\/)?index\.html$/.test(path)
       ? [{ tag: 'link', attrs: { rel: 'preload', as: 'fetch', crossorigin: true, href: dataUrl }, injectTo: 'head' }]
       : [],
 };
@@ -92,13 +98,13 @@ const devPricesApi: Plugin = {
 
 export default defineConfig({
   define: { __DATA_URL__: JSON.stringify(dataUrl), __DATA_META__: JSON.stringify(dataMeta) },
-  plugins: [react(), statusScreens, preloadData, webAnalytics, devPricesApi],
+  plugins: [react(), sharedPages, statusScreens, preloadData, webAnalytics, devPricesApi],
   worker: {
     format: 'es',
   },
   build: {
     target: 'es2022',
-    // The planner and the FAQ each have one static page per language. Cloudflare Pages serves 404.html for unknown paths.
-    rollupOptions: { input: ['index.html', 'en/index.html', 'faq/index.html', 'en/faq/index.html', '404.html'] },
+    // The planner, the item library and the FAQ each have one static page per language. Cloudflare Pages serves 404.html for unknown paths.
+    rollupOptions: { input: ['index.html', 'en/index.html', 'items/index.html', 'en/items/index.html', 'faq/index.html', 'en/faq/index.html', '404.html'] },
   },
 });

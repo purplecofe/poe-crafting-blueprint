@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-/** Height of `#top`, which covers the top of the view on wide screens. */
-export const TOP_BAR = 48;
+/** Space `#top`, and `#set` below it, take at the top of the view on wide screens. */
+const topBar = () => document.getElementById('set')?.getBoundingClientRect().bottom ?? 48;
 /** Space `#bar` takes at the bottom of the view; it wraps to more lines on long routes. */
 const bottomBar = () => (document.getElementById('bar')?.offsetHeight ?? 56) + 34;
 const NARROW = '(max-width: 760px)';
@@ -127,12 +127,12 @@ export function useCanvas(narrow: boolean) {
         return;
       }
       const b = box(el);
-      const room = innerHeight - bottomBar() - TOP_BAR;
+      const room = innerHeight - bottomBar() - topBar();
       const z = opts.z ?? Math.min(0.95, (innerWidth * 0.94) / b.w, (room * 0.94) / b.h);
       cam.current = {
         z,
         x: innerWidth * (opts.fx ?? 0.5) - (b.l + b.w / 2) * z,
-        y: opts.top !== undefined ? TOP_BAR + opts.top - b.t * z : TOP_BAR + room / 2 - (b.t + b.h / 2) * z,
+        y: opts.top !== undefined ? topBar() + opts.top - b.t * z : topBar() + room / 2 - (b.t + b.h / 2) * z,
       };
       if (!calm && !opts.instant) glide(world.current!);
       apply();
@@ -148,11 +148,11 @@ export function useCanvas(narrow: boolean) {
       const c = cam.current;
       const z = Math.min(c.z, (innerWidth - 40) / (b.w + 250));
       const left = Math.max(20, c.x + b.l * c.z);
-      const lowest = Math.max(TOP_BAR + 20, innerHeight - bottomBar() - 10 - b.h * z);
-      let top = Math.min(Math.max(TOP_BAR + 20, c.y + b.t * c.z), lowest);
+      const lowest = Math.max(topBar() + 20, innerHeight - bottomBar() - 10 - b.h * z);
+      let top = Math.min(Math.max(topBar() + 20, c.y + b.t * c.z), lowest);
       // A long panel pushes the hero under the top bar, where its starting item cannot be clicked.
       const hero = world.current!.querySelector('#hero');
-      if (hero) top = Math.min(Math.max(top, TOP_BAR + 20 + (b.t - box(hero).t) * z), lowest);
+      if (hero) top = Math.min(Math.max(top, topBar() + 20 + (b.t - box(hero).t) * z), lowest);
       const x = Math.min(left, innerWidth - 20 - (b.w + 250) * z) - b.l * z;
       const y = top - b.t * z;
       if (Math.abs(x - c.x) + Math.abs(y - c.y) < 1 && z === c.z) return;
@@ -165,7 +165,7 @@ export function useCanvas(narrow: boolean) {
 
   /** Call before a change that resizes every node. Keeps `el` in place, or the node nearest the middle if it is off screen. */
   const hold = (el: Element | null) => {
-    const onScreen = (r: DOMRect) => r.bottom > TOP_BAR && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
+    const onScreen = (r: DOMRect) => r.bottom > topBar() && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
     const distance = (r: DOMRect) =>
       Math.hypot(Math.max(r.left - innerWidth / 2, innerWidth / 2 - r.right, 0), Math.max(r.top - innerHeight / 2, innerHeight / 2 - r.bottom, 0));
     const nodes = el && onScreen(el.getBoundingClientRect()) ? [el] : [...world.current!.querySelectorAll('.n')];

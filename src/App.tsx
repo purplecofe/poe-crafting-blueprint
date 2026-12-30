@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { isRareOnlyBase, maxRuneSocketsOfClass } from './data/baseRules';
-import { isoDateOf, parseWeaponDataset } from './data/loader';
+import { isoDateOf } from './data/loader';
 import { costModelFor, DEFAULT_BASE_PRICE, DIVINE_PER_HOUR, isBasePrice, objectiveOf, PLAN_MODES, type PlanMode } from './data/effort';
 import { formatPrice, fromExalted, toExalted, toExaltedPriceBook } from './data/prices';
 import {
@@ -27,9 +27,9 @@ import {
   type WeaponDataset,
 } from './data/types';
 import { DEFAULT_COMMUNITY_OVERLAY } from './data/weightOverlay';
-import { errorDetail, type ErrorDetail } from './errors';
-import { LocaleProvider, useWords, WORDS } from './i18n';
-import { faqPathFor, HTML_LANG, initialLocale, pathFor, saveLocale, type Locale } from './i18n/locale';
+import type { ErrorDetail } from './errors';
+import { LocaleProvider, usePageLocale, useWords } from './i18n';
+import { faqPathFor, pathFor, type Locale } from './i18n/locale';
 import {
   abyssBoneToggleId,
   CURRENCY_GROUP_ORDER,
@@ -50,9 +50,12 @@ import {
 } from './ui/affixes';
 import { useCanvas, useNarrow } from './ui/canvas';
 import { AffixPicker, BaseCard, Branch, HeldAffixPicker, HeldMod, Img, Picked, Rich, SideTag, Step, times, type MagicAffixRole } from './ui/nodes';
-import { StatusScreen } from './ui/status';
+import { WithDataset } from './ui/dataset';
+import { openPlan } from './ui/gear';
 import { importItem } from './ui/itemText';
+import { rememberedSet, rememberSet } from './ui/library';
 import { offSetOfPlan, planFromHash, planToHash, rememberPlan, type PlanNote } from './ui/planLink';
+import { OpenedSet } from './ui/opened';
 import {
   fetchPricesFromApi,
   isSnapshotFresh,
@@ -61,6 +64,7 @@ import {
   saveCachedSnapshot,
   savePriceUnit,
 } from './ui/priceStore';
+import { SaveDialog } from './ui/save';
 import { TopBar } from './ui/topbar';
 
 const MACRO_TABS: readonly MacroCategory[] = ['weapon', 'armour', 'offhand', 'accessory', 'jewel'];
@@ -79,8 +83,6 @@ const FIRST_SHOWN = 3;
 const PASTE_KEYS = navigator.userAgent.includes('Mac') ? '⌘V' : 'Ctrl+V';
 const HOME = { z: 0.8, fx: 0.7, top: 60 };
 
-/** When to offer a reload. The download goes on, because a slow connection can still finish it. */
-const SLOW_LOAD_MS = 20_000;
 /** Stop a solve that runs this long so slow devices do not spin forever. */
 const SOLVE_TIMEOUT_MS = 30_000;
 /** Six targets on a Rare item can take three tries to fit within the state cap. */
@@ -92,8 +94,6 @@ const PRICE_UNITS: readonly PriceUnit[] = ['exalted', 'divine', 'chaos'];
 const IMPROVE_TIMEOUT_MS = 180_000;
 
 type Open = 'class' | 'base' | 'P' | 'S' | 'limits' | 'mode' | null;
-/** Set in vite.config.ts. */
-declare const __DATA_URL__: string;
 
 /** A route refers to targets by index, so keep the affixes it was solved for while a newer one is computed. */
 type Solved = {
@@ -197,6 +197,10 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   const [shown, setShown] = useState<Readonly<Record<string, number>>>({});
   /** Situations visited while following along; the last one is where the player is now. */
   const [trail, setTrail] = useState<readonly string[]>([]);
+  const [openedSet, setOpenedSet] = useState(rememberedSet);
+  /** The saved item this planner started from, whose name a save offers again. */
+  const [savedAs] = useState(() => openedSet?.items.find((i) => `#${i.plan}` === location.hash) ?? null);
+  const [saving, setSaving] = useState(false);
   const following = useRef(false);
   following.current = trail.length > 0;
   const narrow = useNarrow();
@@ -871,17 +875,6 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   const freshSteps = (r: { readonly freshSteps: number }) => solved?.refined?.fresh?.steps ?? r.freshSteps;
   const freshCost = (r: { readonly freshCost: number }) => solved?.refined?.fresh?.steps ?? r.freshCost;
 
-  const status =
-    solve.status === 'busy'
-      ? m.solving
-      : solve.status === 'error'
-        ? m.unsolvable
-        : route
-          ? route.mode === 'cost'
-            ? m.averageCost(formatEx(ownSteps(route)))
-            : m.averageUses(times(ownSteps(route), m))
-          : '';
-
   // A Magic start needs at least one usable Magic slot whose side can roll modifiers.
   const canStartMagic =
     canStartFromMagic(profile) &&
@@ -1035,22 +1028,42 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   return (
     <>
       <TopBar
-        item={base && { name: nameOf(base), iconPath: base.iconPath, status }}
-        // Without the language path, the link opens in the language of whoever receives it.
-        link={linkAt('/')}
-        narrow={narrow}
-        canUndo={canUndo}
-        onItem={() => focus(document.getElementById('hero'), HOME)}
-        onReset={() => {
-          history.replaceState(null, '', link);
-          onGo('', null);
+        planner={{
+          // Without the language path, the link opens in the language of whoever receives it.
+          link: linkAt('/'),
+          hasItem: base !== null,
+          canUndo,
+          onItem: () => focus(document.getElementById('hero'), HOME),
+          onSave: () => setSaving(true),
+          onReset: () => {
+            history.replaceState(null, '', link);
+            onGo('', null);
+          },
+          onUndo: undo,
         }}
-        onUndo={undo}
         onLocale={(next) => {
           hold(active ? (document.getElementById(`s-${active}`)?.querySelector('.n') ?? null) : null);
           onLocale(next);
         }}
       />
+      {openedSet && (
+        <OpenedSet
+          data={data}
+          set={openedSet}
+          plan={hash.slice(1)}
+          onClose={() => {
+            rememberSet(null);
+            setOpenedSet(null);
+          }}
+        />
+      )}
+      {saving && (
+        <SaveDialog
+          item={{ name: savedAs?.name ?? '', plan: hash.slice(1), stamp: openPlan(data, hash).stamp }}
+          set={openedSet?.own}
+          onClose={() => setSaving(false)}
+        />
+      )}
       <div id="view" ref={view}>
         <div id="world" ref={world} className={active ? 'dim' : ''}>
           <svg id="wire" ref={wire} aria-hidden="true" />
@@ -1606,11 +1619,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
 }
 
 export function App() {
-  const [data, setData] = useState<WeaponDataset | null>(null);
-  const [error, setError] = useState<ErrorDetail | null>(null);
-  const [slow, setSlow] = useState(false);
-  const [locale, setLocale] = useState(initialLocale);
-  const { m } = WORDS[locale];
+  const [locale, setLocale] = usePageLocale((m) => m.title);
   /** A new `id` remounts the planner, which then reads its plan from the address bar. */
   const [session, setSession] = useState<{ id: number; canUndo: boolean; note: PlanNote | null }>({ id: 0, canUndo: false, note: null });
 
@@ -1629,57 +1638,20 @@ export function App() {
     setSession((s) => ({ id: s.id + 1, canUndo: changed || s.canUndo, note }));
   }, []);
 
-  useEffect(() => {
-    document.documentElement.lang = HTML_LANG[locale];
-    document.title = m.title;
-  }, [locale, m]);
-
-  useEffect(() => {
-    const abort = new AbortController();
-    const timer = setTimeout(() => setSlow(true), SLOW_LOAD_MS);
-    fetch(__DATA_URL__, { signal: abort.signal })
-      .then((r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        return r.json();
-      })
-      .then((raw) => setData(parseWeaponDataset(raw)))
-      .catch((e: unknown) => {
-        if (!abort.signal.aborted) setError(errorDetail(e));
-      });
-    return () => {
-      clearTimeout(timer);
-      abort.abort();
-    };
-  }, []);
-
-  if (error) {
-    return (
-      <StatusScreen state="failed" title={m.loadFailed} note={m.reloadBecause(m.error(error, String))}>
-        <button onClick={() => location.reload()}>{m.reload}</button>
-        <a href={pathFor(locale)}>{m.startOver}</a>
-      </StatusScreen>
-    );
-  }
-  if (!data) {
-    return (
-      <StatusScreen state={slow ? 'slow' : 'loading'} title={slow ? m.loadingSlow : m.loading} note={slow ? m.loadingSlowNote : ''}>
-        <button onClick={() => location.reload()}>{m.reload}</button>
-      </StatusScreen>
-    );
-  }
   return (
     <LocaleProvider value={locale}>
-      <Planner
-        key={session.id}
-        data={data}
-        canUndo={session.canUndo}
-        importNote={session.note}
-        onGo={go}
-        onLocale={(next) => {
-          saveLocale(next);
-          setLocale(next);
-        }}
-      />
+      <WithDataset>
+        {(data) => (
+          <Planner
+            key={session.id}
+            data={data}
+            canUndo={session.canUndo}
+            importNote={session.note}
+            onGo={go}
+            onLocale={setLocale}
+          />
+        )}
+      </WithDataset>
     </LocaleProvider>
   );
 }

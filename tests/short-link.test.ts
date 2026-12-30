@@ -1,24 +1,13 @@
-import { DatabaseSync } from 'node:sqlite';
-import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { onRequestGet } from '../functions/s/[code]';
-import { onRequestPost, type Env } from '../functions/s/index';
+import { onRequestPost } from '../functions/s/index';
 import { shortLink } from '../src/ui/shortLink';
+import { openD1 } from './d1';
 
 const PLAN = 'base=Items/Weapons/TwoHandWeapons/Bows/FourBow6Endgame&ilvl=82&mods=LocalIncreasedPhysicalDamagePercent7&off=omens&orb=greater&blue=,';
 
-/** D1 is SQLite, so the real schema and statements run here. */
 function open() {
-  const db = new DatabaseSync(':memory:');
-  db.exec(readFileSync('functions/schema.sql', 'utf8'));
-  const LINKS: Env['LINKS'] = {
-    prepare: (sql) => ({
-      bind: (...values) => ({
-        run: async () => db.prepare(sql).run(...values),
-        first: async <T,>(column: string) => (db.prepare(sql).get(...values)?.[column] ?? null) as T | null,
-      }),
-    }),
-  };
+  const { db, LINKS } = openD1();
   const create = (body: string, origin = 'https://x.test') => onRequestPost({ request: new Request(`${origin}/s`, { method: 'POST', body }), env: { LINKS } });
   const visit = (code: string, search = '') =>
     onRequestGet({ request: new Request(`https://x.test/s/${code}${search}`), env: { LINKS }, params: { code }, next: async () => new Response(null, { status: 404 }) });

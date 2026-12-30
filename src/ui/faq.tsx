@@ -1,27 +1,21 @@
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { isoDateOf } from '../data/loader';
-import { LocaleProvider, WORDS, useWords } from '../i18n';
-import { faqPathFor, HTML_LANG, initialLocale, pathFor, saveLocale } from '../i18n/locale';
+import { LocaleProvider, usePageLocale, WORDS, useWords } from '../i18n';
+import { faqPathFor, pathFor, REPO_URL } from '../i18n/locale';
 import type { FaqItem, FaqPart, FaqTable } from '../i18n/zh';
 import { rememberedPlan } from './planLink';
 import { LanguageButton } from './topbar';
 
-const REPO_URL = 'https://github.com/purplecofe/poe-crafting-blueprint';
 const LINKS = {
   issues: { href: `${REPO_URL}/issues`, name: 'GitHub Issues' },
   source: { href: REPO_URL, name: 'GitHub' },
 } as const;
 
 export function FaqPage() {
-  const [locale, setLocale] = useState(initialLocale);
+  const [locale, setLocale] = usePageLocale((m) => m.faq.title, faqPathFor);
   const { m } = WORDS[locale];
   const [plan] = useState(rememberedPlan);
   const planner = pathFor(locale) + plan;
-  useLayoutEffect(() => {
-    document.documentElement.lang = HTML_LANG[locale];
-    document.title = m.faq.title;
-    history.replaceState(null, '', faqPathFor(locale) + location.search + location.hash);
-  }, [locale, m]);
   // The browser looks for the linked question before React has drawn it.
   useEffect(() => {
     if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
@@ -33,12 +27,7 @@ export function FaqPage() {
         <a className="site" href={planner}><img src="/favicon.svg" alt="" /><span>{m.site}</span></a>
         <div className="acts">
           <a className="btn" href={planner}>{m.faq.planner}</a>
-          <LanguageButton
-            onLocale={(next) => {
-              saveLocale(next);
-              setLocale(next);
-            }}
-          />
+          <LanguageButton onLocale={setLocale} />
         </div>
       </header>
       <Faq />

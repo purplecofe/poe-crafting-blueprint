@@ -1,8 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useWords } from '../i18n';
-import { faqPathFor, HTML_LANG, type Locale } from '../i18n/locale';
-import { Img } from './nodes';
-import { rememberPlan } from './planLink';
+import { faqPathFor, HTML_LANG, itemsPathFor, pathFor, type Locale } from '../i18n/locale';
+import { rememberedPlan, rememberPlan } from './planLink';
 import { shortLink } from './shortLink';
 
 const HAS_POPOVER = 'popover' in HTMLElement.prototype;
@@ -10,20 +9,24 @@ const HAS_POPOVER = 'popover' in HTMLElement.prototype;
 /** Offer the other language by its own name, so the button is readable to whoever needs it. */
 const OTHER: Readonly<Record<Locale, readonly [Locale, string]>> = { zh: ['en', 'English'], en: ['zh', '中文'] };
 
-/** Site-level bar: what is being made, the language, and sharing or resetting. Canvas controls stay in `#bar`. */
-export function TopBar({ item, link, narrow, canUndo, onItem, onReset, onUndo, onLocale }: {
-  item: { readonly name: string; readonly iconPath: string; readonly status: string } | null;
+/** What the bar can do while a route is on screen. */
+interface PlannerActions {
   /** Full URL of the current plan. Copying shortens it. */
-  link: string;
-  narrow: boolean;
-  canUndo: boolean;
-  onItem: () => void;
-  onReset: () => void;
-  onUndo: () => void;
-  onLocale: (locale: Locale) => void;
-}) {
+  readonly link: string;
+  readonly hasItem: boolean;
+  readonly canUndo: boolean;
+  readonly onItem: () => void;
+  readonly onSave: () => void;
+  readonly onReset: () => void;
+  readonly onUndo: () => void;
+}
+
+/**
+ * Site-level bar: the two places of the site and the one main action. Everything else goes into the menu, so that the
+ * bar stays the same width as features are added. Canvas controls stay in `#bar`.
+ */
+export function TopBar({ planner, onLocale }: { planner?: PlannerActions; onLocale: (locale: Locale) => void }) {
   const { locale, m } = useWords();
-  const menu = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState<{ link: string; result: 'short' | 'full' | 'blocked' } | null>(null);
   useEffect(() => {
     if (!copied) return;
@@ -31,7 +34,7 @@ export function TopBar({ item, link, narrow, canUndo, onItem, onReset, onUndo, o
     return () => clearTimeout(timer);
   }, [copied]);
 
-  const copy = async () => {
+  const copy = async (link: string) => {
     try {
       const short = shortLink(link);
       const text = short.then((s) => new Blob([s ?? link], { type: 'text/plain' }));
@@ -43,33 +46,45 @@ export function TopBar({ item, link, narrow, canUndo, onItem, onReset, onUndo, o
       setCopied({ link, result: 'blocked' });
     }
   };
-  const shown = copied?.link === link ? copied.result : null;
+  const shown = planner && copied?.link === planner.link ? copied.result : null;
+  const leave = () => planner && rememberPlan(new URL(planner.link).hash);
 
   const more = (
     <>
-      {canUndo && <button onClick={onUndo}>{m.undo}</button>}
-      {(item || !canUndo) && <button disabled={!item} onClick={onReset}>{m.startOver}</button>}
-      <a className="btn" href={faqPathFor(locale)} onClick={() => rememberPlan(new URL(link).hash)}>{m.help}</a>
+      {planner && (
+        <>
+          <button disabled={!planner.hasItem} onClick={() => copy(planner.link)}>{shown && shown !== 'blocked' ? m.copied : m.copyLink}</button>
+          <button disabled={!planner.hasItem} onClick={planner.onReset}>{m.startOver}</button>
+        </>
+      )}
+      <LanguageButton onLocale={onLocale} />
+      <a className="btn" href={faqPathFor(locale)} onClick={leave}>{m.help}</a>
     </>
   );
 
   return (
     <header id="top">
-      <b className="site"><img src="/favicon.svg" alt="" /><span>{m.site}</span></b>
-      {!narrow && item && (
-        <button className="item" title={m.toItem} onClick={onItem}>
-          <Img path={item.iconPath} />
-          <span>{item.name}</span>
-          {item.status && <small>{item.status}</small>}
-        </button>
-      )}
-      <div className="acts">
-        <button className="copy" disabled={!item} onClick={copy}>{shown && shown !== 'blocked' ? m.copied : m.copyLink}</button>
-        <LanguageButton onLocale={onLocale} />
-        {narrow && HAS_POPOVER ? (
+      <img className="logo" src="/favicon.svg" alt={m.site} />
+      <nav className="tabs">
+        {planner ? (
           <>
-            <button popoverTarget="top-menu">{m.menu}</button>
-            <div id="top-menu" popover="auto" ref={menu}>{more}</div>
+            <button aria-current="page" title={m.toItem} onClick={planner.onItem}>{m.library.routeTab}</button>
+            <a href={itemsPathFor(locale)} onClick={leave}>{m.library.tab}</a>
+          </>
+        ) : (
+          <>
+            <a href={pathFor(locale) + rememberedPlan()}>{m.library.routeTab}</a>
+            <a aria-current="page" href={itemsPathFor(locale)}>{m.library.tab}</a>
+          </>
+        )}
+      </nav>
+      <div className="acts">
+        {planner?.canUndo && <button onClick={planner.onUndo}>{m.undo}</button>}
+        {planner && <button className="save" disabled={!planner.hasItem} onClick={planner.onSave}>{m.library.save}</button>}
+        {HAS_POPOVER ? (
+          <>
+            <button className="dots" popoverTarget="top-menu" aria-label={m.menu} title={m.menu}>⋯</button>
+            <div id="top-menu" popover="auto">{more}</div>
           </>
         ) : (
           more
