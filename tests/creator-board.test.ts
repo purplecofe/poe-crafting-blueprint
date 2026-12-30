@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { MATERIALS } from '../src/rules/mechanicsRegistry';
+import { listAllMaterials } from '../src/rules/mechanicsRegistry';
 import { emptyBoard, newPart, PART_TYPES, parseBoard, type Board } from '../src/creator/board';
 import { WORDS } from '../src/i18n';
 import { modNames, searchNames } from '../src/creator/modNames';
@@ -28,16 +28,22 @@ describe('board files', () => {
   it('are refused when cut off', () => expect(parseBoard(JSON.stringify(good).slice(0, -5))).toBeNull());
 });
 
-it('knows each material by one name', () => {
-  const names = MATERIALS.map((x) => x.name);
+const data = JSON.parse(readFileSync('public/data/poe2-weapons.json', 'utf8'));
+
+it('offers every material in the game data once, not only those a route can use', () => {
+  const names = listAllMaterials(data).map((x) => x.name);
   expect(new Set(names).size).toBe(names.length);
+  expect(names).toEqual(expect.arrayContaining(['Divine Orb', 'Vaal Orb', 'Orb of Alchemy', 'Flesh Catalyst', 'Diluted Liquid Ire', 'Runic Alloy']));
+  expect(names).not.toContain('Orb of Scouring');
+  expect([...names].sort()).toEqual([...Object.values(data.currencies).flat(), ...data.runes].map((x) => x.name).sort());
 });
 
 describe('completing a modifier', () => {
-  const { mods } = JSON.parse(readFileSync('public/data/poe2-weapons.json', 'utf8'));
+  const { mods } = data;
   const all = modNames(mods, 'zh');
   const search = (q: string) => searchNames(all, q).map((x) => x.name);
   it('lists each name once per side', () => expect(new Set(all.map((x) => x.side + x.name)).size).toBe(all.length));
+  it('has the modifiers only essences add', () => expect(search('承受的擊中物理傷害視為混沌傷害')[0]).toBe('承受的擊中物理傷害視為混沌傷害 %'));
   it('puts the exact words first', () => expect(search('攻擊速度')[0]).toBe('攻擊速度 %'));
   it('finds words in another order', () => expect(search('附加攻擊')).toContain('攻擊附加火焰傷害'));
   it('finds English words in any order, but not mere letters', () => {

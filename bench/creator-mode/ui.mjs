@@ -6,6 +6,7 @@ import { createServer } from 'vite';
 import { launch, openPage } from '../../scripts/loading-frames.mjs';
 
 const shots = process.argv[2];
+const gameData = JSON.parse(readFileSync('public/data/poe2-weapons.json', 'utf8'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (name, ok, seen) => {
@@ -103,6 +104,14 @@ try {
   await evaluate(`document.querySelector('[data-material="Exalted Orb"]').click()`);
   check('a picture on the shelf adds that material', same((await settled()).nodes[1].part.materials, ['Perfect Chaos Orb', 'Exalted Orb']));
   await evaluate(`document.querySelector('[aria-label="移除崇高石"]').click()`);
+  const shelf = () => evaluate(`document.querySelectorAll('[data-material]').length`);
+  const everything = Object.values(gameData.currencies).flat().length + gameData.runes.length;
+  check('the shelf has every material in the game data', (await shelf()) === everything, [await shelf(), everything]);
+  await press('符文');
+  await sleep(60);
+  check('and sorts them into groups', (await shelf()) === gameData.runes.length, await shelf());
+  await shot('5-materials');
+  await press('全部');
 
   await drag(await at(nodeAt(currency, ' .n'), 0.5, 0.2), [420, 0]);
   b = await settled();
@@ -201,6 +210,8 @@ try {
   await evaluate(`document.querySelector('[aria-label="前綴第 2 條"]').focus()`);
   await until(`document.querySelectorAll('#b-choices li').length > 0`, 'the prefixes');
   await shot('4-item-modifiers');
+  const all = await evaluate(`document.querySelectorAll('#b-choices li').length`);
+  check('the whole list can be scrolled, not only its start', all > 300, all);
   const sides = await evaluate(`[...new Set([...document.querySelectorAll('#b-choices li small')].map((x) => x.textContent))]`);
   await cdp('Input.insertText', { text: '附加攻擊' });
   await sleep(100);

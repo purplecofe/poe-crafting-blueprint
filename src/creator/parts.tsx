@@ -1,11 +1,11 @@
 import { Handle, NodeResizer, Position, type Node, type NodeProps } from '@xyflow/react';
 import { createContext, memo, useContext } from 'react';
 import { useWords } from '../i18n';
-import { MATERIALS } from '../rules/mechanicsRegistry';
 import type { RouteMaterial } from '../solver/routeMap';
 import { ItemCard, OutcomeCard, StepCard, UseCard } from '../ui/cards';
 import { pct } from '../ui/nodes';
 import type { Part } from './board';
+import { MATERIALS } from './materials';
 
 export type PartNode = Node<{ part: Part }, 'part'>;
 

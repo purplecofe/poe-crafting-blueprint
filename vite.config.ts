@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { fetchNinjaSnapshot } from './src/data/prices';
+import { parseWeaponDataset } from './src/data/loader';
+import { listAllMaterials } from './src/rules/mechanicsRegistry';
 
 const rawData = readFileSync('public/data/poe2-weapons.json');
 const dataHash = createHash('sha256').update(rawData).digest('hex').slice(0, 8);
@@ -91,7 +93,7 @@ const devPricesApi: Plugin = {
 };
 
 export default defineConfig({
-  define: { __DATA_URL__: JSON.stringify(dataUrl), __DATA_META__: JSON.stringify(dataMeta) },
+  define: { __DATA_URL__: JSON.stringify(dataUrl), __DATA_META__: JSON.stringify(dataMeta), __MATERIALS__: JSON.stringify(listAllMaterials(parseWeaponDataset(parsedData))) },
   plugins: [react(), statusScreens, preloadData, webAnalytics, devPricesApi],
   worker: {
     format: 'es',

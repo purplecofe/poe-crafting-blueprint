@@ -1,3 +1,4 @@
+import { WEAPON_ESSENCES } from '../data/essences';
 import { parseWeaponDataset } from '../data/loader';
 import type { AffixSide, WeaponDataset } from '../data/types';
 import type { Locale } from '../i18n/locale';
@@ -8,10 +9,13 @@ export interface ModName {
   readonly side: AffixSide;
 }
 
+/** Modifiers only a Perfect essence adds. The game data does not list them. */
+const essenceMods = WEAPON_ESSENCES.flatMap(({ side, grants }) => grants.flatMap(({ text, textZh }) => (text ? [{ side, text, textZh }] : [])));
+
 /** Every modifier of every base, once per name, as the planner calls it. The ones with the most tiers and bases come first. */
 export function modNames(mods: WeaponDataset['mods'], locale: Locale): readonly ModName[] {
   const seen = new Map<string, ModName & { count: number }>();
-  for (const { side, text, textZh = text } of mods) {
+  for (const { side, text, textZh = text } of [...mods, ...essenceMods]) {
     const name = locale === 'zh' ? nameZh(textZh) : nameEn(text);
     // Braces would end the markup the name goes into.
     if (!name || /[{}]/.test(name)) continue;

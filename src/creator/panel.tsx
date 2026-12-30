@@ -1,10 +1,10 @@
 import { useState, type ReactNode } from 'react';
 import { useWords, type Messages } from '../i18n';
 import type { AffixSide } from '../data/types';
-import { MATERIALS } from '../rules/mechanicsRegistry';
 import type { RouteMaterial } from '../solver/routeMap';
 import { Img, type ItemLine } from '../ui/cards';
 import { MAX_ROWS, TONES, type BoardEdge, type Part, type PartType } from './board';
+import { MATERIALS } from './materials';
 import { Preview } from './palette';
 import { materialOf } from './parts';
 import { AffixField, MarkedText } from './suggest';
@@ -44,20 +44,15 @@ function Pick<T extends string | number>({ label, value, options, onChange }: { 
   );
 }
 
-const GROUPS: readonly { id: keyof Messages['creator']['materialGroups']; has: (x: RouteMaterial) => boolean }[] = [
-  { id: 'all', has: () => true },
-  { id: 'orbs', has: (x) => !/Omen|Essence/.test(x.name) },
-  { id: 'omens', has: (x) => /Omen/.test(x.name) },
-  { id: 'essences', has: (x) => /Essence/.test(x.name) },
-];
+const GROUPS = ['all', 'orbs', 'omens', 'essences', 'desecration', 'forgemark', 'bloodmark', 'runes', 'catalysts', 'emotions', 'verisium'] as const satisfies readonly (keyof Messages['creator']['materialGroups'])[];
 
 function Materials({ value, onChange }: { value: readonly string[]; onChange: (v: readonly string[]) => void }) {
   const { m: { creator }, nameOf } = useWords();
   const [q, setQ] = useState('');
-  const [group, setGroup] = useState(0);
+  const [group, setGroup] = useState<(typeof GROUPS)[number]>('all');
   const full = value.length >= MAX_ROWS;
   const words = q.trim().toLowerCase();
-  const found = MATERIALS.filter((x) => GROUPS[group].has(x) && (nameOf(x).toLowerCase().includes(words) || x.name.toLowerCase().includes(words)));
+  const found = MATERIALS.filter((x) => (group === 'all' || x.group === group) && (nameOf(x).toLowerCase().includes(words) || x.name.toLowerCase().includes(words)));
   // An exact name goes first, so that Enter on 混沌石 does not add 完美混沌石.
   found.sort((a, b) => Number(nameOf(b) === q.trim()) - Number(nameOf(a) === q.trim()));
   const add = (x: RouteMaterial | undefined) => {
@@ -87,11 +82,11 @@ function Materials({ value, onChange }: { value: readonly string[]; onChange: (v
           placeholder={creator.findMaterial} aria-label={creator.addMaterial} value={q} disabled={full} onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && words && add(found[0])}
         />
-        <div className="pick">
-          {GROUPS.map((g, i) => <button key={g.id} aria-pressed={i === group} onClick={() => setGroup(i)}>{creator.materialGroups[g.id]}</button>)}
+        <div className="pick groups">
+          {GROUPS.map((g) => <button key={g} aria-pressed={g === group} onClick={() => setGroup(g)}>{creator.materialGroups[g]}</button>)}
         </div>
         <div className="goods">
-          {found.map((x) => <button key={x.name} data-material={x.name} disabled={full} onClick={() => add(x)}><Img path={x.iconPath} />{nameOf(x)}</button>)}
+          {found.map((x) => <button key={x.name} data-material={x.name} disabled={full} onClick={() => add(x)}><Img path={x.iconPath} lazy />{nameOf(x)}</button>)}
           {found.length === 0 && <small>{creator.noMaterial(q)}</small>}
         </div>
         {full && <small>{creator.materialsFull(MAX_ROWS)}</small>}
