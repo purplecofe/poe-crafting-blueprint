@@ -1,6 +1,6 @@
 ---
 name: verify-planner-lifecycle
-description: "Model-check the asynchronous UI and Web Worker lifecycle of the PoE2 Crafting Route Planner (debounce timer, 30 s solve deadline, worker termination, stale-route follow-along mode, language-switch DOM hold, planner remounts from reset, pasted items, Undo and links, and what the address bar and browser history hold) using TLA+ / TLC. Use when changing src/App.tsx, src/solver/solver.worker.ts, or src/ui/nodes.tsx, or anything that touches `history` or `location`."
+description: "Model-check the asynchronous UI and Web Worker lifecycle of the PoE2 Crafting Route Planner (debounce timer, 30 s solve deadline, quick first route and its better version, worker termination, stale-route follow-along mode, language-switch DOM hold, planner remounts from reset, pasted items, Undo and links, and what the address bar and browser history hold) using TLA+ / TLC. Use when changing src/App.tsx, src/solver/solver.worker.ts, or src/ui/nodes.tsx, or anything that touches `history` or `location`."
 ---
 
 # Verify Planner Lifecycle
@@ -14,7 +14,9 @@ This skill checks the asynchronous interaction between the React planner UI and 
 - **`IdleHasNoRoute`:** Whenever the solve effect has synced on an empty plan, status is `idle`, no route is stored, and follow-along mode is off. *Harm if broken:* stale routes or step counters remain after clearing the item.
 - **`FollowAlongMatchesRoute`:** Whenever follow-along mode is active, the tracked step belongs to the currently stored route. *Harm if broken:* the screen stays dimmed in follow-along mode (`#world.dim`, `#bar` showing `已做 N 手`) after the route has been replaced or cleared by an error.
 - **`LocaleSwitchSafe`:** Switching language never dereferences a missing `#s-<active>` node. *Harm if broken:* before the fix, clicking `English` or `中文` threw `TypeError: Cannot read properties of null (reading 'querySelector')` and dropped the switch; with the optional chain the switch goes through but the followed step is not kept in view (`hold(null)`).
-- **`DeadlineBelongsToSolve`:** The 30 s solve timer is pending only while its own solve runs. *Harm if broken:* a finished route, or the next plan, is replaced by "timed out" up to 30 seconds later.
+- **`DeadlineBelongsToSolve`:** The 30 s solve timer is pending only while its own solve has no route yet, and the improve timer only while a first route is being improved. *Harm if broken:* a finished route, or the next plan, is replaced by "timed out" up to 30 seconds later.
+- **`DraftIsNeverLost`:** Once a first route is on screen, nothing about improving it turns it into an error. *Harm if broken:* a usable route disappears.
+- **`BetterMatchesRoute`:** The better route that waits while the player follows along is for the same plan as the one on screen. *Harm if broken:* the button in `#bar` switches to a route for another item.
 
 `UndoHistory.tla` is a second model, of the address bar and browser history:
 
@@ -27,7 +29,7 @@ This skill checks the asynchronous interaction between the React planner UI and 
 
 - `src/App.tsx` — `Planner` solve `useEffect` with its `timer` and `deadline` (`SOLVE_TIMEOUT_MS`), `trail`/`active`, `onLocale`, and the `App` session `key` that remounts `Planner` (`onReset`, `paste` import, and `popstate` for Undo, back/forward and links), modelled as `RemountPlanner`. `"none"` in the model is any plan with nothing to solve: no base, no targets, `magicIncomplete`, or `nothingToMake`
 - `src/App.tsx` for `UndoHistory` — the 300 ms `replaceState` effect on `link`, `onReset`, `onPaste`, `undo`, `App` `go`, `canUndo`, and the `popstate` listener; `src/ui/opened.tsx` — the links to the other items of the opened set (`OpenLink`)
-- `src/solver/solver.worker.ts` — `self.onmessage` (`SOLVE` → `SOLVED` / `ERROR`)
+- `src/solver/solver.worker.ts` — `self.onmessage` (`SOLVE` → `SOLVED`, for a draft followed by a second `SOLVED` or `DRAFT_KEPT` / `ERROR`)
 - `src/ui/nodes.tsx` — `Outcome` `onGo` click handler while `.kids.route.stale` is rendered
 - **Last confirmed sync commit:** `1cb892c7c9e1941e63090bc0b03fa59a9d3dffe9`. Use a commit on `master`: PRs are squash-merged, so branch commits are missing from other clones.
 
@@ -74,6 +76,8 @@ At `0d1db78d594148167735f72d9728f113bb107732`, no product bug was found, but the
 At `2a7cb160e6c849c48cc823e7af165c899ffb8d88`, no product bug was found, but the model had missed the 30 s deadline added in `9df024e` (#30). `deadline` and `SolveTimesOut` model it, and `DeadlineBelongsToSolve` holds (972 states generated, 108 distinct). Leaving out `clearTimeout(deadline)` on any path breaks it; after `SOLVED` or `ERROR` no other invariant notices. `UndoHistory` needed no change (6546 generated, 1260 distinct).
 
 The item library, built on `fa7d704`, added links inside the planner to the other items of a set. They are the first in-page navigation besides Undo, so `UndoHistory` got `OpenLink`. All invariants hold (23334 states generated, 4536 distinct; `OpenLink` fires 3216 times), and `PlannerLifecycle` needed no change because `RemountPlanner` already stands for any `popstate`. In the built app, 130 clicks timed 0–314 ms after an edit all opened the right item, with `popstate` in the same task each time. An edit made less than 300 ms before the click is not in the entry left behind. The data loading that moved from `App` to `src/ui/dataset.tsx` runs before `Planner` mounts and is outside both models. After this change is merged, move the sync commit to its commit on `master`.
+
+With the quick first route (`solveStaged`), a solve can post two routes. `WorkerDraft`, `WorkerBetter`, `WorkerKeepsDraft`, `ImproveTimesOut` and `ShowBetter` model it, and `solvedKind`/`followKind` tell the two routes of one plan apart. All invariants hold (2948 states generated, 300 distinct). `REFINED` only changes a number and is not modelled. Bump the sync commit once this is on `master`.
 
 ## Scope, Bounds, and Assumptions
 

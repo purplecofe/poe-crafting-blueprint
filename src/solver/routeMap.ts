@@ -62,16 +62,28 @@ export type OutcomeText =
       readonly via: 'roll' | 'essence' | 'abyss' | 'forgemark' | 'bloodmark';
       readonly gained: readonly TargetRef[];
       readonly replaced: AffixSide | null;
+      /** Targets the replaced junk was blocking. */
+      readonly freed?: readonly TargetRef[];
       readonly junk?: AffixSide;
     }
-  | { readonly type: 'lostToBlocker'; readonly lost: readonly TargetRef[] }
-  | { readonly type: 'blocked'; readonly targets: readonly TargetRef[]; readonly junk?: AffixSide }
-  | { readonly type: 'unblocked'; readonly targets: readonly TargetRef[] }
+  | { readonly type: 'lostToBlocker'; readonly lost: readonly TargetRef[]; readonly blocked: readonly TargetRef[] }
+  | {
+      readonly type: 'blocked';
+      readonly targets: readonly TargetRef[];
+      readonly replaced: AffixSide | null;
+      /** Targets the replaced junk was blocking. */
+      readonly freed?: readonly TargetRef[];
+      readonly junk?: AffixSide;
+    }
+  | { readonly type: 'unblocked'; readonly targets: readonly TargetRef[]; readonly added: AffixSide | null }
   | { readonly type: 'lost'; readonly lost: readonly TargetRef[]; readonly added: AffixSide | null }
   | {
       readonly type: 'abyssMissed';
       readonly blocks: TargetRef | null;
       readonly poolJam?: { readonly target: number; readonly kind: DesPoolJamKind };
+      /** What made room for it on a full side: a target, or junk that was blocking one. */
+      readonly lost?: readonly TargetRef[];
+      readonly freed?: readonly TargetRef[];
     }
   | { readonly type: 'removedJunk'; readonly side: AffixSide | null }
   | { readonly type: 'swappedJunk'; readonly removed: AffixSide; readonly added: AffixSide }
@@ -85,6 +97,16 @@ export interface LowJunk {
   readonly below: number;
   readonly min: number;
   readonly max: number;
+  /**
+   * Set when the range of totals overlaps a look-alike's: every split between prefixes and
+   * suffixes that belongs here. An item matches when one entry lists both of its counts.
+   */
+  readonly sides: readonly LowJunkSplit[] | null;
+}
+
+export interface LowJunkSplit {
+  readonly prefixes: readonly number[];
+  readonly suffixes: readonly number[];
 }
 
 export interface RouteBoard {
@@ -106,6 +128,8 @@ export interface RouteOutcome {
    * by id. Several when any of them leads here.
    */
   readonly removed: readonly string[] | null;
+  /** Set when another outcome reads the same but differs in whether a desecrated modifier is still on the item. */
+  readonly desecrated: 'kept' | 'gone' | null;
   readonly nextStepId: StepId | null;
   readonly nextSituationId: string | null;
   /** Expected uses from here, restarts included. */
@@ -392,22 +416,51 @@ function boardOf(st: LevelCState, ctx: ResolvedGoalContext): RouteBoard {
   return { prefixes: side('P'), suffixes: side('S') };
 }
 
-const lowJunk = (st: LevelCState, ctx: ResolvedGoalContext) => {
+/** Unlocked low junk per side. */
+interface LowCount { readonly p: number; readonly s: number }
+
+const lowJunk = (st: LevelCState, ctx: ResolvedGoalContext): LowCount => {
   const fp = fracPoolOf(st.fracId);
+  const pool = fp ? ctx.pools[fp.poolIdx] : undefined;
   const lockedPoolLow =
-    fp && (fp.kind === 1 || fp.kind === 3 || fp.kind === 5)
-      ? fp.kind === 1
-        ? ctx.pools[fp.poolIdx]?.symBlockerIsLow
-        : fp.kind === 3
-        ? ctx.pools[fp.poolIdx]?.extraBlockerIsLow
-        : ctx.pools[fp.poolIdx]?.extra2BlockerIsLow
-      : false;
-  return st.lowP + st.lowS - (fracJunkOf(st.fracId)?.isLow || lockedPoolLow ? 1 : 0);
+    fp?.kind === 1 ? pool?.symBlockerIsLow
+    : fp?.kind === 3 ? pool?.extraBlockerIsLow
+    : fp?.kind === 5 ? pool?.extra2BlockerIsLow
+    : false;
+  const locked = fracJunkOf(st.fracId);
+  return {
+    p: st.lowP - (locked?.isLow && locked.side === 'P' ? 1 : 0),
+    // Pools only hold suffixes.
+    s: st.lowS - ((locked?.isLow && locked.side === 'S') || lockedPoolLow ? 1 : 0),
+  };
 };
 
-/** Junk below this level is what Omen of Whittling would remove first, so it can change the plan. */
-function lowJunkHint(counts: readonly number[], ctx: ResolvedGoalContext): LowJunk {
-  return { below: ctx.whittleRefReq, min: Math.min(...counts), max: Math.max(...counts) };
+const totalRange = (counts: readonly LowCount[]) => {
+  const totals = counts.map((c) => c.p + c.s);
+  return { min: Math.min(...totals), max: Math.max(...totals) };
+};
+
+function splitBySide(counts: readonly LowCount[]): LowJunkSplit[] {
+  const sorted = (xs: Iterable<number>) => [...new Set(xs)].sort((a, b) => a - b);
+  const bySuffixes = new Map<string, { prefixes: number[]; suffixes: number[] }>();
+  for (const p of sorted(counts.map((c) => c.p))) {
+    const suffixes = sorted(counts.filter((c) => c.p === p).map((c) => c.s));
+    const same = bySuffixes.get(suffixes.join());
+    if (same) same.prefixes.push(p);
+    else bySuffixes.set(suffixes.join(), { prefixes: [p], suffixes });
+  }
+  return [...bySuffixes.values()];
+}
+
+/**
+ * Junk below this level is what Omen of Whittling would remove first, so it can change the plan.
+ * `group` holds the counts of every look-alike, this one's included. The total is enough while no two of
+ * their ranges overlap; otherwise all of them name the sides.
+ */
+function lowJunkHint(counts: readonly LowCount[], group: readonly (readonly LowCount[])[], ctx: ResolvedGoalContext): LowJunk {
+  const ranges = group.map(totalRange).sort((a, b) => a.min - b.min);
+  const overlap = ranges.some((r, i) => i > 0 && r.min <= ranges[i - 1].max);
+  return { below: ctx.whittleRefReq, ...totalRange(counts), sides: overlap ? splitBySide(counts) : null };
 }
 
 /** What the player can see of an item. Whether junk is low is left out; the hint covers it. */
@@ -429,6 +482,8 @@ const lookOf = (st: LevelCState) => {
     ...(st.known ? [`k${st.known}`, st.kfrac ?? 0] : []),
   ].join('.');
 };
+
+const hasDesecrated = (st: LevelCState) => st.desSlot !== 0;
 
 /** The player's own junk that this step removed, when the two items alone tell which it was. */
 function removedOwn(from: LevelCState, to: LevelCState, ctx: ResolvedGoalContext): string | null {
@@ -500,7 +555,7 @@ function outcomeOf(
       blockedTargets.push({ target: p.targetIdx, variant: 'extra2' });
       poolJammedS++;
     }
-    if (a.symBlk > b.symBlk && b.symHave <= a.symHave) freedRefs.push({ target: p.targetIdx, variant: 'sym' });
+    if (a.symBlk > b.symBlk) freedRefs.push({ target: p.targetIdx, variant: 'sym' });
     if (a.extraBlk > b.extraBlk && b.extraHave <= a.extraHave) freedRefs.push({ target: p.targetIdx, variant: 'extra' });
     if (a.extra2Blk > b.extra2Blk && b.extra2Have <= a.extra2Have) freedRefs.push({ target: p.targetIdx, variant: 'extra2' });
   }
@@ -522,6 +577,10 @@ function outcomeOf(
   const plainS = Math.max(0, dS - fixedJammedS - poolJammedS);
   const extraJunk: AffixSide | null = plainP + plainS === 1 ? (plainP === 1 ? 'P' : 'S') : null;
   const isAbyss = base.startsWith('DESECRATE');
+  // One junk modifier went and another came. When both are on the same side, neither count moves.
+  const swapped = dP + dS === 0;
+  const sideOf = (ref: TargetRef): AffixSide => (typeof ref === 'number' ? ctx.blockerSide[ref] : 'S');
+  const freedToo = freed ? { freed: freedRefs } : {};
 
   if (gained && lost) {
     return { text: { type: 'gainedAndLost', gained: gainedRefs, lost: lostRefs }, tone: 'loss' };
@@ -532,37 +591,42 @@ function outcomeOf(
   if (gained) {
     const via = base.startsWith('ESSENCE') ? 'essence' : isAbyss ? 'abyss' : 'roll';
     return {
-      text: { type: 'gained', via, gained: gainedRefs, replaced: removed, ...(extraJunk ? { junk: extraJunk } : {}) },
+      text: { type: 'gained', via, gained: gainedRefs, replaced: removed, ...freedToo, ...(extraJunk ? { junk: extraJunk } : {}) },
       tone: 'good',
     };
   }
-  if (lost && jammed) return { text: { type: 'lostToBlocker', lost: lostRefs }, tone: 'loss' };
+  if (lost && jammed) return { text: { type: 'lostToBlocker', lost: lostRefs, blocked: blockedTargets }, tone: 'loss' };
   if (jammed) {
     return {
-      text: { type: 'blocked', targets: blockedTargets, ...(extraJunk ? { junk: extraJunk } : {}) },
+      text: {
+        type: 'blocked',
+        targets: blockedTargets,
+        replaced: swapped ? removed ?? sideOf(blockedTargets[0]) : null,
+        ...freedToo,
+        ...(extraJunk ? { junk: extraJunk } : {}),
+      },
       tone: 'loss',
     };
   }
-  if (freed && !lost) return { text: { type: 'unblocked', targets: freedRefs }, tone: 'good' };
-  if (lost) return { text: { type: 'lost', lost: lostRefs, added }, tone: 'loss' };
   if (isAbyss) {
+    // A full side loses a modifier to make room, so say what went as well as what came.
+    const went = { ...(lost ? { lost: lostRefs } : {}), ...freedToo };
     const dpj = desPoolJunkOf(to.desSlot);
     if (dpj) {
-      const p = ctx.pools[dpj.poolIdx];
-      return {
-        text: {
-          type: 'abyssMissed',
-          blocks: null,
-          poolJam: { target: p.targetIdx, kind: dpj.kind },
-        },
-        tone: 'loss',
-      };
+      const poolJam = { target: ctx.pools[dpj.poolIdx].targetIdx, kind: dpj.kind };
+      return { text: { type: 'abyssMissed', blocks: null, poolJam, ...went }, tone: 'loss' };
     }
     const blocks = desJunkOf(to.desSlot)?.jams ?? -1;
-    return blocks >= 0
-      ? { text: { type: 'abyssMissed', blocks }, tone: 'loss' }
-      : { text: { type: 'abyssMissed', blocks: null }, tone: 'neutral' };
+    return {
+      text: { type: 'abyssMissed', blocks: blocks >= 0 ? blocks : null, ...went },
+      tone: blocks >= 0 || lost ? 'loss' : 'neutral',
+    };
   }
+  if (freed && !lost) {
+    const rolled = swapped ? added ?? sideOf(freedRefs[0]) : null;
+    return { text: { type: 'unblocked', targets: freedRefs, added: rolled }, tone: 'good' };
+  }
+  if (lost) return { text: { type: 'lost', lost: lostRefs, added }, tone: 'loss' };
   if (base.endsWith('ANNUL')) return { text: { type: 'removedJunk', side: removed }, tone: 'good' };
   if (added && removed) return { text: { type: 'swappedJunk', removed, added }, tone: 'neutral' };
   if (plainP + plainS === 2) return { text: { type: 'addedTwoJunk', p: plainP, s: plainS }, tone: 'neutral' };
@@ -605,6 +669,10 @@ class MinHeap {
     return top;
   }
 }
+
+/** Elimination moves from maps to plain arrays once at most this many states are left and this share of moves exists. */
+const MAX_CORE = 3000;
+const CORE_FILL = 0.1;
 
 /**
  * Expected visits (and visit-weighted total time) of each state within one base, under the policy:
@@ -649,7 +717,18 @@ function occupancyFrom(graph: MdpGraph, sol: SolverSolution, rootId: number) {
   for (let j = 0; j < n; j++) enqueue(j);
   const done = new Uint8Array(n);
   const plan: { k: number; out: number; from: [number, number][]; to: [number, number][] }[] = [];
+  /** What is left once nearly every state leads to every other, in elimination order from the end. */
+  let core: number[] = [];
   while (plan.length < n) {
+    const left = n - plan.length;
+    // Counting the moves takes a while, so look only now and then.
+    if (left <= MAX_CORE && left % 64 === 0) {
+      const rest = order.map((_, j) => j).filter((j) => !done[j]);
+      if (rest.reduce((sum, j) => sum + succ[j].size, 0) > CORE_FILL * left * left) {
+        core = rest;
+        break;
+      }
+    }
     const entry = queue.pop()!;
     const k = entry % n;
     if (done[k] || entry !== costOf(k) * n + k) continue;
@@ -674,10 +753,43 @@ function occupancyFrom(graph: MdpGraph, sol: SolverSolution, rootId: number) {
     for (const [m] of to) enqueue(m);
   }
 
+  // The same elimination on arrays. `moves[i][k]` with i < k keeps the chance of going from i to k when k was removed.
+  const coreAt = new Map(core.map((j, i) => [j, i]));
+  const moves = core.map((j) => {
+    const row = new Float64Array(core.length);
+    for (const [m, p] of succ[j]) if (m !== j) row[coreAt.get(m)!] = p;
+    return row;
+  });
+  const coreExit = Float64Array.from(core, (j) => exit[j]);
+  const coreOut = new Float64Array(core.length);
+  for (let k = core.length - 1; k >= 0; k--) {
+    const last = moves[k];
+    let out = coreExit[k];
+    for (let j = 0; j < k; j++) out += last[j];
+    coreOut[k] = out;
+    for (let i = 0; i < k; i++) {
+      const row = moves[i];
+      const share = row[k] / out;
+      if (share === 0) continue;
+      coreExit[i] += share * coreExit[k];
+      for (let j = 0; j < k; j++) row[j] += share * last[j];
+      row[i] = 0;
+    }
+  }
+
   const solve = (b: Float64Array) => {
     const rhs = b.slice();
     for (const { k, out, to } of plan) for (const [m, p] of to) rhs[m] += (rhs[k] * p) / out;
     const x = new Float64Array(n);
+    for (let k = core.length - 1; k >= 0; k--) {
+      const share = rhs[core[k]] / coreOut[k];
+      for (let j = 0; j < k; j++) rhs[core[j]] += share * moves[k][j];
+    }
+    for (let k = 0; k < core.length; k++) {
+      let sum = rhs[core[k]];
+      for (let i = 0; i < k; i++) sum += x[core[i]] * moves[i][k];
+      x[core[k]] = sum / coreOut[k];
+    }
     for (let q = plan.length - 1; q >= 0; q--) {
       const { k, out, from } = plan[q];
       x[k] = from.reduce((a, [i, p]) => a + x[i] * p, rhs[k]) / out;
@@ -745,12 +857,13 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = 
   interface Draft { id: string; stepId: StepId; action: string; states: number[] }
   const drafts = new Map<string, Draft>();
   const situationOf = new Map<number, string>();
-  const actionsByLook = new Map<string, Set<string>>();
+  const lowsByLook = new Map<string, Map<string, LowCount[]>>();
   for (let s = 0; s < graph.numStates; s++) {
     if (totalVisits[s] <= 0 || graph.isGoal[s]) continue;
     const look = lookOf(graph.states[s]);
     const action = actionOf(s).name;
-    (actionsByLook.get(look) ?? actionsByLook.set(look, new Set()).get(look)!).add(action);
+    const byAction = lowsByLook.get(look) ?? lowsByLook.set(look, new Map()).get(look)!;
+    (byAction.get(action) ?? byAction.set(action, []).get(action)!).push(lowJunk(graph.states[s], ctx));
     if (actionOf(s).isRestart) continue;
     const id = `${look}|${action}`;
     const draft = drafts.get(id) ?? { id, stepId: stepOf(action), action, states: [] };
@@ -766,8 +879,9 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = 
     const weight = d.states.reduce((a, s) => a + totalVisits[s], 0);
     const st = graph.states[d.states[0]];
     const merged = new Map<string, RouteOutcome>();
-    const lows = new Map<string, number[]>();
+    const lows = new Map<string, LowCount[]>();
     const removed = new Map<string, Set<string | null>>();
+    const desecrated = new Map<string, Set<boolean>>();
     for (const s of d.states) {
       const act = actionOf(s);
       for (let i = 0; i < act.targets.length; i++) {
@@ -786,6 +900,7 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = 
         const prev = merged.get(key);
         const total = (prev?.prob ?? 0) + prob;
         lows.set(key, [...(lows.get(key) ?? []), lowJunk(graph.states[t], ctx)]);
+        (desecrated.get(key) ?? desecrated.set(key, new Set()).get(key)!).add(hasDesecrated(graph.states[t]));
         (removed.get(key) ?? removed.set(key, new Set()).get(key)!).add(removedOwn(graph.states[s], graph.states[t], ctx));
         merged.set(key, {
           id: prev?.id ?? `${d.id}>${merged.size}`,
@@ -795,6 +910,7 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = 
           text,
           note: null,
           removed: null,
+          desecrated: null,
           nextStepId: nextSituationId ? drafts.get(nextSituationId)!.stepId : null,
           nextSituationId,
           remaining: ((prev?.remaining ?? 0) * (prev?.prob ?? 0) + sol.stepV[t] * prob) / total,
@@ -803,11 +919,17 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = 
     }
 
     const sameText = (a: RouteOutcome, b: RouteOutcome) => JSON.stringify(a.text) === JSON.stringify(b.text);
-    const outcomes = [...merged].map(([key, o]) =>
-      [...merged.values()].some((x) => x !== o && sameText(x, o))
-        ? tellApart(o, [...removed.get(key)!], lowJunkHint(lows.get(key)!, ctx))
-        : o
-    );
+    const outcomes = [...merged].map(([key, o]) => {
+      const sameWords = [...merged].filter(([, x]) => sameText(x, o)).map(([k]) => k);
+      const desecratedOf = (k: string) => [...desecrated.get(k)!].sort().join();
+      const alike = sameWords.filter((k) => desecratedOf(k) === desecratedOf(key));
+      const [kept, mixed] = [...desecrated.get(key)!];
+      const told: RouteOutcome =
+        alike.length < sameWords.length && mixed === undefined ? { ...o, desecrated: kept ? 'kept' : 'gone' } : o;
+      return alike.length > 1
+        ? tellApart(told, [...removed.get(key)!], lowJunkHint(lows.get(key)!, alike.map((k) => lows.get(k)!), ctx))
+        : told;
+    });
 
     const materials = actionMaterials(d.action, st, ctx);
     for (const m of materials) {
@@ -816,9 +938,8 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution, startId = 
     }
 
     let hint: LowJunk | null = null;
-    if ((actionsByLook.get(lookOf(st))?.size ?? 0) > 1) {
-      hint = lowJunkHint(d.states.map((s) => lowJunk(graph.states[s], ctx)), ctx);
-    }
+    const byAction = lowsByLook.get(lookOf(st))!;
+    if (byAction.size > 1) hint = lowJunkHint(byAction.get(d.action)!, [...byAction.values()], ctx);
 
     const step = steps.get(d.stepId) ?? { situations: [], uses: 0, time: 0 };
     step.uses += weight;

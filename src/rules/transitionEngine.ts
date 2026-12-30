@@ -155,8 +155,10 @@ export interface ResolvedGoalContext {
   readonly targets: readonly ResolvedTarget[];
   readonly pools: readonly ResolvedPoolTarget[];
   readonly fullMask: number;
+  /** Sides where the targets need every slot, so one piece of locked junk there ends the item. */
+  readonly noRoomForLockedJunk: Readonly<Record<AffixSide, boolean>>;
   readonly whittleRefReq: number;
-  /** Whether junk tiers are split into low/high for Omen of Whittling (only needed when omens are enabled). */
+  /** Whether junk tiers are split into low/high for Omen of Whittling (only needed when that omen can be used). */
   readonly trackLow: boolean;
   /** Whether a Regal Essence must set craftedId (only needed when a Perfect Essence target exists). */
   readonly trackCrafted: boolean;
@@ -254,6 +256,29 @@ export const fracJunkCode = (side: AffixSide, isLow: boolean) => (isLow ? 103 : 
 export function fracJunkOf(fracId: number): { side: AffixSide; isLow: boolean } | null {
   if (fracId < 100 || fracId === FRAC_DEAD) return null;
   return { side: fracId === 100 || fracId === 103 ? 'P' : 'S', isLow: fracId >= 103 };
+}
+
+/**
+ * An item whose locked junk rules the goal out. Only a new base helps, so nothing but the lock matters any more, and
+ * all such items share one state per kind of lock. Keeping them apart once made up half of a graph.
+ */
+export function mergeDeadItem(st: LevelCState, ctx: Pick<ResolvedGoalContext, 'noRoomForLockedJunk'>): LevelCState {
+  if (!isDeadItem(st, ctx)) return st;
+  const side = fracJunkOf(st.fracId)?.side;
+  return {
+    ...startStateC(),
+    rarity: st.rarity,
+    highP: side === 'P' ? 1 : 0,
+    highS: side === 'S' ? 1 : 0,
+    fracId: side ? fracJunkCode(side, false) : FRAC_DEAD,
+  };
+}
+
+/** Whether locked junk blocks a target for good, or takes a slot that a target needs. */
+export function isDeadItem(st: LevelCState, ctx: Pick<ResolvedGoalContext, 'noRoomForLockedJunk'>): boolean {
+  if (st.fracId === FRAC_DEAD) return true;
+  const locked = fracJunkOf(st.fracId);
+  return locked !== null && ctx.noRoomForLockedJunk[locked.side];
 }
 
 type JunkField = 'lowP' | 'highP' | 'lowS' | 'highS';
@@ -562,7 +587,7 @@ export function resolveGoalContext(
 
   const nonDesTargets = targets.filter((t) => !t.isDesecrated && !t.isBloodmarked);
   const whittleRefReq = Math.min(...(nonDesTargets.length > 0 ? nonDesTargets : targets).map((t) => t.minReq));
-  const trackLow = goal.enabledMechanisms.omens;
+  const trackLow = isCurrencyOn('omen_whittling') && isCurrencyOn('chaos') && whittleRefReq > 1;
   const trackCrafted = targets.some((t) => t.essence?.tier === 'perfect');
   const isLowLevel = (req: number) => trackLow && req < whittleRefReq;
 
@@ -1557,6 +1582,7 @@ export function resolveGoalContext(
     magicStart = { state, mods: resolvedMods };
   }
 
+  const noRoomForLockedJunk = { P: pCount >= maxP, S: sCount >= maxS };
   let rareStart: ResolvedMagicStart | null = null;
   let desPlainTarget = -1;
   let craftedBlocks = -1;
@@ -1684,7 +1710,7 @@ export function resolveGoalContext(
       const all = rememberKnown((1 << junk.length) - 1, kfrac, junk, forgetAfter);
       state = { ...state, known: all, kfrac };
     }
-    rareStart = { state, mods };
+    rareStart = { state: mergeDeadItem(state, { noRoomForLockedJunk }), mods };
   }
   // A Rare-only base has no fresh one to go back to, and nothing brings back a modifier it can only hold.
   const replaceable = !goal.rareStart || !(isRareOnlyBase(pool.base.id) || goal.targets.some((t) => t.isHeldOnly));
@@ -1750,6 +1776,7 @@ export function resolveGoalContext(
     fullMask,
     whittleRefReq,
     trackLow,
+    noRoomForLockedJunk,
     trackCrafted,
     canRestart,
     blockerSide,
@@ -1848,16 +1875,17 @@ interface Removal extends RawOutcome {
   readonly thinned?: AffixSide;
 }
 
-function normalizeTransitions(list: readonly RawOutcome[]) {
+function normalizeTransitions(list: readonly RawOutcome[], ctx: ResolvedGoalContext) {
   const map = new Map<string, { state: LevelCState; key: string; prob: number }>();
   let sum = 0;
   for (const item of list) {
     if (item.prob <= 0) continue;
-    const key = item.key ?? stateKeyC(item.state);
+    const state = mergeDeadItem(item.state, ctx);
+    const key = state === item.state ? item.key ?? stateKeyC(state) : stateKeyC(state);
     sum += item.prob;
     const prev = map.get(key);
     if (prev) prev.prob += item.prob;
-    else map.set(key, { state: item.state, key, prob: item.prob });
+    else map.set(key, { state, key, prob: item.prob });
   }
   if (Math.abs(sum - 1) > 1e-6) {
     throw new AppError({ code: 'badProbabilities', sum });
@@ -1917,7 +1945,7 @@ export function enumerateActionsC(
 
   const pushAction = (action: TargetedAction, outcomes: readonly RawOutcome[]) => {
     if (outcomes.length === 0) return;
-    actions.push({ action, isRestart: false, transitions: normalizeTransitions(outcomes) });
+    actions.push({ action, isRestart: false, transitions: normalizeTransitions(outcomes, ctx) });
   };
 
   /** Push normal -> greater -> perfect variants, skipping identical distributions for speed. */
@@ -1932,7 +1960,7 @@ export function enumerateActionsC(
       if (minLvl > 1 && goal.ilvl < minLvl) continue;
       const raw = buildForTier(minLvl, tier);
       if (raw.length === 0) continue;
-      const norm = normalizeTransitions(raw);
+      const norm = normalizeTransitions(raw, ctx);
       if (emitted.some((prev) => transitionsEqual(prev, norm))) continue;
       emitted.push(norm);
       actions.push({
@@ -2420,7 +2448,7 @@ export function enumerateActionsC(
   }
 
   // The junk locked in for good keeps a target out, so nothing but a new base helps.
-  if (st.fracId === FRAC_DEAD) return actions;
+  if (isDeadItem(st, ctx)) return actions;
 
   /**
    * Deterministic sacrifice of one unheld junk modifier on `side` for Forgemark / Bloodmark.

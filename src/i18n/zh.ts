@@ -20,6 +20,16 @@ export type Method = MechanismId;
 const SIDE: Readonly<Record<AffixSide, string>> = { P: '前綴', S: '後綴' };
 const list = (items: readonly string[]) => items.join('、');
 const range = ({ min, max }: LowJunk) => (min === max ? `${min}` : `${min}–${max}`);
+/** Ascending counts, with neighbours joined: 0, 1, 3 is "0–1" and "3". */
+export const countRuns = (counts: readonly number[]): string[] => {
+  const runs: { min: number; max: number }[] = [];
+  for (const n of counts) {
+    const last = runs.at(-1);
+    if (last && last.max === n - 1) last.max = n;
+    else runs.push({ min: n, max: n });
+  }
+  return runs.map(({ min, max }) => (min === max ? `${min}` : `${min}–${max}`));
+};
 
 const steps: Readonly<Record<StepId, readonly [name: string, why: string]>> = {
   NEW_BASE_TRANSMUTE: ['點蛻變', '白底隨機出一條詞，出什麼決定下一手。'],
@@ -58,8 +68,24 @@ const steps: Readonly<Record<StepId, readonly [name: string, why: string]>> = {
   DESECRATE_DEXTRAL_LICH_ECHOES: ['揭氏族深淵後綴', '保證第一項是該氏族的詞，沒中還能重抽一次。'],
 };
 
+function missed(o: Extract<OutcomeText, { type: 'abyssMissed' }>, name: TargetName): string {
+  if (o.poolJam) {
+    if (o.poolJam.kind === 'extra') return `沒揭到，拿到會卡住 {${name(o.poolJam.target, 'extra')}} 的深淵雜詞`;
+    if (o.poolJam.kind === 'extra2') return `沒揭到，拿到會卡住 {${name(o.poolJam.target, 'extra2')}} 的深淵雜詞`;
+    if (o.poolJam.kind === 'sym1_extra') {
+      return `沒揭到，拿到會卡住 {${name(o.poolJam.target, 'sym')}} 與 {${name(o.poolJam.target, 'extra')}} 的深淵雜詞`;
+    }
+    return o.poolJam.kind === 'sym2'
+      ? `沒揭到，拿到會卡住 2 條 {${name(o.poolJam.target, 'sym')}} 的深淵雜詞`
+      : `沒揭到，拿到會卡住 {${name(o.poolJam.target, 'sym')}} 的深淵雜詞`;
+  }
+  return o.blocks === null ? '沒揭到，只能先拿一條深淵雜詞' : `沒揭到，拿到會卡住 {${refName(o.blocks, name)}} 的深淵雜詞`;
+}
+
 function outcome(o: OutcomeText, name: TargetName): string {
   const names = (targets: readonly TargetRef[]) => list(targets.map((t) => `{${refName(t, name)}}`));
+  const replacing = (side: AffixSide | null, freed?: readonly TargetRef[]) =>
+    freed ? `，換掉卡住 ${names(freed)} 的同類詞` : side ? `，換掉一條${SIDE[side]}雜詞` : '';
   switch (o.type) {
     case 'lockedBlocker': return '鎖到擋住目標的詞';
     case 'lockedPoolBlocker': return `鎖到卡住 ${names([o.target])} 的同類詞`;
@@ -69,24 +95,16 @@ function outcome(o: OutcomeText, name: TargetName): string {
     case 'gainedAndBlocked': return `出 ${names(o.gained)}，但也出了卡住 ${names(o.blocked)} 的同類詞`;
     case 'gained': {
       const verb = { roll: '出', essence: '必定拿到', abyss: '揭到', forgemark: '標記鎖出', bloodmark: '血瓶鎖出' }[o.via];
-      return `${verb} ${names(o.gained)}${o.replaced ? `，換掉一條${SIDE[o.replaced]}雜詞` : ''}${o.junk ? `，另出一條沒用的${SIDE[o.junk]}` : ''}`;
+      return `${verb} ${names(o.gained)}${replacing(o.replaced, o.freed)}${o.junk ? `，另出一條沒用的${SIDE[o.junk]}` : ''}`;
     }
-    case 'lostToBlocker': return `洗掉 ${names(o.lost)}，補回一條同類但不合格的詞`;
-    case 'blocked': return `出 ${names(o.targets)} 的同類詞，但不合格，位子被卡住${o.junk ? `，另出一條沒用的${SIDE[o.junk]}` : ''}`;
-    case 'unblocked': return `拿掉卡住 ${names(o.targets)} 的同類詞`;
+    case 'lostToBlocker': return `洗掉 ${names(o.lost)}，補回卡住 ${names(o.blocked)} 的同類詞`;
+    case 'blocked': return `出 ${names(o.targets)} 的同類詞，但不合格，位子被卡住${replacing(o.replaced, o.freed)}${o.junk ? `，另出一條沒用的${SIDE[o.junk]}` : ''}`;
+    case 'unblocked': return `拿掉卡住 ${names(o.targets)} 的同類詞${o.added ? `，補回沒用的${SIDE[o.added]}` : ''}`;
     case 'lost': return `洗掉 ${names(o.lost)}${o.added ? `，補回沒用的${SIDE[o.added]}` : ''}`;
-    case 'abyssMissed':
-      if (o.poolJam) {
-        if (o.poolJam.kind === 'extra') return `沒揭到，拿到會卡住 {${name(o.poolJam.target, 'extra')}} 的深淵雜詞`;
-        if (o.poolJam.kind === 'extra2') return `沒揭到，拿到會卡住 {${name(o.poolJam.target, 'extra2')}} 的深淵雜詞`;
-        if (o.poolJam.kind === 'sym1_extra') {
-          return `沒揭到，拿到會卡住 {${name(o.poolJam.target, 'sym')}} 與 {${name(o.poolJam.target, 'extra')}} 的深淵雜詞`;
-        }
-        return o.poolJam.kind === 'sym2'
-          ? `沒揭到，拿到會卡住 2 條 {${name(o.poolJam.target, 'sym')}} 的深淵雜詞`
-          : `沒揭到，拿到會卡住 {${name(o.poolJam.target, 'sym')}} 的深淵雜詞`;
-      }
-      return o.blocks === null ? '沒揭到，只能先拿一條深淵雜詞' : `沒揭到，拿到會卡住 ${names([o.blocks])} 的深淵雜詞`;
+    case 'abyssMissed': {
+      const went = o.lost ? `，並洗掉 ${names(o.lost)}` : o.freed ? `，並拿掉卡住 ${names(o.freed)} 的同類詞` : '';
+      return missed(o, name) + went;
+    }
     case 'removedJunk': return `拿掉一條${o.side ? SIDE[o.side] : ''}雜詞`;
     case 'swappedJunk': return `${SIDE[o.removed]}雜詞換成${SIDE[o.added]}雜詞`;
     case 'addedTwoJunk':
@@ -236,7 +254,13 @@ export const zh = {
   outcome,
   slot,
   error,
-  lowJunk: (j: LowJunk) => `沒鎖的雜詞裡，需求等級低於 ${j.below} 的有\u00a0${range(j)}\u00a0條`,
+  desecratedLeft: { kept: '深淵詞還在', gone: '深淵詞已經不在' },
+  lowJunk: (j: LowJunk) =>
+    j.sides
+      ? `沒鎖的雜詞裡，需求等級低於 ${j.below} 的有：${j.sides
+          .map((x) => `前綴\u00a0${countRuns(x.prefixes).join('或')}\u00a0條、後綴\u00a0${countRuns(x.suffixes).join('或')}\u00a0條`)
+          .join('，或')}`
+      : `沒鎖的雜詞裡，需求等級低於 ${j.below} 的有\u00a0${range(j)}\u00a0條`,
   loading: '載入中…',
   loadingSlow: '載入得比平常久',
   loadingSlowNote: '請再等一下。如果一直沒有畫面，請重新整理。',
@@ -273,6 +297,10 @@ export const zh = {
     return `留不留差不多：這件黃裝繼續做約要 *${keep}* 手，換${base}平均 *${fresh}* 手做成，用掉 *${bases}* ${unit}${base}。做法從${base}開始`;
   },
   aboutEqual: '兩種手數差不多，留不留都可以。',
+  /** The goal only fitted without this omen. */
+  /** `omen` is null when only what is known about the player's own junk was simplified. */
+  improving: (omen: string | null) => `這是先算出來的簡化版${omen ? `，還沒考慮${omen}` : ''}。正在算更準的版本，算好會自動更新；跟著做的時候不會換掉。`,
+  skippedOmen: (omen: string) => `這個組合太大，做法沒有考慮${omen}。用上它可能更省，有些組合會差很多。`,
   refining: '正在用模擬校正手數…',
   refined: (trials: string, percent: string) =>
     `手數已用 ${trials} 次模擬校正，計算誤差在 ±${percent}% 內（權重是估算的，不算在內）。`,
@@ -448,6 +476,7 @@ export const zh = {
   usesDone: (n: number) => `已做 ${n} 手`,
   stepBack: '上一步',
   stopFollowing: '結束跟做',
+  showBetter: (uses: string) => `改看更準的做法（平均 ${uses} 手）`,
   toChoices: '選裝備',
   fitAll: '看全圖',
   zoomOut: '縮小',
@@ -705,7 +734,7 @@ export const zh = {
         },
         manyTargets: {
           what: '目標很多的裝備',
-          why: '全部在你的瀏覽器裡算，超過 15 萬種裝備狀態就會停下來。',
+          why: '全部在你的瀏覽器裡算，組合很大時會先給不考慮削切之兆的簡化版，再算更準的。連簡化版都超過 15 萬種裝備狀態，或 30 秒內算不出來，就會停下來。',
           instead: '拿掉一兩條目標再試。',
         },
       },

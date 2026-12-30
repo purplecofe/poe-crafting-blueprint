@@ -374,6 +374,7 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
   const multiBlkCount = ctx.targets.filter((t) => !t.pool && t.blockedGroups.size > 1).length;
   const useBig = usePools || multiBlkCount > 1;
   const requiredS = ctx.targets.reduce((sum, t) => sum + (t.side === 'S' ? (t.pool ? t.pool.count : 1) : 0), 0);
+  const requiredP = ctx.targets.filter((t) => t.side === 'P').length;
   const poolDeadArr = ctx.pools.map((p) =>
     isFracDeadPoolBlocker(
       maxS,
@@ -387,6 +388,15 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
   const encodeFrac = (f: number) => (f === -1 ? 0 : f === 100 ? 14 : f === 101 ? 15 : f === FRAC_DEAD ? 13 : f === 103 ? 11 : f === 104 ? 12 : f + 1);
   const encodeFracBig = (f: number) =>
     f === -1 ? 0 : f === 100 ? 21 : f === 101 ? 22 : f === FRAC_DEAD ? 23 : f === 103 ? 24 : f === 104 ? 25 : f + 1;
+  /**
+   * Items whose locked junk leaves no way to finish share one graph state per kind of lock and rarity.
+   * By encoded lock: 0 when the item can go on, otherwise that kind. By kind * 3 + rarity: the state, or -1.
+   */
+  const deadKindOf = new Uint8Array(32);
+  [[FRAC_DEAD], requiredP >= maxP ? [100, 103] : [], requiredS >= maxS ? [101, 104] : []].forEach((codes, i) => {
+    for (const f of codes) deadKindOf[usePools ? encodeFracBig(f) : encodeFrac(f)] = i + 1;
+  });
+  const deadState = new Int32Array(12).fill(-1);
   const packC = (
     r: number,
     m: number,
@@ -443,7 +453,9 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
   const actMinLvl = new Int8Array(graph.numStates);
   for (let s = 0; s < graph.numStates; s++) {
     const st = graph.states[s];
-    if (useBig) {
+    const deadKind = deadKindOf[usePools ? encodeFracBig(st.fracId) : encodeFrac(st.fracId)];
+    if (deadKind > 0) deadState[deadKind * 3 + st.rarity] = s;
+    else if (useBig) {
       const idx =
         st.rarity === 0
           ? 0n
@@ -572,6 +584,7 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
   const knownFrac = () => (known && fracSlot >= 0 ? slotKnown[fracSlot] : 0);
   /** Graph state of the current item, or -1. */
   const stateNow = (): number => {
+    if (deadKindOf[fracCode] > 0) return deadState[deadKindOf[fracCode] * 3 + rarity];
     if (useBig) {
       return (
         slotOfBig.get(

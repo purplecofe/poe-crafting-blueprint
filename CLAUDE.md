@@ -26,18 +26,20 @@ Set `ROUTE_DUMP=1` (Chinese) or `ROUTE_DUMP=en` when running `tests/route-map.te
 
 1. `data/loader.ts` `resolveWeaponPool`: dataset + base + ilvl + weight overlay → rollable mods.
 2. `rules/transitionEngine.ts` `resolveGoalContext`: targets, blockers, roll distributions.
-3. `solver/mdpGraph.ts` `buildMdpGraph`: BFS over `enumerateActionsC`, capped at 150,000 states.
+3. `solver/stagedSolve.ts` `solveStaged` runs steps 3 and 4. `mdpGraph.ts` `buildMdpGraph`: BFS over `enumerateActionsC`, capped at 150,000 states. Over the cap, or after 3 s of building, it first solves a draft without Omen of Whittling, which the page shows at once; then it finishes the exact graph, starting the search from the draft's costs. Over the cap the draft is the answer.
 4. `solver/howardSolver.ts` `solveMdp`: policy iteration until the policy is proven within 0.1% of the best (`gap`). `converged` is false if that fails.
 5. `solver/routeMap.ts` `extractRouteMap`: policy → the steps, situations and outcomes the UI renders.
 6. `solver/refine.ts` `refineSteps`: after the route is on screen, measures the same policy on concrete items until the count is within 0.1% (99% interval), or 60 s pass.
 
-`App.tsx` starts a new worker for each change and terminates the old one. The worker posts `SOLVED`, then one or two `REFINED`, and is terminated at `done`. The 0.1% is against our own rules and weights: it does not make the weights exact or prove the route optimal, so never word it that way. The worker also returns a `PolicyGraphModel` (`policyGraphExtractor.ts`) and handles `RUN_MC`; the current UI uses neither, but tests cover the extractor and the Monte Carlo code.
+`App.tsx` starts a new worker for each change and terminates the old one. The worker posts `SOLVED` (for a draft with `improving`, followed by a second `SOLVED` or `DRAFT_KEPT`), then one or two `REFINED`, and is terminated at `done`. The page's 30 s limit (90 s from a Rare start) only applies until the first route; after that nothing may turn it into an error. A better route never replaces one the player is following: it waits in `solved.better`. The 0.1% is against our own rules and weights: it does not make the weights exact or prove the route optimal, so never word it that way. The worker also returns a `PolicyGraphModel` (`policyGraphExtractor.ts`) and handles `RUN_MC`; the current UI uses neither, but tests cover the extractor and the Monte Carlo code.
 
 ## Rules and state model
 
 - `LevelCState` (`data/types.ts`) is a lossy abstraction of an item: a bitmask of held targets plus counts of low/high junk. `blk`, `fracId` and `desSlot` use numeric codes documented on the type; abyss junk codes go through `desJunkCode`/`desJunkOf`.
 - Merging items that behave differently makes routes loop forever. This has happened with junk that shares a target's mod group, fractured junk and abyss junk. The "never get stuck" tests in `route-map.test.ts` guard it; add a case there for any similar bug.
-- A Rare start (`goal.rareStart`) names the item's own junk: `known` is a bitmask over `ctx.known`, `kfrac` the locked one. The rest is forgotten once `FORGET_AFTER` pieces are gone. Over the state cap, the worker retries with 1 and then 0.
+- A Rare start (`goal.rareStart`) names the item's own junk: `known` is a bitmask over `ctx.known`, `kfrac` the locked one. The rest is forgotten once `FORGET_AFTER` pieces are gone. Over the state cap, `solveStaged` retries with 1 and then 0; a draft uses 0.
+- An item whose locked junk rules the goal out (`isDeadItem`) can only be replaced, so `mergeDeadItem` gives all of them one state per kind of lock and rarity. `monteCarlo.ts` has its own version (`deadKindOf`).
+- Junk is split into low and high (`trackLow`) only while Omen of Whittling can be used, because it multiplies the states.
 - Without a replacement base (`canRestart` false: the bases in `RARE_ONLY_BASES`, or a kept Genesis Tree or Otherworldly target) the graph drops every action that could ruin the item.
 - A new `LevelCState` field or code must also reach `stateKeyC`, and `packC`/`encodeFrac` in `monteCarlo.ts`, which have fixed ranges per field.
 - `monteCarlo.ts` deliberately reimplements the rules on concrete mods to check the solver. Change both when a rule changes, and don't make it share transition code. If the gap grows, find the modelling error rather than loosening the test tolerance.
