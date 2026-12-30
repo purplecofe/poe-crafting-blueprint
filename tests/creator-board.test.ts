@@ -33,6 +33,8 @@ const data = JSON.parse(readFileSync('public/data/poe2-weapons.json', 'utf8'));
 it('offers every material in the game data once, not only those a route can use', () => {
   const names = listAllMaterials(data).map((x) => x.name);
   expect(new Set(names).size).toBe(names.length);
+  expect(names).toEqual(expect.arrayContaining(['Divine Orb', 'Vaal Orb', 'Orb of Alchemy', 'Flesh Catalyst', 'Diluted Liquid Ire', 'Runic Alloy']));
+  expect(names).not.toContain('Orb of Scouring');
   expect([...names].sort()).toEqual([...Object.values(data.currencies).flat(), ...data.runes].map((x) => x.name).sort());
 });
 

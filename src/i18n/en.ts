@@ -608,7 +608,7 @@ export const en: Messages = {
     lock: 'Lock',
     lockLine: (line) => `Lock ${line}`,
     materials: 'Currency',
-    materialGroups: { all: 'All', orbs: 'Currency', omens: 'Omens', essences: 'Essences', desecration: 'Desecration', forgemark: 'Forgemarks', bloodmark: 'Bloodvials', runes: 'Runes' },
+    materialGroups: { all: 'All', orbs: 'Currency', omens: 'Omens', essences: 'Essences', desecration: 'Desecration', forgemark: 'Forgemarks', bloodmark: 'Bloodvials', runes: 'Runes', catalysts: 'Catalysts', emotions: 'Emotions', verisium: 'Verisium' },
     findMaterial: 'Search all currency',
     addMaterial: 'Add currency',
     noMaterial: (query) => `Nothing matches "${query}"`,

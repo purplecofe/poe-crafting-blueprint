@@ -44,7 +44,7 @@ function Pick<T extends string | number>({ label, value, options, onChange }: { 
   );
 }
 
-const GROUPS = ['all', 'orbs', 'omens', 'essences', 'desecration', 'forgemark', 'bloodmark', 'runes'] as const satisfies readonly (keyof Messages['creator']['materialGroups'])[];
+const GROUPS = ['all', 'orbs', 'omens', 'essences', 'desecration', 'forgemark', 'bloodmark', 'runes', 'catalysts', 'emotions', 'verisium'] as const satisfies readonly (keyof Messages['creator']['materialGroups'])[];
 
 function Materials({ value, onChange }: { value: readonly string[]; onChange: (v: readonly string[]) => void }) {
   const { m: { creator }, nameOf } = useWords();

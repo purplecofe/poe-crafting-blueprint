@@ -533,6 +533,9 @@ export interface WeaponDataset extends DatasetVersionMeta {
     readonly desecrate: readonly CurrencyMeta[];
     readonly forgemark: readonly CurrencyMeta[];
     readonly bloodmark: readonly CurrencyMeta[];
+    readonly catalysts: readonly CurrencyMeta[];
+    readonly emotions: readonly CurrencyMeta[];
+    readonly verisium: readonly CurrencyMeta[];
   };
 }
 
