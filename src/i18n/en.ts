@@ -5,7 +5,7 @@ import type { CurrencyGroupId, EssenceTier } from '../rules/mechanicsRegistry';
 import type { LowJunk, OutcomeText, RouteSlot, StepId, TargetRef } from '../solver/routeMap';
 import type { AffixSource, ModSource } from '../ui/affixes';
 import type { Messages } from './index';
-import { faq, type Method, type ModName, type TargetName } from './zh';
+import { countRuns, faq, type Method, type ModName, type TargetName } from './zh';
 
 const refName = (ref: TargetRef, name: TargetName) => (typeof ref === 'number' ? name(ref) : name(ref.target, ref.variant));
 
@@ -14,8 +14,13 @@ const and = new Intl.ListFormat('en', { type: 'conjunction' });
 const or = new Intl.ListFormat('en', { type: 'disjunction' });
 const range = ({ min, max }: LowJunk) => (min === max ? `${min}` : `${min}–${max}`);
 /** Only a bare "1" is singular: English says "1.0 uses". */
-const noun = (n: string | number, one: string) => (String(n) === '1' ? one : `${one}s`);
+const noun = (n: string | number, one: string) => (String(n) === '1' ? one : one.endsWith('x') ? `${one}es` : `${one}s`);
 const count = (n: string | number, one: string) => `${n} ${noun(n, one)}`;
+
+const sideCount = (counts: readonly number[], side: AffixSide) => {
+  const n = countRuns(counts).join(' or ');
+  return count(n, SIDE[side]);
+};
 
 const steps: Readonly<Record<StepId, readonly [name: string, why: string]>> = {
   NEW_BASE_TRANSMUTE: ['Transmute a base', 'Gives a white base one random modifier. What you get decides the next move.'],
@@ -54,8 +59,26 @@ const steps: Readonly<Record<StepId, readonly [name: string, why: string]>> = {
   DESECRATE_DEXTRAL_LICH_ECHOES: ['Desecrate a Lich suffix', 'Guarantees the target Lich on the first choice, with one reroll.'],
 };
 
+function missed(o: Extract<OutcomeText, { type: 'abyssMissed' }>, name: TargetName): string {
+  if (o.poolJam) {
+    if (o.poolJam.kind === 'extra') return `Missed, and the junk you have to take blocks {${name(o.poolJam.target, 'extra')}}`;
+    if (o.poolJam.kind === 'extra2') return `Missed, and the junk you have to take blocks {${name(o.poolJam.target, 'extra2')}}`;
+    if (o.poolJam.kind === 'sym1_extra') {
+      return `Missed, and the junk you have to take blocks {${name(o.poolJam.target, 'sym')}} and {${name(o.poolJam.target, 'extra')}}`;
+    }
+    return o.poolJam.kind === 'sym2'
+      ? `Missed, and the junk you have to take blocks 2 {${name(o.poolJam.target, 'sym')}}`
+      : `Missed, and the junk you have to take blocks {${name(o.poolJam.target, 'sym')}}`;
+  }
+  return o.blocks === null
+    ? 'Missed, so you have to take a junk desecrated modifier'
+    : `Missed, and the junk you have to take blocks {${refName(o.blocks, name)}}`;
+}
+
 function outcome(o: OutcomeText, name: TargetName): string {
   const names = (targets: readonly TargetRef[]) => and.format(targets.map((t) => `{${refName(t, name)}}`));
+  const replacing = (side: AffixSide | null, freed?: readonly TargetRef[]) =>
+    freed ? `, replacing the modifier blocking ${names(freed)}` : side ? `, replacing a junk ${SIDE[side]}` : '';
   switch (o.type) {
     case 'lockedBlocker': return 'Locked a modifier that keeps a target out';
     case 'lockedPoolBlocker': return `Locked a related modifier blocking ${names([o.target])}`;
@@ -65,26 +88,16 @@ function outcome(o: OutcomeText, name: TargetName): string {
     case 'gainedAndBlocked': return `Hit ${names(o.gained)}, but also rolled a related modifier blocking ${names(o.blocked)}`;
     case 'gained': {
       const verb = { roll: 'Hit', essence: 'Guaranteed', abyss: 'Revealed', forgemark: 'Forgemarked', bloodmark: 'Bloodmarked' }[o.via];
-      return `${verb} ${names(o.gained)}${o.replaced ? `, replacing a junk ${SIDE[o.replaced]}` : ''}${o.junk ? ` and a junk ${SIDE[o.junk]}` : ''}`;
+      return `${verb} ${names(o.gained)}${replacing(o.replaced, o.freed)}${o.junk ? ` and a junk ${SIDE[o.junk]}` : ''}`;
     }
-    case 'lostToBlocker': return `Lost ${names(o.lost)} and rolled a related modifier that does not count`;
-    case 'blocked': return `Rolled a related modifier that does not count and blocks ${names(o.targets)}${o.junk ? `, plus a junk ${SIDE[o.junk]}` : ''}`;
-    case 'unblocked': return `Removed the modifier blocking ${names(o.targets)}`;
+    case 'lostToBlocker': return `Lost ${names(o.lost)} and rolled a related modifier blocking ${names(o.blocked)}`;
+    case 'blocked': return `Rolled a related modifier that does not count and blocks ${names(o.targets)}${replacing(o.replaced, o.freed)}${o.junk ? `, plus a junk ${SIDE[o.junk]}` : ''}`;
+    case 'unblocked': return `Removed the modifier blocking ${names(o.targets)}${o.added ? ` and rolled a junk ${SIDE[o.added]}` : ''}`;
     case 'lost': return `Lost ${names(o.lost)}${o.added ? ` and rolled a junk ${SIDE[o.added]}` : ''}`;
-    case 'abyssMissed':
-      if (o.poolJam) {
-        if (o.poolJam.kind === 'extra') return `Missed, and the junk you have to take blocks {${name(o.poolJam.target, 'extra')}}`;
-        if (o.poolJam.kind === 'extra2') return `Missed, and the junk you have to take blocks {${name(o.poolJam.target, 'extra2')}}`;
-        if (o.poolJam.kind === 'sym1_extra') {
-          return `Missed, and the junk you have to take blocks {${name(o.poolJam.target, 'sym')}} and {${name(o.poolJam.target, 'extra')}}`;
-        }
-        return o.poolJam.kind === 'sym2'
-          ? `Missed, and the junk you have to take blocks 2 {${name(o.poolJam.target, 'sym')}}`
-          : `Missed, and the junk you have to take blocks {${name(o.poolJam.target, 'sym')}}`;
-      }
-      return o.blocks === null
-        ? 'Missed, so you have to take a junk desecrated modifier'
-        : `Missed, and the junk you have to take blocks ${names([o.blocks])}`;
+    case 'abyssMissed': {
+      const went = o.lost ? `. Lost ${names(o.lost)}` : o.freed ? `. Removed the modifier blocking ${names(o.freed)}` : '';
+      return missed(o, name) + went;
+    }
     case 'removedJunk': return `Removed a junk ${o.side ? SIDE[o.side] : 'modifier'}`;
     case 'swappedJunk': return `Swapped a junk ${SIDE[o.removed]} for a junk ${SIDE[o.added]}`;
     case 'addedTwoJunk':
@@ -215,7 +228,13 @@ export const en: Messages = {
   outcome,
   slot,
   error,
-  lowJunk: (j) => `Unlocked junk modifiers below level ${j.below}: ${range(j)}`,
+  desecratedLeft: { kept: 'The desecrated modifier is still there', gone: 'The desecrated modifier is gone' },
+  lowJunk: (j) =>
+    `Unlocked junk modifiers below level ${j.below}: ${
+      j.sides
+        ? j.sides.map((x) => `${sideCount(x.prefixes, 'P')} and ${sideCount(x.suffixes, 'S')}`).join(', or ')
+        : range(j)
+    }`,
   loading: 'Loading…',
   loadingSlow: 'This is taking longer than usual',
   loadingSlowNote: 'If nothing appears, reload the page.',
@@ -276,6 +295,8 @@ export const en: Messages = {
   },
   aboutEqual: 'Both take about the same number of uses, so keeping it is up to you.',
   aboutEqualCost: 'Counting time, both cost about the same, so keeping it is up to you.',
+  skippedOmen: (omen) => `This goal is too big to plan around ${omen}, so the route may take slightly more uses than one with it.`,
+  skippedOmenCost: (omen) => `This goal is too big to plan around ${omen}, so the route may cost slightly more than one with it.`,
   refining: 'Sharpening the count with a simulation…',
   refiningCost: 'Sharpening the cost with a simulation…',
   refined: (trials, percent) =>
@@ -666,7 +687,7 @@ export const en: Messages = {
         },
         manyTargets: {
           what: 'Items with many targets',
-          why: 'Everything runs in your browser, and it stops at 150,000 item states.',
+          why: 'Everything runs in your browser. A goal that is too big is first planned without Omen of Whittling; if it still needs more than 150,000 item states, solving stops.',
           instead: 'Remove one or two targets and try again.',
         },
       },

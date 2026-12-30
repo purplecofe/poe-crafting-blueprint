@@ -69,7 +69,10 @@ function withoutDeadEnds(actionsByState: readonly (readonly CompiledAction[])[],
   return { kept, actions: kept.map((s) => allowed[s].map((a) => ({ ...a, targets: a.targets.map((t) => idOf.get(t)!) }))) };
 }
 
-export function buildMdpGraph(ctx: ResolvedGoalContext, maxStates = 150000): MdpGraph {
+/** Bounds memory more than time; see `bench/state-cap/REPORT.md`. */
+export const MAX_STATES = 150_000;
+
+export function buildMdpGraph(ctx: ResolvedGoalContext, maxStates = MAX_STATES, budgetMs = Infinity): MdpGraph {
   const t0 = performance.now();
   const keyToId = new Map<string, number>();
   const states: LevelCState[] = [];
@@ -101,6 +104,9 @@ export function buildMdpGraph(ctx: ResolvedGoalContext, maxStates = 150000): Mdp
   while (head < states.length) {
     if (states.length > maxStates) {
       throw new AppError({ code: 'tooManyStates', max: maxStates });
+    }
+    if (head % 64 === 0 && performance.now() - t0 > budgetMs) {
+      throw new AppError({ code: 'solveTimedOut', seconds: budgetMs / 1000 });
     }
     const id = head++;
     const st = states[id];

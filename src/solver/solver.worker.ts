@@ -3,9 +3,10 @@
 import { resolveWeaponPool } from '../data/loader';
 import { AppError, errorDetail, type ErrorDetail } from '../errors';
 import type { CraftingGoal, ResolvedWeaponPool, SpawnWeightOverlay, WeaponDataset } from '../data/types';
-import { FORGET_AFTER, resolveGoalContext, type ResolvedGoalContext } from '../rules/transitionEngine';
+import { resolveGoalContext, type ResolvedGoalContext } from '../rules/transitionEngine';
+import { fitGraph, type FittedGraph } from './fitGraph';
 import type { SolverSolution } from './howardSolver';
-import { buildMdpGraph, type MdpGraph } from './mdpGraph';
+import type { MdpGraph } from './mdpGraph';
 import { runConcreteMonteCarlo, type MonteCarloReport } from './monteCarlo';
 import { refineSteps, type RefinedCount } from './refine';
 import type { RouteMap } from './routeMap';
@@ -30,7 +31,10 @@ export type WorkerRequest =
     };
 
 export type WorkerResponse =
-  | { type: 'SOLVED'; model: PolicyGraphModel; route: RouteMap }
+  /** The goal turned out too big and a smaller version of it is being solved, which deserves the full time again. */
+  | { type: 'RETRYING' }
+  /** `skippedWhittling`: the goal only fitted without Omen of Whittling, so the route never uses it. */
+  | { type: 'SOLVED'; model: PolicyGraphModel; route: RouteMap; skippedWhittling: boolean }
   /** Follows `SOLVED`: the same counts measured on concrete items. Null while unknown, or when there is no such count. */
   | { type: 'REFINED'; own: RefinedCount | null; fresh: RefinedCount | null; done: boolean }
   | { type: 'MC_PROGRESS'; done: number; total: number }
@@ -39,20 +43,6 @@ export type WorkerResponse =
 
 /** Refining only sharpens a number already on screen, so it stops here even when it is not done. */
 const REFINE_BUDGET_MS = 60_000;
-
-/**
- * Remembering the player's junk multiplies the states. When there are too many, remember less of it: the route gets
- * a little less exact, and the refined count still says what it really costs.
- */
-function graphWithinCap(pool: ResolvedWeaponPool, goal: CraftingGoal): MdpGraph {
-  for (let forgetAfter = goal.rareStart ? FORGET_AFTER : 0; ; forgetAfter--) {
-    try {
-      return buildMdpGraph(resolveGoalContext(pool, goal, forgetAfter));
-    } catch (err) {
-      if (forgetAfter === 0 || errorDetail(err).code !== 'tooManyStates') throw err;
-    }
-  }
-}
 
 function refine(graph: MdpGraph, sol: SolverSolution, route: RouteMap) {
   const post = (own: RefinedCount | null, fresh: RefinedCount | null, done: boolean) => {
@@ -77,6 +67,7 @@ let lastOverlay: SpawnWeightOverlay | null = null;
 let lastCtx: ResolvedGoalContext | null = null;
 let lastGraph: MdpGraph | null = null;
 let lastSol: SolverSolution | null = null;
+let lastSkippedWhittling = false;
 
 function essencesMatch(a: ResolvedGoalContext, b: ResolvedGoalContext): boolean {
   if (a.targets.length !== b.targets.length) return false;
@@ -93,15 +84,25 @@ function essencesMatch(a: ResolvedGoalContext, b: ResolvedGoalContext): boolean 
   return true;
 }
 
-function solveAndPost(graph: MdpGraph, warmPolicy?: Int32Array) {
+/** `fitGraph`, telling the page when it starts over with a smaller graph. */
+const fitAndTell = (pool: ResolvedWeaponPool, goal: CraftingGoal) =>
+  fitGraph(pool, goal, {
+    onSkipWhittling: () => {
+      const response: WorkerResponse = { type: 'RETRYING' };
+      self.postMessage(response);
+    },
+  });
+
+function solveAndPost({ graph, skippedWhittling }: FittedGraph, warmPolicy?: Int32Array) {
   const { sol, route } = solveRoute(graph, warmPolicy);
   const model = extractPolicyGraph(graph, sol, null);
 
   lastCtx = graph.ctx;
   lastGraph = graph;
   lastSol = sol;
+  lastSkippedWhittling = skippedWhittling;
 
-  const response: WorkerResponse = { type: 'SOLVED', model, route };
+  const response: WorkerResponse = { type: 'SOLVED', model, route, skippedWhittling };
   self.postMessage(response);
   try {
     refine(graph, sol, route);
@@ -118,11 +119,12 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
       lastDataset = msg.dataset;
       lastOverlay = msg.overlay;
       const pool = resolveWeaponPool(msg.dataset, msg.goal.baseId, msg.goal.ilvl, msg.overlay, msg.goal.runes);
-      const graph = graphWithinCap(pool, msg.goal);
+      const fitted = fitAndTell(pool, msg.goal);
+      const { graph } = fitted;
       if (!graph.isGoal.includes(1)) {
         throw new AppError({ code: graph.ctx.rareStart && !graph.ctx.canRestart ? 'noSafeRoute' : 'unreachable' });
       }
-      solveAndPost(graph);
+      solveAndPost(fitted);
       return;
     }
 
@@ -134,13 +136,14 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
       const nextCtx = resolveGoalContext(pool, msg.goal, lastCtx.forgetAfter);
       // If a price edit changed which essence satisfies a target, rebuild the graph cleanly.
       const reused = essencesMatch(lastCtx, nextCtx);
-      const graph = reused
-        ? ({ ...lastGraph, ctx: { ...lastCtx, goal: msg.goal } } as MdpGraph)
-        : graphWithinCap(pool, msg.goal);
+      const fitted: FittedGraph = reused
+        ? { graph: { ...lastGraph, ctx: { ...lastCtx, goal: msg.goal } }, skippedWhittling: lastSkippedWhittling }
+        : fitAndTell(pool, msg.goal);
+      const { graph } = fitted;
       if (!graph.isGoal.includes(1)) {
         throw new AppError({ code: graph.ctx.rareStart && !graph.ctx.canRestart ? 'noSafeRoute' : 'unreachable' });
       }
-      solveAndPost(graph, reused ? lastSol.policy : undefined);
+      solveAndPost(fitted, reused ? lastSol.policy : undefined);
       return;
     }
 

@@ -98,6 +98,7 @@ type Solved = {
   readonly map: RouteMap;
   readonly targets: readonly AffixKind[];
   readonly refined: Extract<WorkerResponse, { type: 'REFINED' }> | null;
+  readonly skippedWhittling: boolean;
 };
 /** Counts closer than this are the same to a player: the solver's own estimate can be off by a few percent. */
 const ABOUT_EQUAL = 0.05;
@@ -545,10 +546,11 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
       worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
         if (solveGenRef.current !== gen) return;
         clearTimeout(deadlineRef.current);
+        if (e.data.type === 'RETRYING') armDeadline();
         if (e.data.type === 'ERROR') fail(e.data.error);
         if (e.data.type === 'SOLVED') {
           setTrail([]);
-          setSolved({ map: e.data.route, targets: targetsRef.current, refined: null });
+          setSolved({ map: e.data.route, targets: targetsRef.current, refined: null, skippedWhittling: e.data.skippedWhittling });
           setShown({});
           setSolve({ status: 'done' });
           worker.onerror = () => {
@@ -572,8 +574,11 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
       topologyKeyRef.current = topologyKey;
       targetsRef.current = chosen.map((c) => c.kind);
       const timeout = rareSpec ? RARE_TIMEOUT_MS : SOLVE_TIMEOUT_MS;
-      clearTimeout(deadlineRef.current);
-      deadlineRef.current = setTimeout(() => fail({ code: 'solveTimedOut', seconds: timeout / 1000 }), timeout);
+      const armDeadline = () => {
+        clearTimeout(deadlineRef.current);
+        deadlineRef.current = setTimeout(() => fail({ code: 'solveTimedOut', seconds: timeout / 1000 }), timeout);
+      };
+      armDeadline();
       const goal: CraftingGoal = {
         id: 'custom',
         title: base.name,
@@ -1441,6 +1446,9 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                 </p>
                 {solve.status === 'done' && route && (
                   <>
+                    {solved?.skippedWhittling && (
+                      <p>{(route.mode === 'cost' ? m.skippedOmenCost : m.skippedOmen)(nameOf(CURRENCY_TOGGLE_BY_ID.get('omen_whittling')!))}</p>
+                    )}
                     {rareIsClose(route) && !route.rare!.discardFirst && <p>{route.mode === 'cost' ? m.aboutEqualCost : m.aboutEqual}</p>}
                     <p className="refined" role="status">
                       {!solved?.refined?.done && (route.mode === 'cost' ? m.refiningCost : m.refining)}

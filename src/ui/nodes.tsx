@@ -435,7 +435,7 @@ function Outcome({ o, name, modName, from, steps, restartTo, baseRarity, formatR
   const body = (
     <>
       <span className="pct">{pct(o.prob)}</span>
-      <span><Rich text={m.outcome(o.text, name)} />{o.note && <small>{m.lowJunk(o.note)}</small>}{o.removed && <small>{m.removedOwn(o.removed.map(modName))}</small>}<small>{go}</small></span>
+      <span><Rich text={m.outcome(o.text, name)} />{o.desecrated && <small>{m.desecratedLeft[o.desecrated]}</small>}{o.note && <small>{m.lowJunk(o.note)}</small>}{o.removed && <small>{m.removedOwn(o.removed.map(modName))}</small>}<small>{go}</small></span>
       {next && <Img path={next.icons[next.icons.length - 1]} className="to" />}
     </>
   );

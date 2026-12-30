@@ -296,11 +296,9 @@ describe('Layer B: Declarative action transition engine invariants', () => {
     ).find((a) => a.action === 'FRACTURE');
     expect(rare5DesJunkFrac).toBeDefined();
     expect(rare5DesJunkFrac!.transitions.reduce((s, t) => s + t.prob, 0)).toBeCloseTo(1, 6);
-    expect(rare5DesJunkFrac!.transitions).toHaveLength(4);
-    for (const tr of rare5DesJunkFrac!.transitions) {
-      expect(tr.prob).toBeCloseTo(0.25, 6);
-    }
-    expect(rare5DesJunkFrac!.transitions.map((t) => t.state.fracId).sort((a, b) => a - b)).toEqual([0, 101, 103, 104]);
+    // All six slots hold a target, so locked junk ends the item and its level no longer matters.
+    const fracOdds = (acts: typeof rare5DesJunkFrac) => Object.fromEntries(acts!.transitions.map((t) => [t.state.fracId, t.prob]));
+    expect(fracOdds(rare5DesJunkFrac)).toEqual({ 0: expect.closeTo(0.25, 6), 100: expect.closeTo(0.25, 6), 101: expect.closeTo(0.5, 6) });
 
     const rare5DesTargetFrac = enumerateActionsC(
       { rarity: 2, mask: (1 << 0) | (1 << 1) | (1 << 2), lowP: 0, highP: 0, lowS: 1, highS: 1, blk: 0, fracId: -1, desSlot: 1, craftedId: -1 },
@@ -308,12 +306,8 @@ describe('Layer B: Declarative action transition engine invariants', () => {
     ).find((a) => a.action === 'FRACTURE');
     expect(rare5DesTargetFrac).toBeDefined();
     expect(rare5DesTargetFrac!.transitions.reduce((s, t) => s + t.prob, 0)).toBeCloseTo(1, 6);
-    expect(rare5DesTargetFrac!.transitions).toHaveLength(4);
-    for (const tr of rare5DesTargetFrac!.transitions) {
-      expect(tr.prob).toBeCloseTo(0.25, 6);
-    }
-    expect(rare5DesTargetFrac!.transitions.some((t) => t.state.fracId === 2)).toBe(false);
-    expect(rare5DesTargetFrac!.transitions.map((t) => t.state.fracId).sort((a, b) => a - b)).toEqual([0, 1, 101, 104]);
+    // The abyss target (2) cannot be fractured.
+    expect(fracOdds(rare5DesTargetFrac)).toEqual({ 0: expect.closeTo(0.25, 6), 1: expect.closeTo(0.25, 6), 101: expect.closeTo(0.5, 6) });
   });
 
   it('excludes overlapping plain junk groups from desecrated unveil odds', () => {
