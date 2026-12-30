@@ -4,11 +4,11 @@ import { ALL_MECHANISMS_ENABLED, type CraftingGoal } from '../src/data/types';
 import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
 import { errorDetail } from '../src/errors';
 import { isDeadItem, resolveGoalContext } from '../src/rules/transitionEngine';
-import { fitGraph } from '../src/solver/fitGraph';
 import { solveMdp } from '../src/solver/howardSolver';
 import { buildMdpGraph } from '../src/solver/mdpGraph';
 import { runConcreteMonteCarlo } from '../src/solver/monteCarlo';
 import { extractRouteMap } from '../src/solver/routeMap';
+import { solveStaged } from '../src/solver/stagedSolve';
 import { dataset } from './fixtures';
 
 const target = (group: string, side: 'P' | 'S', minReq: number) => ({ id: group, label: group, side, group, minReq, isDesecrated: false });
@@ -88,29 +88,50 @@ describe('Goals too big to solve exactly', () => {
     expect(build(without(ROOMY, 'chaos')).states.every((st) => st.lowP + st.lowS === 0)).toBe(true);
   });
 
-  it('are left alone when they fit', () => {
-    const onSkipWhittling = vi.fn();
-    const fitted = fitGraph(pool, ROOMY, { maxStates: exact, budgetMs: Infinity, onSkipWhittling });
-    expect(fitted).toMatchObject({ skippedWhittling: false, graph: { numStates: exact } });
-    expect(onSkipWhittling).not.toHaveBeenCalled();
+  it('are solved in one go when that is quick', () => {
+    const onDraft = vi.fn();
+    const solved = solveStaged(pool, ROOMY, { draftAfterMs: Infinity, onDraft });
+    expect(solved).toMatchObject({ skippedWhittling: false, graph: { numStates: exact } });
+    expect(onDraft).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ['over the state cap', { maxStates: exact - 1, budgetMs: Infinity }],
-    ['too slow to build', { budgetMs: 0 }],
-  ])('drop Omen of Whittling when %s', (_, opts) => {
-    const onSkipWhittling = vi.fn();
-    const { graph, skippedWhittling } = fitGraph(pool, ROOMY, { ...opts, onSkipWhittling });
-    expect(skippedWhittling).toBe(true);
-    expect(onSkipWhittling).toHaveBeenCalledTimes(1);
-    expect(graph.numStates).toBe(small.numStates);
-    expect(graph.actionsByState.flat().some((a) => a.name.startsWith('OMEN_WHITTLING'))).toBe(false);
+  it('get a route without Omen of Whittling first when slow, and then the same answer', () => {
+    const onDraft = vi.fn();
+    const solved = solveStaged(pool, ROOMY, { draftAfterMs: 0, onDraft });
+    expect(onDraft).toHaveBeenCalledTimes(1);
+    const draft = onDraft.mock.calls[0][0];
+    expect(draft).toMatchObject({ skippedWhittling: true, graph: { numStates: small.numStates } });
+    expect(solved).toMatchObject({ skippedWhittling: false, graph: { numStates: exact }, sol: { converged: true } });
+    const direct = solveMdp(build(ROOMY), { restartPenalty: 0 });
+    expect(solved.sol.stepV[0] / direct.stepV[0]).toBeCloseTo(1, 2);
+    expect(solved.sol.V[0]).toBeLessThanOrEqual(draft.sol.V[0] * 1.001);
+  });
+
+  it('keep the route without Omen of Whittling when the rest is over the state cap', () => {
+    const onDraft = vi.fn();
+    const solved = solveStaged(pool, ROOMY, { maxStates: exact - 1, draftAfterMs: Infinity, onDraft });
+    expect(onDraft).toHaveBeenCalledExactlyOnceWith(solved);
+    expect(solved.skippedWhittling).toBe(true);
+    expect(solved.graph.actionsByState.flat().some((a) => a.name.startsWith('OMEN_WHITTLING'))).toBe(false);
+  });
+
+  it('forget the junk of a Rare start sooner when that is what makes them fit', () => {
+    const goal: CraftingGoal = {
+      ...without(ROOMY, 'omen_whittling'),
+      rareStart: { modIds: ['IncreasedLife9', 'FireResist7', 'Dexterity1', 'ChaosResist1'] },
+    };
+    const sizes = [2, 0].map((n) => buildMdpGraph(resolveGoalContext(pool, goal, n)).numStates);
+    expect(sizes[1]).toBeLessThan(sizes[0]);
+    const onDraft = vi.fn();
+    const tight = solveStaged(pool, goal, { maxStates: sizes[1], draftAfterMs: Infinity, onDraft });
+    expect(tight).toMatchObject({ skippedWhittling: false, graph: { numStates: sizes[1] }, sol: { converged: true } });
+    expect(onDraft).toHaveBeenCalledExactlyOnceWith(tight);
+    const slow = solveStaged(pool, goal, { draftAfterMs: 0 });
+    expect(slow).toMatchObject({ skippedWhittling: false, graph: { numStates: sizes[0] }, sol: { converged: true } });
   });
 
   it('still fail when nothing is left to drop', () => {
-    expect(codeOf(() => fitGraph(pool, without(ROOMY, 'omen_whittling'), { maxStates: 100 }))).toBe('tooManyStates');
-    expect(codeOf(() => fitGraph(pool, ROOMY, { maxStates: 100 }))).toBe('tooManyStates');
-    // Being slow is no reason to stop when there is no smaller graph to try.
-    expect(fitGraph(pool, without(ROOMY, 'omen_whittling'), { budgetMs: 0 }).skippedWhittling).toBe(false);
+    expect(codeOf(() => solveStaged(pool, without(ROOMY, 'omen_whittling'), { maxStates: 100 }))).toBe('tooManyStates');
+    expect(codeOf(() => solveStaged(pool, ROOMY, { maxStates: 100 }))).toBe('tooManyStates');
   });
 });
