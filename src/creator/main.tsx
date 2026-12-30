@@ -3,16 +3,19 @@ import {
   type Edge, type EdgeChangeset, type NodeChange, type NodeChangeset, type XYPosition,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { LocaleProvider } from '../../src/i18n';
-import { useNarrow } from '../../src/ui/canvas';
-import '../../src/styles/app.css';
+import { LocaleProvider, WORDS } from '../i18n';
+import { creatorPathFor, HTML_LANG, initialLocale, pathFor, saveLocale } from '../i18n/locale';
+import { useNarrow } from '../ui/canvas';
+import { CrashScreen } from '../ui/crash';
+import { StatusScreen } from '../ui/status';
+import '../styles/app.css';
 import { emptyBoard, MAX_FILE, newPart, PART_TYPES, parseBoard, type Board, type Part, type PartType } from './board';
 import './creator.css';
 import { DRAG_TYPE, Palette } from './palette';
 import { EdgePanel, Panel, PartPanel } from './panel';
-import { PART_NAMES, PartView, ResizeStart, type PartNode } from './parts';
+import { PartView, ResizeStart, type PartNode } from './parts';
 import { createBoard, deleteBoard, listBoards, loadBoard, saveBoard, type Listed } from './store';
 import { TopBar, type SaveState } from './topbar';
 
@@ -21,12 +24,17 @@ interface Scene {
   readonly nodes: PartNode[];
   readonly edges: Wire[];
 }
+/** Fixed until the page reloads; switching the language reloads it. */
+const locale = initialLocale();
+const { m } = WORDS[locale];
+const { creator } = m;
+
 const nodeTypes = { part: PartView };
 const HISTORY = 100;
 const MAC = navigator.platform.startsWith('Mac');
 
 const nodeOf = (id: string, { x, y }: XYPosition, part: Part): PartNode => ({
-  id, type: 'part', position: { x, y }, data: { part }, ariaLabel: PART_NAMES[part.type],
+  id, type: 'part', position: { x, y }, data: { part }, ariaLabel: creator.parts[part.type],
   ...(part.type === 'frame' ? { width: part.w, height: part.h, zIndex: -1 } : {}),
 });
 const wireOf = (id: string, source: string, target: string, label: string, jump: boolean): Wire => ({ id, source, target, label, data: { jump } });
@@ -64,7 +72,7 @@ const goTo = (id: string) => {
   history.replaceState(null, '', `${location.pathname}#${id}`);
   location.reload();
 };
-const failed = (what: string) => (e: unknown) => alert(`${what}：${String(e)}`);
+const failed = (message: (reason: string) => string) => (e: unknown) => alert(message(String(e)));
 
 function Editor({ id, first, rev: firstRev, boards }: { id: string; first: Board; rev: number; boards: readonly Listed[] }) {
   const narrow = useNarrow();
@@ -207,7 +215,7 @@ function Editor({ id, first, rev: firstRev, boards }: { id: string; first: Board
     const taken = now.current.nodes.filter((n) => n.data.part.type !== 'frame');
     const covered = () => taken.find((n) => Math.abs(n.position.x - spot.x) < 430 && n.position.y < spot.y + 130 && spot.y < n.position.y + sizeOf(n).h + 20);
     if (type !== 'frame') for (let n = covered(); n; n = covered()) spot.y = n.position.y + sizeOf(n).h + 20;
-    const node = nodeOf(crypto.randomUUID(), at ?? spot, newPart(type));
+    const node = nodeOf(crypto.randomUUID(), at ?? spot, newPart(type, creator.fresh));
     setScene({ nodes: [...unselect(now.current.nodes), { ...node, selected: true }], edges: unselect(now.current.edges) });
   };
   const connect = (source: string, target: string) => {
@@ -263,7 +271,7 @@ function Editor({ id, first, rev: firstRev, boards }: { id: string; first: Board
 
   const openFile = async (file: File) => {
     const board = file.size <= MAX_FILE ? parseBoard(await file.text()) : null;
-    if (!board) return alert('這不是可用的畫板檔案，目前的畫板沒有變動。');
+    if (!board) return alert(creator.badFile);
     await persist();
     goTo(await createBoard(board));
   };
@@ -294,9 +302,9 @@ function Editor({ id, first, rev: firstRev, boards }: { id: string; first: Board
           minZoom={0.03} maxZoom={2} attributionPosition="bottom-left"
           defaultViewport={narrow ? { x: 20, y: 110, zoom: 0.45 } : { x: 230, y: 130, zoom: 0.7 }}
           ariaLabelConfig={{
-            'node.a11yDescription.default': '按 Enter 選取，選取後用方向鍵移動，按 Delete 刪除。',
-            'edge.a11yDescription.default': '按 Enter 選取，按 Delete 刪除。',
-            'controls.zoomIn.ariaLabel': '放大', 'controls.zoomOut.ariaLabel': '縮小', 'controls.fitView.ariaLabel': '看全部', 'controls.ariaLabel': '縮放', 'handle.ariaLabel': '連接點',
+            'node.a11yDescription.default': creator.a11y.node,
+            'edge.a11yDescription.default': creator.a11y.edge,
+            'controls.zoomIn.ariaLabel': m.zoomIn, 'controls.zoomOut.ariaLabel': m.zoomOut, 'controls.fitView.ariaLabel': m.fitAll, 'controls.ariaLabel': creator.a11y.zoom, 'handle.ariaLabel': creator.a11y.handle,
           }}
         >
           <Background />
@@ -308,34 +316,38 @@ function Editor({ id, first, rev: firstRev, boards }: { id: string; first: Board
         id={id} title={title} boards={boards} save={save} narrow={narrow} canUndo={depth.past > 0} canRedo={depth.future > 0}
         onTitle={setTitle}
         onOpen={(to) => void persist().then(() => goTo(to))}
-        onNew={() => void persist().then(() => createBoard(emptyBoard('新畫板'))).then(goTo).catch(failed('建立失敗'))}
-        onImport={(file) => void openFile(file).catch(failed('匯入失敗'))}
+        onNew={() => void persist().then(() => createBoard(emptyBoard(creator.newBoard))).then(goTo).catch(failed(creator.createFailed))}
+        onImport={(file) => void openFile(file).catch(failed(creator.importFailed))}
         onExport={() => download(title, JSON.stringify(boardOf(title, now.current)))}
         onDelete={() => {
-          if (!confirm(`刪除「${title}」？刪除後無法復原。`)) return;
+          if (!confirm(creator.askDelete(title))) return;
           stopped.current = true;
           stored.current = JSON.stringify(boardOf(title, now.current));
-          void queue.current.then(() => deleteBoard(id)).then(() => goTo('')).catch(failed('刪除失敗'));
+          void queue.current.then(() => deleteBoard(id)).then(() => goTo('')).catch(failed(creator.deleteFailed));
         }}
         onUndo={() => travel(past, future)} onRedo={() => travel(future, past)}
+        onLocale={(next) => void persist().then(() => {
+          saveLocale(next);
+          location.assign(creatorPathFor(next) + location.hash);
+        })}
       />
 
       {!narrow && (
         <Palette onAdd={add}>
-          <button className="chip" aria-pressed={boxMode} onClick={() => setBoxMode(!boxMode)}>框選</button>
-          {scene.edges.some((e) => e.data?.jump) && <button className="chip" aria-pressed={showJumps} onClick={() => setShowJumps(!showJumps)}>顯示跳接線</button>}
+          <button className="chip" aria-pressed={boxMode} onClick={() => setBoxMode(!boxMode)}>{creator.boxSelect}</button>
+          {scene.edges.some((e) => e.data?.jump) && <button className="chip" aria-pressed={showJumps} onClick={() => setShowJumps(!showJumps)}>{creator.showJumps}</button>}
         </Palette>
       )}
 
       {!narrow && count > 0 && (
         <Panel
-          type={only?.data.part.type ?? null} title={wire ? '路徑' : `選了 ${count} 個`} onBlur={() => (lastKey.current = null)}
+          type={only?.data.part.type ?? null} title={wire ? creator.path : creator.picked(count)} onBlur={() => (lastKey.current = null)}
           onClose={() => setScene({ nodes: unselect(now.current.nodes), edges: unselect(now.current.edges) })}
           actions={
             <>
-              {pair && <button className="chip" onClick={() => connect(pair[0].id, pair[1].id)}>由左連到右</button>}
-              {picked.length > 0 && <button className="chip" onClick={duplicate}>複製</button>}
-              <button className="chip danger" onClick={() => void flow.deleteElements({ nodes: picked, edges: pickedWires })}>刪除</button>
+              {pair && <button className="chip" onClick={() => connect(pair[0].id, pair[1].id)}>{creator.connect}</button>}
+              {picked.length > 0 && <button className="chip" onClick={duplicate}>{creator.duplicate}</button>}
+              <button className="chip danger" onClick={() => void flow.deleteElements({ nodes: picked, edges: pickedWires })}>{creator.remove}</button>
             </>
           }
         >
@@ -359,34 +371,44 @@ function Editor({ id, first, rev: firstRev, boards }: { id: string; first: Board
 
 function Broken({ raw }: { raw: unknown }) {
   return (
-    <main className="b-broken">
-      <h1>這張畫板讀不出來</h1>
-      <p>原始資料還在，沒有被覆寫。</p>
-      <button className="chip" onClick={() => download('board-raw', JSON.stringify(raw))}>下載原始資料</button>
-      <button className="chip" onClick={() => void createBoard(emptyBoard('新畫板')).then(goTo).catch(failed('建立失敗'))}>開新畫板</button>
-    </main>
+    <StatusScreen state="failed" title={creator.unreadable} note={creator.unreadableNote}>
+      <button onClick={() => download('board-raw', JSON.stringify(raw))}>{creator.downloadRaw}</button>
+      <button onClick={() => void createBoard(emptyBoard(creator.newBoard)).then(goTo).catch(failed(creator.createFailed))}>{creator.openNew}</button>
+    </StatusScreen>
   );
 }
 
-async function start() {
-  const root = createRoot(document.getElementById('root')!);
+async function open() {
   try {
     const boards = await listBoards();
     const wanted = location.hash.slice(1);
-    const id = boards.some((b) => b.id === wanted) ? wanted : boards[0]?.id ?? await createBoard(emptyBoard('新畫板'));
-    if (id !== wanted) history.replaceState(null, '', `${location.pathname}#${id}`);
+    const id = boards.some((b) => b.id === wanted) ? wanted : boards[0]?.id ?? await createBoard(emptyBoard(creator.newBoard));
+    history.replaceState(null, '', `${creatorPathFor(locale)}${location.search}#${id}`);
     const found = await loadBoard(id);
     if (!found) throw new Error('Board disappeared while opening');
-    root.render(
-      <LocaleProvider value="zh">
-        {'raw' in found
-          ? <Broken raw={found.raw} />
-          : <ReactFlowProvider><Editor id={id} first={found.board} rev={found.rev} boards={boards} /></ReactFlowProvider>}
-      </LocaleProvider>
-    );
+    return 'raw' in found
+      ? <Broken raw={found.raw} />
+      : <ReactFlowProvider><Editor id={id} first={found.board} rev={found.rev} boards={boards} /></ReactFlowProvider>;
   } catch (e) {
-    root.render(<main className="b-broken"><h1>畫板打不開</h1><p>這個瀏覽器可能停用了網站儲存空間。{String(e)}</p></main>);
+    return (
+      <StatusScreen state="failed" title={creator.unavailable} note={creator.unavailableNote(String(e))}>
+        <button onClick={() => location.reload()}>{m.reload}</button>
+        <a href={pathFor(locale)}>{creator.toPlanner}</a>
+      </StatusScreen>
+    );
   }
 }
+
+document.documentElement.lang = HTML_LANG[locale];
+document.title = creator.title;
 addEventListener('hashchange', () => location.reload());
-void start();
+// The loading screen in the page stays until the board is read.
+void open().then((page) =>
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <LocaleProvider value={locale}>
+        <CrashScreen>{page}</CrashScreen>
+      </LocaleProvider>
+    </StrictMode>
+  )
+);

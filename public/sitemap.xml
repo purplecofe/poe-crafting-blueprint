@@ -17,6 +17,22 @@
     <priority>1.0</priority>
   </url>
   <url>
+    <loc>https://poeblueprint.com/creator/</loc>
+    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://poeblueprint.com/creator/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://poeblueprint.com/en/creator/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://poeblueprint.com/en/creator/" />
+    <changefreq>monthly</changefreq>
+    <priority>0.5</priority>
+  </url>
+  <url>
+    <loc>https://poeblueprint.com/en/creator/</loc>
+    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://poeblueprint.com/creator/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://poeblueprint.com/en/creator/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://poeblueprint.com/en/creator/" />
+    <changefreq>monthly</changefreq>
+    <priority>0.5</priority>
+  </url>
+  <url>
     <loc>https://poeblueprint.com/faq/</loc>
     <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://poeblueprint.com/faq/" />
     <xhtml:link rel="alternate" hreflang="en" href="https://poeblueprint.com/en/faq/" />

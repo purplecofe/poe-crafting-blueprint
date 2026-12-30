@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import type { AffixSide } from '../../src/data/types';
-import { useWords } from '../../src/i18n';
-import { MATERIALS } from '../../src/solver/routeMap';
-import { Img } from '../../src/ui/cards';
+import type { AffixSide } from '../data/types';
+import { useWords, type Messages } from '../i18n';
+import { MATERIALS } from '../rules/mechanicsRegistry';
+import { Img } from '../ui/cards';
 import { loadModNames, searchNames, type ModName } from './modNames';
 
 const MAX_TEXT = 5000;
@@ -16,18 +16,21 @@ interface Choice {
 type Choices = readonly Choice[] | 'loading' | 'failed';
 
 function useModNames(wanted: boolean): readonly ModName[] | 'loading' | 'failed' {
+  const { locale } = useWords();
   const [mods, setMods] = useState<readonly ModName[] | 'loading' | 'failed'>('loading');
   useEffect(() => {
     if (!wanted) return;
     let gone = false;
-    loadModNames().then((x) => gone || setMods(x), () => gone || setMods('failed'));
+    loadModNames(locale).then((x) => gone || setMods(x), () => gone || setMods('failed'));
     return () => void (gone = true);
-  }, [wanted]);
+  }, [wanted, locale]);
   return mods;
 }
 
 /** The list under a field. Only the field with the focus has one, so its ids are used once. `query` is null while it is closed. */
-function useSuggest(all: Choices, query: string | null, what: string, choose: (name: string) => void, close: () => void) {
+function useSuggest(all: Choices, query: string | null, what: keyof Messages['creator']['choices'], choose: (name: string) => void, close: () => void) {
+  const { creator } = useWords().m;
+  const words = creator.choices[what];
   /** -1: nothing yet, so Enter does not take anything. */
   const [active, setActive] = useState(-1);
   const open = query !== null;
@@ -54,19 +57,19 @@ function useSuggest(all: Choices, query: string | null, what: string, choose: (n
   const list = open && (
     // Pressing the mouse must not take the focus from the field, or the list would close first.
     <div className="choices-list" onMouseDown={(e) => e.preventDefault()}>
-      <ul id="b-choices" role="listbox" aria-label={what}>
+      <ul id="b-choices" role="listbox" aria-label={words.name}>
         {shown.map((x, i) => (
           <li key={`${x.side}${x.name}`} id={`b-choice-${i}`} role="option" aria-selected={i === active} onClick={() => choose(x.name)}>
             {x.iconPath && <Img path={x.iconPath} />}
             <span className={x.side ? 'mod' : 'cur'}>{x.name}</span>
-            {x.side && <small>{x.side === 'P' ? '前綴' : '後綴'}</small>}
+            {x.side && <small>{creator.side[x.side]}</small>}
           </li>
         ))}
       </ul>
-      {all === 'loading' ? <small>載入{what}…</small>
-        : all === 'failed' ? <small className="bad">{what}清單載入失敗，仍可自己輸入。</small>
-        : found.length === 0 ? <small>沒有符合的{what}，會保留你輸入的文字。</small>
-        : found.length > SHOWN && <small>還有 {found.length - SHOWN} 個，繼續輸入可縮小範圍。</small>}
+      {all === 'loading' ? <small>{words.loading}</small>
+        : all === 'failed' ? <small className="bad">{words.failed}</small>
+        : found.length === 0 ? <small>{words.none}</small>
+        : found.length > SHOWN && <small>{creator.moreChoices(found.length - SHOWN)}</small>}
     </div>
   );
   return { field, list, setActive };
@@ -89,7 +92,7 @@ function markAt(text: string, caret: number) {
 
 /** A text whose `{modifiers}` and `[currencies]` are completed from the game's lists. Anything else can still be typed. */
 export function MarkedText({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
-  const { nameOf } = useWords();
+  const { m, nameOf } = useWords();
   const box = useRef<HTMLTextAreaElement>(null);
   /** Null while the list is closed. */
   const [caret, setCaret] = useState<number | null>(null);
@@ -115,7 +118,7 @@ export function MarkedText({ label, value, onChange }: { label: string; value: s
   const choose = (name: string) => {
     if (at && put(at.start, at.end, name + CLOSE[at.mark], at.start + name.length + 1)) moveTo(null);
   };
-  const { field, list, setActive } = useSuggest(at?.mark === '[' ? materials : mods, at?.query ?? null, at?.mark === '[' ? '通貨' : '詞綴', choose, () => setCaret(null));
+  const { field, list, setActive } = useSuggest(at?.mark === '[' ? materials : mods, at?.query ?? null, at?.mark === '[' ? 'cur' : 'mod', choose, () => setCaret(null));
   const start = (mark: Mark) => {
     // A field without the focus reports the start of its text.
     const pos = box.current && box.current === document.activeElement ? box.current.selectionStart : value.length;
@@ -145,8 +148,8 @@ export function MarkedText({ label, value, onChange }: { label: string; value: s
       </label>
       {list}
       <div className="inserts" onMouseDown={(e) => e.preventDefault()}>
-        <button className="more" onClick={() => start('{')}>＋ 插入詞綴</button>
-        <button className="more" onClick={() => start('[')}>＋ 插入通貨</button>
+        <button className="more" onClick={() => start('{')}>{m.creator.insertAffix}</button>
+        <button className="more" onClick={() => start('[')}>{m.creator.insertMaterial}</button>
       </div>
     </div>
   );
@@ -162,6 +165,7 @@ export function AffixField({ label, side, value, replace, onChange, onChoose }: 
   onChange: (v: string) => void;
   onChoose: (v: string) => void;
 }) {
+  const { m } = useWords();
   const [query, setQuery] = useState<string | null>(null);
   const mods = useModNames(query !== null);
   const own = useMemo(() => (typeof mods === 'string' ? mods : mods.filter((x) => x.side === side)), [mods, side]);
@@ -169,14 +173,14 @@ export function AffixField({ label, side, value, replace, onChange, onChoose }: 
     setQuery(q);
     setActive(first);
   };
-  const { field, list, setActive } = useSuggest(own, query, '詞綴', (name) => {
+  const { field, list, setActive } = useSuggest(own, query, 'mod', (name) => {
     onChoose(name);
     show(null, -1);
   }, () => setQuery(null));
   return (
     <>
       <input
-        role="combobox" aria-expanded={query !== null} autoComplete="off" aria-label={label} placeholder="搜尋或輸入詞綴" maxLength={MAX_TEXT} value={value} {...field}
+        role="combobox" aria-expanded={query !== null} autoComplete="off" aria-label={label} placeholder={m.creator.findAffix} maxLength={MAX_TEXT} value={value} {...field}
         onFocus={(e) => {
           if (replace) e.target.select();
           show('', -1);

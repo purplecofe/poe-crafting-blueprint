@@ -581,3 +581,6 @@ export function describeAction(
     ruleSummary: '執行對應做裝步驟。',
   };
 }
+
+/** Every material a route can use, whatever the item. Here, not in `routeMap.ts`, because the creator board must not load the solver. */
+export const MATERIALS = listPriceableMaterials([]);

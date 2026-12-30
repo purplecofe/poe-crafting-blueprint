@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useWords } from '../i18n';
-import { faqPathFor, HTML_LANG, type Locale } from '../i18n/locale';
+import { creatorPathFor, faqPathFor, HTML_LANG, type Locale } from '../i18n/locale';
 import { Img } from './cards';
 import { rememberPlan } from './planLink';
 import { shortLink } from './shortLink';
@@ -49,6 +49,7 @@ export function TopBar({ item, link, narrow, canUndo, onItem, onReset, onUndo, o
     <>
       {canUndo && <button onClick={onUndo}>{m.undo}</button>}
       {(item || !canUndo) && <button disabled={!item} onClick={onReset}>{m.startOver}</button>}
+      <a className="btn" href={creatorPathFor(locale)} onClick={() => rememberPlan(new URL(link).hash)}>{m.creator.name}</a>
       <a className="btn" href={faqPathFor(locale)} onClick={() => rememberPlan(new URL(link).hash)}>{m.help}</a>
     </>
   );
@@ -82,7 +83,7 @@ export function TopBar({ item, link, narrow, canUndo, onItem, onReset, onUndo, o
   );
 }
 
-export function LanguageButton({ onLocale }: { onLocale: (locale: Locale) => void }) {
+export function LanguageButton({ className = 'lang', onLocale }: { className?: string; onLocale: (locale: Locale) => void }) {
   const [other, name] = OTHER[useWords().locale];
-  return <button className="lang" lang={HTML_LANG[other]} onClick={() => onLocale(other)}>{name}</button>;
+  return <button className={className} lang={HTML_LANG[other]} onClick={() => onLocale(other)}>{name}</button>;
 }

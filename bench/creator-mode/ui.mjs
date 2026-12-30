@@ -32,6 +32,8 @@ try {
   const errors = [];
   browser.listeners.add(({ method, params }) => method === 'Runtime.exceptionThrown' && errors.push(params.exceptionDetails.exception?.description));
   await cdp('Runtime.enable');
+  // The checks read the Chinese page.
+  await cdp('Network.setUserAgentOverride', { userAgent: await evaluate('navigator.userAgent'), acceptLanguage: 'zh-TW' });
   const until = async (test, what) => {
     const end = Date.now() + 30_000;
     while (!(await evaluate(test).catch(() => false))) {
@@ -39,12 +41,13 @@ try {
       await sleep(30);
     }
   };
-  const ready = () => until(`!!document.querySelector('.react-flow__viewport') && document.querySelector('[role=status]').textContent.includes('已存')`, 'the board');
+  const ready = () => until(`!!document.querySelector('.react-flow__viewport') && !!document.querySelector('.save.saved')`, 'the board');
   const go = async (to) => (await cdp('Page.navigate', { url: 'about:blank' }), cdp('Page.navigate', { url: to }));
   /** What is on disk, not what is on screen. */
   const stored = () => evaluate(`new Promise((ok, no) => { const r = indexedDB.open('creator-boards', 1); r.onerror = no; r.onsuccess = () => { const g = r.result.transaction('boards').objectStore('boards').get(location.hash.slice(1)); g.onsuccess = () => (r.result.close(), ok(g.result?.board)); }; })`);
   const settled = async () => (await sleep(500), await ready(), stored());
   const press = (text) => evaluate(`(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent === ${JSON.stringify(text)}); if (!b || b.disabled) throw new Error('No button ' + ${JSON.stringify(text)}); b.click(); })()`);
+  const undo = (name) => evaluate(`document.querySelector('[aria-label=${name}]').click()`);
   const mouse = (type, x, y, buttons = 0, modifiers = 0) => cdp('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' && !buttons ? 'none' : 'left', buttons, clickCount: 1, modifiers });
   const drag = async ([x, y], [dx, dy]) => {
     await mouse('mouseMoved', x, y);
@@ -72,7 +75,7 @@ try {
   const spot = (b, id) => [placed(b, id).x, placed(b, id).y];
 
   /* From nothing. */
-  await go(`${url}prototypes/creator-mode/`);
+  await go(`${url}creator/`);
   await ready();
   const firstHash = await evaluate('location.hash');
   await press('新畫板');
@@ -109,9 +112,9 @@ try {
   // React Flow counts from where the pointer passed its drag threshold, so the last pixels differ.
   const [dx, dy] = [spot(b, currency)[0] - before[0], spot(b, currency)[1] - before[1]];
   check('dragging moves only that part', dx > 80 && dx <= 100 && dy > 160 && dy <= 200 && same(spot(b, item), itemAt), [dx, dy]);
-  await press('復原');
+  await undo('復原');
   check('one undo takes back the whole drag', same(spot(await settled(), currency), before));
-  await press('重做');
+  await undo('重做');
 
   const from = await at(nodeAt(item, ' .react-flow__handle.source'));
   const to = await at(nodeAt(currency, ' .react-flow__handle.target'));
@@ -163,7 +166,7 @@ try {
   check('a part can be duplicated', b.nodes.length === 4 && same(b.nodes[3].part, b.nodes[2].part), b.nodes);
   await key('Delete', 'Delete', 46);
   check('and deleted', (await settled()).nodes.length === 3);
-  await press('復原');
+  await undo('復原');
   check('and brought back', (await settled()).nodes.length === 4);
   await shot('1-board');
 
@@ -181,7 +184,7 @@ try {
   let moved = await settled();
   const by = (id) => [placed(moved, id).x - placed(b, id).x, placed(moved, id).y - placed(b, id).y];
   check('a frame takes its contents along, and nothing else', by(frame)[0] > 0 && same(by(frame), by(item)) && same(by(outcome.id), [0, 0]), [by(frame), by(item), by(outcome.id)]);
-  await press('復原');
+  await undo('復原');
   check('one undo puts the frame and its contents back', same((await settled()).nodes.map((n) => [n.x, n.y]), b.nodes.map((n) => [n.x, n.y])));
   await click(await at(nodeAt(item), 0.5, 0.2));
   await press('＋ 加一條前綴');
@@ -243,14 +246,26 @@ try {
 
   /* Unreadable data stays. */
   await evaluate(`new Promise((ok) => { const r = indexedDB.open('creator-boards', 1); r.onsuccess = () => { const s = r.result.transaction('boards', 'readwrite').objectStore('boards'); s.put({ id: 'broken', rev: 1, saved: 0, title: 'b', board: { v: 2, nodes: 'oops' } }).onsuccess = () => (r.result.close(), ok()); }; })`);
-  await go(`${url}prototypes/creator-mode/#broken`);
+  await go(`${url}creator/#broken`);
   await until(`document.body.textContent.includes('讀不出來')`, 'the message about a broken board');
   check('an unreadable board is reported and left alone', same(await stored(), { v: 2, nodes: 'oops' }));
 
   check('no worker ran on the board page', await evaluate(`!performance.getEntriesByType('resource').some((r) => /worker|howardSolver|mdpGraph/.test(r.name))`), await evaluate(`performance.getEntriesByType('resource').map((r) => r.name).filter((n) => /worker|howardSolver|mdpGraph/.test(n))`));
 
+  await go(`${url}creator/${mine}`);
+  await ready();
+  await press('English');
+  await until(`location.pathname === '/en/creator/'`, 'the English page');
+  await ready();
+  await evaluate(`document.querySelector('[data-add=item]').click()`);
+  await sleep(100);
+  const chinese = await evaluate(`[document.title, ...[...document.querySelectorAll('#b-tools, #b-panel, #b-top .island:not(:first-child)')].map((x) => x.innerText), ...[...document.querySelectorAll('#root [aria-label]')].map((x) => x.ariaLabel)].filter((t) => /\\p{Script=Han}/u.test(t.replace('中文', '')))`);
+  check('the language button opens the same board in English', chinese.length === 0 && (await evaluate('location.hash')) === mine, chinese);
+  await shot('6-english');
+  await ready();
+
   await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
-  await go(`${url}prototypes/creator-mode/${mine}`);
+  await go(`${url}creator/${mine}`);
   await ready();
   check('a phone can only look', await evaluate(`!document.querySelector('#b-tools') && !document.querySelector('#b-panel') && !document.querySelector('.react-flow__node.draggable')`));
   await shot('5-phone');

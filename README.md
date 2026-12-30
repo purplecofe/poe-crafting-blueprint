@@ -20,6 +20,7 @@ An interactive **Path of Exile 2** crafting route planner powered by an in-brows
 - **Follow-Along Mode**: Click through outcomes as you craft in-game to track your current state along the optimal policy.
 - **Shareable Plan Links**: Encodes your base, item level, target affixes, and method limits in the URL hash for bookmarking. **Copy link** turns it into a short link, or copies the full link if the service is unavailable.
 - **Help and FAQ Page**: `/faq/` and `/en/faq/` explain the planner, its accuracy, and what is not supported yet.
+- **Creator Board**: `/creator/` and `/en/creator/` are a free canvas for drawing your own crafting guide. Boards are kept in the browser and can be exported as files.
 - **Client-Side Solver**: Runs entirely in the browser via a Web Worker — no accounts or API keys required. The only server code creates and opens short links.
 
 ## How It Works

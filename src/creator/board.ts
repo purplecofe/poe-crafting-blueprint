@@ -1,5 +1,6 @@
-import type { ItemLine } from '../../src/ui/cards';
-import type { RouteOutcome, RouteSituation } from '../../src/solver/routeMap';
+import type { Messages } from '../i18n';
+import type { ItemLine } from '../ui/cards';
+import type { RouteOutcome, RouteSituation } from '../solver/routeMap';
 
 /** What a creator puts on the board. Everything is their own text; nothing here is worked out. Materials are stored by English name. */
 export type Part =
@@ -37,20 +38,22 @@ export const PART_TYPES: readonly PartType[] = ['step', 'item', 'currency', 'out
 export const LINE_KINDS: readonly ItemLine['kind'][] = ['hit', 'locked', 'blocker', 'lockedBlocker', 'junk', 'lockedJunk', 'ownJunk', 'lockedOwnJunk', 'abyssJunk', 'empty'];
 export const TONES: readonly RouteOutcome['tone'][] = ['good', 'neutral', 'loss', 'brick'];
 
-export const newPart = (type: PartType): Part => {
+export const newPart = (type: PartType, fresh: Messages['creator']['fresh']): Part => {
   switch (type) {
-    case 'step': return { type, title: '新步驟', text: '', foot: '', materials: [] };
-    case 'item': return { type, rarity: 2, prefixes: [{ kind: 'empty', text: '空前綴' }], suffixes: [{ kind: 'empty', text: '空後綴' }], hint: '' };
+    case 'step': return { type, title: fresh.step, text: '', foot: '', materials: [] };
+    case 'item': return { type, rarity: 2, prefixes: [{ kind: 'empty', text: fresh.prefix }], suffixes: [{ kind: 'empty', text: fresh.suffix }], hint: '' };
     case 'currency': return { type, materials: [], text: '' };
-    case 'outcome': return { type, tone: 'good', chance: null, text: '新結果', note: '', next: '' };
+    case 'outcome': return { type, tone: 'good', chance: null, text: fresh.outcome, note: '', next: '' };
     case 'note': return { type, text: '' };
-    case 'frame': return { type, title: '新分組', w: 520, h: 360 };
+    case 'frame': return { type, title: fresh.frame, w: 520, h: 360 };
   }
 };
 export const emptyBoard = (title: string): Board => ({ v: 2, title, nodes: [], edges: [] });
 
 /** Far more than anyone places by hand. 13,454 parts still dragged at 58 fps. */
 const MAX_PARTS = 50_000;
+/** Materials or lines per side on one card. */
+export const MAX_ROWS = 20;
 export const MAX_FILE = 20e6;
 
 class Bad extends Error {}
@@ -82,9 +85,9 @@ function part(x: unknown): Part {
   const p = obj(x);
   const type = oneOf(p.type, PART_TYPES);
   switch (type) {
-    case 'step': return { type, title: str(p.title), text: str(p.text), foot: str(p.foot), materials: list(p.materials, 20, str) };
-    case 'item': return { type, rarity: oneOf(p.rarity, [0, 1, 2] as const), prefixes: list(p.prefixes, 20, line), suffixes: list(p.suffixes, 20, line), hint: str(p.hint) };
-    case 'currency': return { type, materials: list(p.materials, 20, str), text: str(p.text) };
+    case 'step': return { type, title: str(p.title), text: str(p.text), foot: str(p.foot), materials: list(p.materials, MAX_ROWS, str) };
+    case 'item': return { type, rarity: oneOf(p.rarity, [0, 1, 2] as const), prefixes: list(p.prefixes, MAX_ROWS, line), suffixes: list(p.suffixes, MAX_ROWS, line), hint: str(p.hint) };
+    case 'currency': return { type, materials: list(p.materials, MAX_ROWS, str), text: str(p.text) };
     case 'outcome': return { type, tone: oneOf(p.tone, TONES), chance: p.chance === null ? null : num(p.chance, 0, 1), text: str(p.text), note: str(p.note), next: str(p.next) };
     case 'note': return { type, text: str(p.text) };
     case 'frame': return { type, title: str(p.title), w: num(p.w, 1, 1e6), h: num(p.h, 1, 1e6) };

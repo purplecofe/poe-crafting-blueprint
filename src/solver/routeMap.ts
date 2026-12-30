@@ -5,7 +5,6 @@ import { desPoolHitOf, desPoolJunkOf, fracPoolOf, getPoolCounts, type DesPoolJam
 import type { AffixSide, LevelCState, OptimizeMode } from '../data/types';
 import {
   getEssenceNameZh,
-  listPriceableMaterials,
   ORB_BASE_EN,
   ORB_BASE_ZH,
   parseAction,
@@ -231,9 +230,6 @@ const NECROMANCY = {
   P: omen('Sinistral Necromancy', '左旋死靈術', ICON.omen_sinistral_necromancy),
   S: omen('Dextral Necromancy', '右旋死靈術', ICON.omen_dextral_necromancy),
 } as const;
-
-/** Every material a route can use, whatever the item. */
-export const MATERIALS: readonly RouteMaterial[] = listPriceableMaterials([]);
 
 export { STEP_IDS, type StepId };
 

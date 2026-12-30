@@ -92,15 +92,13 @@ const devPricesApi: Plugin = {
 
 export default defineConfig({
   define: { __DATA_URL__: JSON.stringify(dataUrl), __DATA_META__: JSON.stringify(dataMeta) },
-  // Only the creator prototype uses it. Found late, it would make the dev server load React twice.
-  optimizeDeps: { include: ['@xyflow/react'] },
   plugins: [react(), statusScreens, preloadData, webAnalytics, devPricesApi],
   worker: {
     format: 'es',
   },
   build: {
     target: 'es2022',
-    // The planner and the FAQ each have one static page per language. Cloudflare Pages serves 404.html for unknown paths.
-    rollupOptions: { input: ['index.html', 'en/index.html', 'faq/index.html', 'en/faq/index.html', '404.html'] },
+    // The planner, the FAQ and the creator board each have one static page per language. Cloudflare Pages serves 404.html for unknown paths.
+    rollupOptions: { input: ['index.html', 'en/index.html', 'faq/index.html', 'en/faq/index.html', 'creator/index.html', 'en/creator/index.html', '404.html'] },
   },
 });

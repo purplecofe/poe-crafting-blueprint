@@ -1,11 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { MATERIALS } from '../src/solver/routeMap';
-import { emptyBoard, newPart, PART_TYPES, parseBoard, type Board } from '../prototypes/creator-mode/board';
-import { modNames, searchNames } from '../prototypes/creator-mode/modNames';
+import { MATERIALS } from '../src/rules/mechanicsRegistry';
+import { emptyBoard, newPart, PART_TYPES, parseBoard, type Board } from '../src/creator/board';
+import { WORDS } from '../src/i18n';
+import { modNames, searchNames } from '../src/creator/modNames';
 
 describe('board files', () => {
-  const nodes = PART_TYPES.map((t, i) => ({ id: t, x: i, y: i * -10 - 1, part: newPart(t) }));
+  const nodes = PART_TYPES.map((t, i) => ({ id: t, x: i, y: i * -10 - 1, part: newPart(t, WORDS.zh.m.creator.fresh) }));
   const good: Board = { ...emptyBoard('b'), nodes, edges: [{ id: 'e', from: 'step', to: 'item', label: 'l', jump: false }] };
   const outcome = nodes.find((n) => n.id === 'outcome')!;
 
@@ -33,11 +34,17 @@ it('knows each material by one name', () => {
 });
 
 describe('completing a modifier', () => {
-  const all = modNames(JSON.parse(readFileSync('public/data/poe2-weapons.json', 'utf8')).mods);
+  const { mods } = JSON.parse(readFileSync('public/data/poe2-weapons.json', 'utf8'));
+  const all = modNames(mods, 'zh');
   const search = (q: string) => searchNames(all, q).map((x) => x.name);
   it('lists each name once per side', () => expect(new Set(all.map((x) => x.side + x.name)).size).toBe(all.length));
   it('puts the exact words first', () => expect(search('攻擊速度')[0]).toBe('攻擊速度 %'));
   it('finds words in another order', () => expect(search('附加攻擊')).toContain('攻擊附加火焰傷害'));
+  it('finds English words in any order, but not mere letters', () => {
+    const names = searchNames(modNames(mods, 'en'), 'speed attack').map((x) => x.name);
+    expect(names).toContain('#% increased Attack Speed');
+    expect(names.every((n) => /attack/i.test(n) && /speed/i.test(n))).toBe(true);
+  });
   it('finds nothing for nonsense', () => expect(search('不存在的詞綴')).toEqual([]));
   it('offers everything before anything is typed', () => expect(search('')).toHaveLength(all.length));
 });

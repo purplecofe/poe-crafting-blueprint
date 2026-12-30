@@ -23,11 +23,14 @@
 #b-top.slim { inset: 0 0 auto; height: var(--bar); gap: 4px; padding: 0 12px; background: #050505; pointer-events: auto; }
 .island { display: flex; align-items: center; gap: 2px; height: 48px; padding: 6px; border-radius: 14px; background: #131315; box-shadow: 0 10px 30px #000a; pointer-events: auto; }
 #b-top > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-[aria-label=更多] .ico { stroke-width: 4; }
+/* The three dots of the menu. */
+.ico.ico-more { stroke-width: 4; }
 .gap { flex: 1; }
 .ico { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .tb { flex: none; display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 6px 8px; border-radius: 9px; white-space: nowrap; cursor: pointer; }
 .tb:not(:disabled):hover, .tb:has(+ :popover-open) { background: #2a2a2d; }
+.home { color: inherit; }
+.home img { width: 28px; height: 28px; }
 .tb:disabled { opacity: .4; }
 .tb.danger { color: #ff7d70; }
 .tb.danger:hover { background: #b4251d; color: #fff; }
@@ -157,4 +160,3 @@
 #b-panel [aria-invalid=true] { border-color: #ff7d70; }
 #b-panel .paper textarea { min-height: 150px; border-color: transparent; background: #f7e7a6; color: #111; }
 #b-panel .paper ::placeholder { color: #6b6033; }
-.b-broken { max-width: 560px; margin: 20vh auto; padding: 0 20px; display: grid; gap: 16px; justify-items: start; }
