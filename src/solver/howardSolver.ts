@@ -270,7 +270,7 @@ const KRYLOV_ROUNDS = 10;
  * Improve `x` until no row of `b - A x` is off by more than `tol` per action, with ILU-preconditioned GMRES.
  * Each round starts from the true residual, so the next one corrects its rounding.
  */
-function solveLinear(sys: PolicySystem, b: Float64Array, x: Float64Array, tol: number): { iters: number; converged: boolean } {
+function solveLinear(sys: PolicySystem, b: Float64Array, x: Float64Array, tol: number, rounds: number): { iters: number; converged: boolean } {
   const { n, steps } = sys;
   const r = new Float64Array(n);
   const update = new Float64Array(n);
@@ -284,7 +284,7 @@ function solveLinear(sys: PolicySystem, b: Float64Array, x: Float64Array, tol: n
       worst = Math.max(worst, Math.abs(r[i]) / (steps[i] || 1));
     }
     if (worst <= tol) return { iters, converged: true };
-    if (round === KRYLOV_ROUNDS) return { iters, converged: false };
+    if (round === rounds) return { iters, converged: false };
 
     const norm = Math.sqrt(dot(r, r));
     const first = (basis[0] ??= new Float64Array(n));
@@ -347,13 +347,15 @@ interface PolicyValue {
 /**
  * Follow `policy` and work out what it costs. `tol` is how far, in actions, any state's value may be from what its
  * action leads to; that bounds the relative error of `objective`. `start` is a nearby solution to begin from.
+ * `rounds` limits the work, and with it how close the answer gets.
  */
 function evalPolicy(
   graph: MdpGraph,
   policy: Int32Array,
   restartPenalty: number,
   tol: number,
-  start?: PolicyValue
+  start?: PolicyValue,
+  rounds = KRYLOV_ROUNDS
 ): PolicyValue {
   breakClosedPolicyCycles(graph, policy);
   const sys = compilePolicySystem(graph, policy);
@@ -363,7 +365,7 @@ function evalPolicy(
     const out = new Float64Array(n);
     // Goals and restarts keep their exact value, which no longer changes.
     for (let s = 0; s < n; s++) x[rowOf[s]] = from && sys.steps[rowOf[s]] > 0 ? from[s] : b[rowOf[s]];
-    const { iters: used, converged: ok } = solveLinear(sys, b, x, eachRow);
+    const { iters: used, converged: ok } = solveLinear(sys, b, x, eachRow, rounds);
     iters += used;
     converged &&= ok;
     for (let s = 0; s < n; s++) out[s] = x[rowOf[s]];
@@ -517,16 +519,24 @@ export function actionQValue(
  * Let `slack` be the most that one action, chosen once from any state, saves on the values V of a policy. Then no
  * policy beats V(start) / (1 + slack), because if every action cost that much more, none would save anything.
  * Every round gives such a bound, so the search ends when the best policy so far is close enough to the highest.
+ *
+ * `guess` holds a rough cost from every state, say from a simpler version of the goal. It only decides where the
+ * search starts, so the proof does not depend on it.
  */
 export function solveMdp(
   graph: MdpGraph,
-  { restartPenalty = 0 }: { restartPenalty?: number } = {}
+  { restartPenalty = 0, guess }: { restartPenalty?: number; guess?: Float64Array } = {}
 ): SolverSolution {
   const t0 = performance.now();
   const n = graph.numStates;
-  const forcedRestart = computeForcedRestart(graph);
   const policy = new Int32Array(n);
-  let totalMatVecs = warmInitPolicy(graph, forcedRestart, restartPenalty, policy);
+  let totalMatVecs = 0;
+  if (guess) {
+    graph.actionsByState.forEach((list, s) => { policy[s] = graph.isGoal[s] ? -1 : restartIndex(list); });
+    improvePolicy(graph, guess, restartPenalty, policy);
+  } else {
+    totalMatVecs = warmInitPolicy(graph, computeForcedRestart(graph), restartPenalty, policy);
+  }
 
   const V = new Float64Array(n);
   let value: PolicyValue | undefined;
@@ -539,7 +549,9 @@ export function solveMdp(
 
   while (outerIters < MAX_POLICY_ITERS) {
     outerIters++;
-    value = evalPolicy(graph, policy, restartPenalty, EVAL_TOL, value);
+    // The very first policy can be so poor that its exact cost takes longer than all later rounds together.
+    const rounds = outerIters === 1 && !guess ? 1 : KRYLOV_ROUNDS;
+    value = evalPolicy(graph, policy, restartPenalty, EVAL_TOL, value, rounds);
     totalMatVecs += value.iters;
     for (let s = 0; s < n; s++) {
       V[s] = graph.isGoal[s] ? 0 : value.steps[s] + (1 - value.win[s]) * (value.objective + restartPenalty);
@@ -556,7 +568,7 @@ export function solveMdp(
       lower[i] = Math.max(lower[i], V[starts[i]] / (1 + slack));
       if (!graph.isGoal[starts[i]]) gap = Math.max(gap, best.V[starts[i]] / lower[i] - 1);
     }
-    if (gap <= MAX_GAP || changed === 0) break;
+    if ((gap <= MAX_GAP || changed === 0) && (value.converged || outerIters > 1)) break;
   }
 
   const chosen = best!;
