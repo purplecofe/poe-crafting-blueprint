@@ -16,17 +16,49 @@
 .b-note { width: 260px; min-height: 90px; padding: 14px 16px; border-radius: 14px; background: #f7e7a6; color: #111; white-space: pre-wrap; overflow-wrap: anywhere; }
 .b-frame { width: 100%; height: 100%; padding: 8px 16px; border: 2px solid #55565a; border-radius: 18px; background: #ffffff08; }
 
-#b-top { position: fixed; inset: 0 0 auto; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 8px 12px; background: #050505; font-size: 15px; }
-#b-top > input { width: 240px; }
-#b-top > span:not(.bad) { color: #b8b5ae; }
-.acts { display: flex; flex-wrap: wrap; gap: 8px; }
-#b-top .acts { margin-left: auto; }
-#b-top .file { cursor: pointer; }
-#b-top .file input { position: absolute; width: 1px; height: 1px; opacity: 0; }
-#b-top .file:focus-within { outline: 3px solid #fff; }
+/* `--bar` is where the bar ends; the toolbar and the editing panel start below it. */
+:root { --bar: 64px; }
+:root:has(#b-top.slim) { --bar: 52px; }
+#b-top { position: fixed; inset: 12px 12px auto; z-index: 5; display: flex; align-items: center; gap: 8px; font-size: 15px; pointer-events: none; }
+#b-top.slim { inset: 0 0 auto; height: var(--bar); gap: 4px; padding: 0 12px; background: #050505; pointer-events: auto; }
+.island { display: flex; align-items: center; gap: 2px; height: 48px; padding: 6px; border-radius: 14px; background: #131315; box-shadow: 0 10px 30px #000a; pointer-events: auto; }
+#b-top > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[aria-label=更多] .ico { stroke-width: 4; }
+.gap { flex: 1; }
+.ico { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.tb { flex: none; display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 6px 8px; border-radius: 9px; white-space: nowrap; cursor: pointer; }
+.tb:not(:disabled):hover, .tb:has(+ :popover-open) { background: #2a2a2d; }
+.tb:disabled { opacity: .4; }
+.tb.danger { color: #ff7d70; }
+.tb.danger:hover { background: #b4251d; color: #fff; }
+.tb.file input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.tb.file:focus-within { outline: 3px solid #fff; }
+#b-top .title { field-sizing: content; min-width: 60px; max-width: 320px; height: 36px; padding: 0 8px; border: 1px solid transparent; border-radius: 9px; background: none; font-size: 16px; text-overflow: ellipsis; }
+#b-top .title:hover { border-color: #55565a; }
+#b-top .title:focus { border-color: #f5b91e; outline: 2px solid #f5b91e; outline-offset: 0; background: #1d1e20; }
+
+.save { flex: none; margin-inline: 6px; }
+/* Set apart by more than colour: a hollow dot is not saved yet. */
+.save::before { content: ''; display: block; width: 8px; height: 8px; border-radius: 50%; background: #2fa866; }
+.save.waiting::before { border: 2px solid #f5b91e; background: none; }
+.save > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* It fits between the toolbar and the editing panel. */
+.trouble { position: fixed; top: calc(var(--bar) + 12px); left: 50%; translate: -50%; width: max-content; max-width: min(420px, calc(100vw - 24px)); padding: 10px 16px; border-radius: 12px; background: #b4251d; color: #fff; box-shadow: 0 10px 30px #000a; overflow-wrap: anywhere; pointer-events: auto; }
+
+.b-menu { position: fixed; inset: var(--bar) auto auto 12px; min-width: 220px; max-width: 340px; padding: 6px; border: 1px solid #38393c; border-radius: 14px; background: #131315; color: inherit; box-shadow: 0 10px 30px #000a; font-size: 15px; }
+@supports (position-area: bottom) {
+  .b-menu { inset: auto; margin: 6px 0; position-area: bottom span-right; position-try-fallbacks: flip-inline; }
+}
+.b-menu > .tb, .b-menu .list .tb { width: 100%; padding-inline: 10px; }
+.b-menu hr { margin: 6px 4px; border: 0; border-top: 1px solid #2f3034; }
+.b-menu .list { max-height: 50vh; overflow-y: auto; }
+.b-menu .list .tb { display: block; overflow: hidden; text-overflow: ellipsis; }
+.b-menu .list :focus-visible { outline-offset: -3px; }
+.b-menu [aria-current] { color: #f5b91e; }
+
 .chip:disabled { opacity: .45; }
 
-#b-tools, #b-panel { position: fixed; z-index: 4; top: 100px; border-radius: 14px; background: #131315; box-shadow: 0 10px 30px #000a; }
+#b-tools, #b-panel { position: fixed; z-index: 4; top: calc(var(--bar) + 12px); border-radius: 14px; background: #131315; box-shadow: 0 10px 30px #000a; }
 /* The toolbar. It cannot scroll, or it would cut off the preview beside it. */
 #b-tools { left: 12px; width: 96px; padding: 8px; display: grid; gap: 4px; }
 #b-tools [data-add] { padding: 6px 4px; border-radius: 10px; text-align: center; font-size: 14px; cursor: grab; }
@@ -46,7 +78,7 @@
 .fly > span:not(.pv) { font-weight: 400; }
 
 /* The editing panel: the head and the actions stay, the fields scroll. */
-#b-panel { right: 12px; width: 360px; max-height: calc(100vh - 220px); display: flex; flex-direction: column; font-size: 15px; }
+#b-panel { right: 12px; width: 360px; max-height: calc(100vh - var(--bar) - 132px); display: flex; flex-direction: column; font-size: 15px; }
 #b-panel > header { display: flex; align-items: center; gap: 12px; padding: 12px 12px 12px 16px; border-bottom: 1px solid #2f3034; }
 #b-panel > header .pv { flex: none; width: 60px; }
 #b-panel h2 { flex: 1; font-size: 18px; line-height: 1.35; }
@@ -119,7 +151,7 @@
 .wires svg { display: block; width: 100%; height: 40px; fill: none; stroke: #b8b5ae; stroke-width: 3; }
 .wires .tip { fill: #b8b5ae; stroke: none; }
 
-:is(#b-top, #b-panel) :is(input:not([type=checkbox], [type=file]), textarea, select) { padding: 6px 10px; border: 1px solid #77797d; border-radius: 9px; background: #1d1e20; color: inherit; font: inherit; font-size: 15px; }
+#b-panel :is(input:not([type=checkbox], [type=file]), textarea, select) { padding: 6px 10px; border: 1px solid #77797d; border-radius: 9px; background: #1d1e20; color: inherit; font: inherit; font-size: 15px; }
 #b-panel textarea { resize: vertical; field-sizing: content; min-height: 64px; max-height: 240px; }
 #b-panel :is(input, textarea):focus { border-color: #f5b91e; outline: 2px solid #f5b91e; outline-offset: 0; }
 #b-panel [aria-invalid=true] { border-color: #ff7d70; }

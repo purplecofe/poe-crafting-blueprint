@@ -14,6 +14,7 @@ import { DRAG_TYPE, Palette } from './palette';
 import { EdgePanel, Panel, PartPanel } from './panel';
 import { PART_NAMES, PartView, ResizeStart, type PartNode } from './parts';
 import { createBoard, deleteBoard, listBoards, loadBoard, saveBoard, type Listed } from './store';
+import { TopBar, type SaveState } from './topbar';
 
 type Wire = Edge<{ jump: boolean }>;
 interface Scene {
@@ -64,8 +65,6 @@ const goTo = (id: string) => {
   location.reload();
 };
 const failed = (what: string) => (e: unknown) => alert(`${what}：${String(e)}`);
-
-type SaveState = 'saved' | 'waiting' | 'conflict' | { readonly error: string };
 
 function Editor({ id, first, rev: firstRev, boards }: { id: string; first: Board; rev: number; boards: readonly Listed[] }) {
   const narrow = useNarrow();
@@ -305,43 +304,21 @@ function Editor({ id, first, rev: firstRev, boards }: { id: string; first: Board
         </ReactFlow>
       </div>
 
-      <header id="b-top">
-        {narrow ? <b>{title}</b> : <input aria-label="畫板名稱" maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} />}
-        <span role="status" className={save === 'saved' || save === 'waiting' ? '' : 'bad'}>
-          {save === 'saved' ? '已存在這個瀏覽器' : save === 'waiting' ? '儲存中…'
-            : save === 'conflict' ? '另一個分頁改過這張畫板，這裡的修改沒有存。請先匯出，再重新整理。'
-            : `沒有存成功，請先匯出檔案。${save.error}`}
-        </span>
-        <span className="acts">
-          {boards.length > 1 && (
-            <select aria-label="開啟其他畫板" value={id} onChange={(e) => {
-              const to = e.target.value;
-              void persist().then(() => goTo(to));
-            }}>
-              {boards.map((b) => <option key={b.id} value={b.id}>{b.id === id ? title : b.title}</option>)}
-            </select>
-          )}
-          <button className="chip" onClick={() => download(title, JSON.stringify(boardOf(title, now.current)))}>匯出</button>
-          {!narrow && (
-            <>
-              <label className="chip file">匯入<input type="file" accept=".json,application/json" onChange={(e) => {
-                const file = e.target.files?.[0];
-                e.target.value = '';
-                if (file) openFile(file).catch(failed('匯入失敗'));
-              }} /></label>
-              <button className="chip" onClick={() => void persist().then(() => createBoard(emptyBoard('新畫板'))).then(goTo).catch(failed('建立失敗'))}>新畫板</button>
-              <button className="chip" onClick={() => {
-                if (!confirm(`刪除「${title}」？刪除後無法復原。`)) return;
-                stopped.current = true;
-                stored.current = JSON.stringify(boardOf(title, now.current));
-                void queue.current.then(() => deleteBoard(id)).then(() => goTo('')).catch(failed('刪除失敗'));
-              }}>刪除畫板</button>
-              <button className="chip" disabled={depth.past === 0} onClick={() => travel(past, future)}>復原</button>
-              <button className="chip" disabled={depth.future === 0} onClick={() => travel(future, past)}>重做</button>
-            </>
-          )}
-        </span>
-      </header>
+      <TopBar
+        id={id} title={title} boards={boards} save={save} narrow={narrow} canUndo={depth.past > 0} canRedo={depth.future > 0}
+        onTitle={setTitle}
+        onOpen={(to) => void persist().then(() => goTo(to))}
+        onNew={() => void persist().then(() => createBoard(emptyBoard('新畫板'))).then(goTo).catch(failed('建立失敗'))}
+        onImport={(file) => void openFile(file).catch(failed('匯入失敗'))}
+        onExport={() => download(title, JSON.stringify(boardOf(title, now.current)))}
+        onDelete={() => {
+          if (!confirm(`刪除「${title}」？刪除後無法復原。`)) return;
+          stopped.current = true;
+          stored.current = JSON.stringify(boardOf(title, now.current));
+          void queue.current.then(() => deleteBoard(id)).then(() => goTo('')).catch(failed('刪除失敗'));
+        }}
+        onUndo={() => travel(past, future)} onRedo={() => travel(future, past)}
+      />
 
       {!narrow && (
         <Palette onAdd={add}>
