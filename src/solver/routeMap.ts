@@ -16,7 +16,7 @@ import {
 } from '../rules/mechanicsRegistry';
 import { DES_PLAIN_TARGET, desJunkOf, FRAC_DEAD, fracJunkOf, getStateCountsC, type ResolvedGoalContext } from '../rules/transitionEngine';
 import type { ActionCostFn } from './actionCost';
-import type { SolverSolution } from './howardSolver';
+import { visitsUnder, type SolverSolution } from './howardSolver';
 import type { CompiledAction, MdpGraph } from './mdpGraph';
 
 /*
@@ -690,6 +690,8 @@ class MinHeap {
   }
 }
 
+/** Visits to a state that can be reached, but so rarely that rounding hides it. */
+const TINY = 1e-200;
 /** Elimination moves from maps to plain arrays once at most this many states are left and this share of moves exists. */
 const MAX_CORE = 3000;
 const CORE_FILL = 0.1;
@@ -697,9 +699,6 @@ const CORE_FILL = 0.1;
 /**
  * Expected visits (and visit-weighted total time) of each state within one base, under the policy:
  * v = e0 + Pᵀv and w = Pᵀ(v + w), with the goal and discarded bases absorbing.
- *
- * Solved by exact state elimination (GTH): long washes mix so slowly that iterative solvers stall,
- * and GTH never subtracts, so near-certain loops stay accurate.
  */
 function occupancyFrom(graph: MdpGraph, sol: SolverSolution, rootId: number) {
   const index = new Map<number, number>([[rootId, 0]]);
@@ -726,7 +725,28 @@ function occupancyFrom(graph: MdpGraph, sol: SolverSolution, rootId: number) {
     }
   }
 
-  const n = order.length;
+  const quick = visitsUnder(graph, sol.policy, rootId);
+  // Rounding must not make a state look out of reach.
+  const [v, w] = quick ? [order.map((s) => Math.max(quick.visits[s], TINY)), order.map((s) => quick.time[s])] : eliminate(succ, pred);
+  const visits = new Float64Array(graph.numStates);
+  const time = new Float64Array(graph.numStates);
+  let finished = 0;
+  let restarted = 0;
+  order.forEach((s, j) => {
+    visits[s] = v[j];
+    time[s] = w[j];
+    if (graph.isGoal[s]) finished += v[j];
+    else if (graph.actionsByState[s][sol.policy[s]].isRestart) restarted += v[j];
+  });
+  return { visits, time, finished, restarted };
+}
+
+/**
+ * The same visits and times by exact elimination (GTH), for when the iterative solver does not get close enough. It never
+ * subtracts, so near-certain loops stay accurate, but it can take minutes on a big graph. `succ` and `pred` hold the chance of each move, by position; state 0 is the start. Both are used up.
+ */
+function eliminate(succ: Map<number, number>[], pred: Map<number, number>[]): [visits: Float64Array, time: Float64Array] {
+  const n = succ.length;
   const original = succ.map((row) => [...row]);
   const exit = succ.map((row) => (row.size === 0 ? 1 : 0));
   // Cheapest state first, lowest index on ties: elimination order affects rounding, so it must stay fixed.
@@ -743,7 +763,7 @@ function occupancyFrom(graph: MdpGraph, sol: SolverSolution, rootId: number) {
     const left = n - plan.length;
     // Counting the moves takes a while, so look only now and then.
     if (left <= MAX_CORE && left % 64 === 0) {
-      const rest = order.map((_, j) => j).filter((j) => !done[j]);
+      const rest = succ.map((_, j) => j).filter((j) => !done[j]);
       if (rest.reduce((sum, j) => sum + succ[j].size, 0) > CORE_FILL * left * left) {
         core = rest;
         break;
@@ -822,18 +842,7 @@ function occupancyFrom(graph: MdpGraph, sol: SolverSolution, rootId: number) {
   const v = solve(start);
   const lateness = new Float64Array(n);
   original.forEach((row, i) => row.forEach(([j, p]) => (lateness[j] += p * v[i])));
-  const w = solve(lateness);
-  const visits = new Float64Array(graph.numStates);
-  const time = new Float64Array(graph.numStates);
-  let finished = 0;
-  let restarted = 0;
-  order.forEach((s, j) => {
-    visits[s] = v[j];
-    time[s] = w[j];
-    if (graph.isGoal[s]) finished += v[j];
-    else if (graph.actionsByState[s][sol.policy[s]].isRestart) restarted += v[j];
-  });
-  return { visits, time, finished, restarted };
+  return [v, solve(lateness)];
 }
 
 export function extractRouteMap(

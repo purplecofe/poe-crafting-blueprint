@@ -775,3 +775,61 @@ function improvePolicy(
   }
   return { eps, changed };
 }
+
+/** Residual allowed in each state's visits, as a share of the largest right-hand side. Rounding is about 1e-16. */
+const VISIT_TOL = 1e-12;
+
+/**
+ * Expected visits to every state when `policy` starts from `rootId` and ends at a goal or a restart, and the same
+ * visits weighted by how many actions came before. Null when the solver does not get close enough.
+ */
+export function visitsUnder(graph: MdpGraph, policy: Int32Array, rootId: number): { visits: Float64Array; time: Float64Array } | null {
+  const sys = transposed(compilePolicySystem(graph, policy, graph.actionsByState.map((acts) => new Float64Array(acts.length))));
+  const { n, rowOf, steps } = sys;
+  const ones = new Float64Array(n).fill(1);
+  const solve = (b: Float64Array): Float64Array | null => {
+    const x = Float64Array.from(b);
+    const tol = VISIT_TOL * b.reduce((a, v) => Math.max(a, v), 0);
+    const { converged } = solveLinear(sys, b, x, ones, tol, KRYLOV_ROUNDS);
+    // The system leaves out actions that change nothing, so each visit stands for `steps` of them.
+    return converged ? x.map((v, r) => Math.max(v, 0) * (steps[r] || 1)) : null;
+  };
+  const b = new Float64Array(n);
+  b[rowOf[rootId]] = 1;
+  const visits = solve(b);
+  if (!visits) return null;
+  // Every base ends exactly once. A route long enough to magnify the small residuals shows here.
+  const ended = visits.reduce((sum, v, r) => (steps[r] === 0 ? sum + v : sum), 0);
+  if (Math.abs(ended - 1) > 1e-8) return null;
+  const late = new Float64Array(n);
+  for (let s = 0; s < n; s++) {
+    const v = visits[rowOf[s]];
+    if (v === 0 || graph.isGoal[s]) continue;
+    const act = graph.actionsByState[s][policy[s]];
+    if (!act.isRestart) act.targets.forEach((t, i) => { late[rowOf[t]] += v * act.probs[i]; });
+  }
+  const time = solve(late);
+  const byState = (x: Float64Array) => Float64Array.from(rowOf, (r) => x[r]);
+  return time && { visits: byState(visits), time: byState(time) };
+}
+
+/** The same system with rows and columns swapped. Its incomplete LU is the old one's, scaled, so it works as well. */
+function transposed(sys: PolicySystem): PolicySystem {
+  const { n } = sys;
+  const rowPtr = new Int32Array(n + 1);
+  for (const c of sys.colIdx) rowPtr[c + 1]++;
+  for (let r = 0; r < n; r++) rowPtr[r + 1] += rowPtr[r];
+  const next = rowPtr.slice(0, n);
+  const colIdx = new Int32Array(sys.colIdx.length);
+  const val = new Float64Array(sys.val.length);
+  const diagAt = new Int32Array(n);
+  for (let r = 0; r < n; r++) {
+    for (let k = sys.rowPtr[r]; k < sys.rowPtr[r + 1]; k++) {
+      const at = next[sys.colIdx[k]]++;
+      colIdx[at] = r;
+      val[at] = sys.val[k];
+      if (sys.colIdx[k] === r) diagAt[r] = at;
+    }
+  }
+  return { ...sys, rowPtr, colIdx, val, diagAt, lu: incompleteLu(n, rowPtr, colIdx, val, diagAt) };
+}
