@@ -221,20 +221,16 @@ input::placeholder { color: #aaa8a2; opacity: 1; }
 .cur-chip:disabled { opacity: .55; }
 .limits-foot { display: grid; gap: 8px; border-top: 1px solid #2b2c30; padding-top: 10px; }
 .limits-foot input { flex: 1; accent-color: #f5b91e; }
-.mode-panel { display: grid; gap: 10px; width: 720px; padding: 14px 16px; }
+.mode-panel { display: grid; gap: 10px; width: 540px; padding: 14px 16px; }
 /* Two lines for every mode, so switching does not move the canvas around it. */
 .mode-panel > small { min-height: 2.8em; line-height: 1.4; }
-.base-price { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.base-price { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .base-price input { width: 110px; background: #1d1e20; border: 1px solid #77797d; border-radius: 9px; padding: 4px 12px; min-height: 36px; }
+.base-price select { font: inherit; color: inherit; background: #1d1e20; border: 1px solid #77797d; border-radius: 9px; padding: 4px 10px; min-height: 36px; cursor: pointer; }
+.base-price small { flex-basis: 100%; }
 .price-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .price-bar small { font-variant-numeric: tabular-nums; }
 .price-err { font-size: 14px; font-weight: 400; }
-.price-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; max-height: 440px; overflow-y: auto; padding-right: 4px; }
-.price-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-.price-row { display: flex; align-items: center; gap: 6px; padding: 4px 7px; border-radius: 8px; border: 1px solid #2a2b2f; background: #141518; font-size: 13px; }
-.price-row img { width: 24px; height: 24px; object-fit: contain; flex: none; }
-.price-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.price-val { margin-left: auto; color: #f5b91e; font-variant-numeric: tabular-nums; white-space: nowrap; }
 @media (hover: hover) and (pointer: fine) {
   .lim-all:not(:disabled):hover { background: #34353b; }
   .cur-chip:not(:disabled):hover { background: #174667; }
@@ -379,7 +375,6 @@ html:has(#faq) { scroll-padding-top: 72px; }
   .shop div, .bases, .affixes ul, .magic-picker ul { grid-template-columns: 1fr; }
   .classes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .cur-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .price-grid { grid-template-columns: minmax(0, 1fr); }
   .situation .more { width: 100%; }
   .tiers button { min-width: 40px; min-height: 40px; }
   .out { gap: 8px; padding-inline: 14px 10px; }

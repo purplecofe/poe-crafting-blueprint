@@ -52,6 +52,8 @@ describe('short links', () => {
 
     const costPlan = `${runePlan}&mode=cost&baseprice=2.5`;
     expect((await create(costPlan)).status).toBe(200);
+    expect((await create(`${runePlan}&mode=cost&baseprice=1.5div`)).status).toBe(200);
+    expect((await create(`${runePlan}&mode=cost&baseprice=15c`)).status).toBe(200);
   });
 
   it('never overwrites a code taken by another plan', async () => {

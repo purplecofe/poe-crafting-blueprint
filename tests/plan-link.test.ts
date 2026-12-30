@@ -53,9 +53,21 @@ describe('plan links', () => {
     }
     expect(planToHash({ ...plan, mode: 'balanced', basePrice: 1 }, kinds)).not.toContain('baseprice');
     expect(planToHash({ ...plan, mode: 'steps', basePrice: 2.5 }, kinds)).toBe(hash);
-    for (const bad of ['-1', 'x', '', 'Infinity']) {
+    for (const bad of ['-1', 'x', '', 'Infinity', '5foo', 'div']) {
       expect(planFromHash(data, `${hash}&mode=cost&baseprice=${bad}`).plan).toEqual({ ...plan, mode: 'balanced' });
     }
+    for (const [basePrice, basePriceUnit, token] of [
+      [1, 'divine', '1div'],
+      [2.5, 'divine', '2.5div'],
+      [15, 'chaos', '15c'],
+    ] as const) {
+      const unitPlan: Plan = { ...plan, mode: 'balanced', basePrice, basePriceUnit };
+      const unitHash = planToHash(unitPlan, kinds);
+      expect(unitHash).toContain(`mode=cost&baseprice=${token}`);
+      expect(planFromHash(data, unitHash)).toEqual({ plan: unitPlan, note: null });
+    }
+    expect(planFromHash(data, `${hash}&mode=cost&baseprice=10ex`).plan).toEqual({ ...plan, mode: 'balanced', basePrice: 10 });
+    expect(planFromHash(data, `${hash}&mode=cost&baseprice=1ex`).plan).toEqual({ ...plan, mode: 'balanced' });
   });
 
   it('round-trips individual disabled currencies and compact inverted essence groups', () => {

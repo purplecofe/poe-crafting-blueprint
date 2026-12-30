@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { isRareOnlyBase, maxRuneSocketsOfClass } from './data/baseRules';
 import { isoDateOf, parseWeaponDataset } from './data/loader';
 import { costModelFor, DEFAULT_BASE_PRICE, DIVINE_PER_HOUR, hoursOf, isBasePrice, objectiveOf, PLAN_MODES, type PlanMode } from './data/effort';
-import { formatPrice, fromExalted, toExaltedPriceBook } from './data/prices';
+import { formatPrice, fromExalted, toExalted, toExaltedPriceBook } from './data/prices';
 import {
   BLOODVIALS,
   canStartFromMagic,
@@ -37,7 +37,6 @@ import {
   CURRENCY_TOGGLE_BY_ID,
   disabledEssenceTiersFromOffSet,
   essenceTierToggleId,
-  listPriceableMaterials,
   markToggleId,
   normalizeOffSet,
   type CurrencyToggleItem,
@@ -89,7 +88,6 @@ const RARE_TIMEOUT_MS = 90_000;
 /** Keep an idle worker briefly so price edits and mode toggles reuse the built graph. */
 const WORKER_IDLE_MS = 60_000;
 const PRICE_UNITS: readonly PriceUnit[] = ['exalted', 'divine', 'chaos'];
-const PRICE_GROUPS = [...CURRENCY_GROUP_ORDER, 'runes'] as const;
 
 type Open = 'class' | 'base' | 'P' | 'S' | 'limits' | 'mode' | null;
 /** Set in vite.config.ts. */
@@ -106,10 +104,11 @@ const ABOUT_EQUAL = 0.05;
 type Solve = { status: 'idle' | 'busy' | 'done' } | { status: 'error'; error: ErrorDetail };
 
 /** Keeps what is being typed, such as an empty field, and passes on only prices that make sense. */
-function PriceInput({ value, onChange }: { value: number; onChange: (n: number) => void }) {
+function PriceInput({ id, value, onChange }: { id?: string; value: number; onChange: (n: number) => void }) {
   const [text, setText] = useState(String(value));
   return (
     <input
+      id={id}
       type="number"
       min={0}
       step="any"
@@ -150,12 +149,12 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   const [planMode, setPlanMode] = useState<PlanMode>(initial.mode ?? 'steps');
   const mode = objectiveOf(planMode);
   const [basePrice, setBasePrice] = useState(initial.basePrice ?? DEFAULT_BASE_PRICE);
+  const [basePriceUnit, setBasePriceUnit] = useState<PriceUnit>(initial.basePriceUnit ?? 'exalted');
   const [priceUnit, setPriceUnit] = useState<PriceUnit>(loadPriceUnit);
   const [priceSnapshot, setPriceSnapshot] = useState<PriceSnapshot | null>(loadCachedSnapshot);
   const [priceStatus, setPriceStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>(() =>
     priceSnapshot ? 'ready' : 'idle'
   );
-  const [priceSearch, setPriceSearch] = useState('');
   const autoFetchedRef = useRef(false);
   const workerRef = useRef<Worker | null>(null);
   const workerIdleRef = useRef(false);
@@ -288,7 +287,10 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     }
     setBaseId(id);
     // The price was for the base being left.
-    if (id !== baseId) setBasePrice(DEFAULT_BASE_PRICE);
+    if (id !== baseId) {
+      setBasePrice(DEFAULT_BASE_PRICE);
+      setBasePriceUnit('exalted');
+    }
     setIlvl(lvl);
     setRunes(nextRuneIds);
     setPicks(withoutLost(kept, nextKinds, nextRare));
@@ -380,12 +382,12 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
       return t.label[locale];
     };
 
-  const priceableMaterials = useMemo(() => listPriceableMaterials(data.runes), [data.runes]);
   const effectivePrices = useMemo(
     () => (priceSnapshot ? toExaltedPriceBook(priceSnapshot) : null),
     [priceSnapshot]
   );
   const rates = priceSnapshot?.rates ?? { exalted: 1, chaos: 1 };
+  const basePriceEx = priceSnapshot ? toExalted(basePrice, basePriceUnit, priceSnapshot.rates) : basePrice;
   const formatEx = useCallback(
     (ex: number) => `${formatPrice(fromExalted(ex, priceUnit, rates), m.numberFormat)} ${m.unitShort[priceUnit]}`,
     [priceUnit, rates, m]
@@ -415,10 +417,23 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   const hash = useMemo(
     () =>
       planToHash(
-        { base, ilvl, picks, mechs, disabled, orbTier, magic, rare, ...(runeIds.length ? { runes: runeIds } : {}), mode: planMode, basePrice },
+        {
+          base,
+          ilvl,
+          picks,
+          mechs,
+          disabled,
+          orbTier,
+          magic,
+          rare,
+          ...(runeIds.length ? { runes: runeIds } : {}),
+          mode: planMode,
+          basePrice,
+          basePriceUnit,
+        },
         kinds
       ),
-    [base, ilvl, picks, mechs, disabled, orbTier, magic, rare, runeIds, planMode, basePrice, kinds]
+    [base, ilvl, picks, mechs, disabled, orbTier, magic, rare, runeIds, planMode, basePrice, basePriceUnit, kinds]
   );
   const linkAt = (path: string) => `${location.origin}${path}${location.search}${hash}`;
   const link = linkAt(pathFor(locale));
@@ -573,14 +588,14 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
         ...(magicSpec ? { magicStart: magicSpec } : {}),
         ...(rareSpec ? { rareStart: rareSpec } : {}),
         ...(runeIds.length ? { runes: runeIds } : {}),
-        ...(planMode !== 'steps' && priceSnapshot ? { costModel: costModelFor(planMode, priceSnapshot, basePrice) } : {}),
+        ...(planMode !== 'steps' && priceSnapshot ? { costModel: costModelFor(planMode, priceSnapshot, basePriceEx) } : {}),
       };
       const request: WorkerRequest = canReuse
         ? { type: 'RESOLVE', goal }
         : { type: 'SOLVE', dataset: data, goal, overlay: DEFAULT_COMMUNITY_OVERLAY };
       worker.postMessage(request);
     }, 250);
-  }, [data, base, ilvl, runeIds, chosen, mechs, disabled, orbTier, magicSpec, rareSpec, rareGap, nothingToMake, topologyKey, planMode, mode, priceSnapshot, basePrice, stopWorker]);
+  }, [data, base, ilvl, runeIds, chosen, mechs, disabled, orbTier, magicSpec, rareSpec, rareGap, nothingToMake, topologyKey, planMode, mode, priceSnapshot, basePriceEx, stopWorker]);
 
   useLayoutEffect(draw);
   useEffect(() => {
@@ -1169,28 +1184,42 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                     <div className="n panel mode-panel">
                       <div className="tools" role="group" aria-label={m.modeAndPrices}>
                         {PLAN_MODES.map((next) => (
-                          <button key={next} className="chip" aria-pressed={planMode === next} onClick={() => setPlanMode(next)}>
+                          <button key={next} type="button" className="chip" aria-pressed={planMode === next} onClick={() => setPlanMode(next)}>
                             {m.modes[next]}
                           </button>
                         ))}
                       </div>
                       <small>{planMode === 'steps' ? m.modeNoteSteps : m.modeNote(planMode, DIVINE_PER_HOUR[planMode])}</small>
-                      {mode === 'cost' && base && !isRareOnlyBase(base.id) && (
-                        <label className="base-price">
-                          {m.basePrice(profile.minRarity === 1 ? m.blueBase : m.whiteBase)}
-                          <PriceInput key={base.id} value={basePrice} onChange={setBasePrice} />
-                          <small>{m.basePriceNote}</small>
-                        </label>
-                      )}
-                      <div className="tools">
-                        {mode === 'cost' && PRICE_UNITS.map((u) => (
-                          <button key={u} className="chip" aria-pressed={priceUnit === u} onClick={() => updateUnit(u)}>
-                            {m.unitLabels[u]} ({m.unitShort[u]})
-                          </button>
-                        ))}
-                      </div>
                       {mode === 'cost' && (
                         <>
+                          <div className="tools" role="group" aria-label={m.displayUnit}>
+                            <span>{m.displayUnit}</span>
+                            {PRICE_UNITS.map((u) => (
+                              <button key={u} type="button" className="chip" aria-pressed={priceUnit === u} onClick={() => updateUnit(u)}>
+                                {m.unitLabels[u]} ({m.unitShort[u]})
+                              </button>
+                            ))}
+                          </div>
+                          {base && !isRareOnlyBase(base.id) && (
+                            <div className="base-price">
+                              <label htmlFor="base-price-input">
+                                {m.basePrice(profile.minRarity === 1 ? m.blueBase : m.whiteBase)}
+                              </label>
+                              <PriceInput key={base.id} id="base-price-input" value={basePrice} onChange={setBasePrice} />
+                              <select
+                                aria-label={m.basePriceUnit}
+                                value={basePriceUnit}
+                                onChange={(e) => setBasePriceUnit(e.target.value as PriceUnit)}
+                              >
+                                {PRICE_UNITS.map((u) => (
+                                  <option key={u} value={u}>
+                                    {m.unitLabels[u]} ({m.unitShort[u]})
+                                  </option>
+                                ))}
+                              </select>
+                              <small>{m.basePriceNote}</small>
+                            </div>
+                          )}
                           <div className="price-bar">
                             <small>
                               {priceSnapshot
@@ -1208,43 +1237,6 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                             </div>
                           </div>
                           {priceStatus === 'error' && <p className="bad price-err">{m.priceError}</p>}
-                          <input
-                            type="search"
-                            placeholder={m.searchPrices}
-                            aria-label={m.searchPrices}
-                            value={priceSearch}
-                            onChange={(e) => setPriceSearch(e.target.value)}
-                          />
-                          <div className="price-list">
-                            {PRICE_GROUPS.map((group) => {
-                              const q = priceSearch.trim().toLowerCase();
-                              const items = priceableMaterials.filter(
-                                (item) =>
-                                  item.group === group &&
-                                  (!q || item.name.toLowerCase().includes(q) || item.nameZh.toLowerCase().includes(q))
-                              );
-                              if (items.length === 0) return null;
-                              return (
-                                <div key={group} className="lim-sec">
-                                  <div className="lim-head">
-                                    <span className="lim-title">{m.priceGroups[group]}</span>
-                                  </div>
-                                  <div className="price-grid">
-                                    {items.map((item) => {
-                                      const rawEx = effectivePrices?.[item.name];
-                                      return (
-                                        <div key={item.name} className="price-row">
-                                          <Img path={item.iconPath} />
-                                          <span className="price-name" title={nameOf(item)}>{nameOf(item)}</span>
-                                          <b className="price-val">{rawEx !== undefined ? formatEx(rawEx) : '—'}</b>
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
                         </>
                       )}
                     </div>
@@ -1479,7 +1471,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                   {(!ownStart || ownStart.discardFirst || route.bases >= 0.05) && (
                     <p><Img path={base.iconPath} />{route.baseRarity === 1 ? m.blueBase : m.whiteBase}
                       <span className="shop-row-right">
-                        {route.mode === 'cost' && <small>{formatEx(route.bases * basePrice)}</small>}
+                        {route.mode === 'cost' && <small>{formatEx(route.bases * basePriceEx)}</small>}
                         <b>{times(route.bases, m)}</b>
                       </span>
                     </p>

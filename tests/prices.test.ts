@@ -9,6 +9,7 @@ import {
   isPriceSnapshot,
   parseNinjaOverview,
   POE_NINJA_CATEGORIES,
+  toExalted,
   toExaltedPriceBook,
 } from '../src/data/prices';
 import { listPriceableMaterials } from '../src/rules/mechanicsRegistry';
@@ -56,6 +57,14 @@ describe('pricing domain and poe.ninja boundary', () => {
     expect(fromExalted(400, 'exalted', snap.rates)).toBe(400);
     expect(fromExalted(400, 'divine', snap.rates)).toBe(1);
     expect(fromExalted(400, 'chaos', snap.rates)).toBe(20);
+
+    expect(toExalted(0, 'divine', snap.rates)).toBe(0);
+    expect(toExalted(10, 'exalted', snap.rates)).toBe(10);
+    expect(toExalted(1.5, 'divine', snap.rates)).toBe(600);
+    expect(toExalted(15, 'chaos', snap.rates)).toBe(300);
+    for (const unit of ['exalted', 'divine', 'chaos'] as const) {
+      expect(fromExalted(toExalted(2.5, unit, snap.rates), unit, snap.rates)).toBeCloseTo(2.5);
+    }
   });
 
   it('formats small Divine/Chaos values without rounding them to 0.00', () => {

@@ -118,6 +118,12 @@ export function fromExalted(ex: number, unit: PriceUnit, rates: PriceRates): num
   return unit === 'divine' ? div : div * rates.chaos;
 }
 
+export function toExalted(amount: number, unit: PriceUnit, rates: PriceRates): number {
+  if (unit === 'exalted') return amount;
+  const div = unit === 'divine' ? amount : amount / rates.chaos;
+  return div * rates.exalted;
+}
+
 /** Dynamic decimal precision so tiny Divine/Chaos amounts (e.g. 0.0025 Div) do not round to 0.00. */
 export function formatPrice(amount: number, numberFormat: Intl.NumberFormat): string {
   if (!Number.isFinite(amount)) return '—';
