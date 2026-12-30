@@ -132,7 +132,7 @@ export interface RouteOutcome {
   readonly removed: readonly string[] | null;
   /** Set when another outcome reads the same but differs in whether a desecrated modifier is still on the item. */
   readonly desecrated: 'kept' | 'gone' | null;
-  readonly nextStepId: StepId | null;
+  readonly nextStepId: string | null;
   readonly nextSituationId: string | null;
   /** Expected uses from here, restarts included. */
   readonly remaining: number;
@@ -153,7 +153,14 @@ export interface RouteSituation {
 }
 
 export interface RouteStep {
-  readonly id: StepId;
+  /** Unique identifier within this RouteMap (`stepId`, or `${stepId}-start` when split from later uses). */
+  readonly id: string;
+  /** The action category this step performs (indexes `m.steps`). */
+  readonly stepId: StepId;
+  /** Set when this step holds only the starting item's initial move, split from later uses of the same `stepId`. */
+  readonly isStartOnly?: true;
+  /** Set on the later half of a split `stepId` when all of its visits occur after restarting onto a fresh base. */
+  readonly afterRestartOnly?: true;
   readonly icons: readonly string[];
   readonly uses: number;
   readonly situations: readonly RouteSituation[];
@@ -863,17 +870,22 @@ export function extractRouteMap(
   const totalTime = new Float64Array(graph.numStates);
   let bases = 0;
   let start: MagicRouteInfo | null = null;
+  let occB: ReturnType<typeof occupancyFrom> | null = null;
+  let occW: ReturnType<typeof occupancyFrom> | null = null;
+  let whiteBases = 0;
+  let timeOffset = 0;
+  let discardFirst = false;
 
   if (startId !== 0) {
-    const occB = occupancyFrom(graph, sol, startId);
-    const occW = occupancyFrom(graph, sol, 0);
-    const discardFirst = actionOf(startId).isRestart;
-    const whiteBases = occB.restarted / occW.finished;
+    occB = occupancyFrom(graph, sol, startId);
+    occW = occupancyFrom(graph, sol, 0);
+    discardFirst = actionOf(startId).isRestart;
+    whiteBases = occB.restarted / occW.finished;
     let v0B = 0;
     for (let s = 0; s < graph.numStates; s++) {
       if (occB.visits[s] > 0 && !graph.isGoal[s] && !actionOf(s).isRestart) v0B += occB.visits[s];
     }
-    const timeOffset = discardFirst || occB.restarted === 0 ? 0 : Math.max(1, v0B / occB.restarted);
+    timeOffset = discardFirst || occB.restarted === 0 ? 0 : Math.max(1, v0B / occB.restarted);
     for (let s = 0; s < graph.numStates; s++) {
       totalVisits[s] = occB.visits[s] + whiteBases * occW.visits[s];
       totalTime[s] = occB.time[s] + whiteBases * (occW.time[s] + timeOffset * occW.visits[s]);
@@ -892,42 +904,146 @@ export function extractRouteMap(
     start = ownItem ? { freshSteps: Infinity, freshCost: Infinity, freshTotal: Infinity, discardFirst: false } : null;
   }
 
+  // Isolate the starting item's first move as Step 1 whenever its stepId also has other visits
+  // (e.g. post-restart fresh-base visits, or later non-start states sharing the same stepId).
+  const startBaseStepId =
+    startId !== 0 && !discardFirst && !graph.isGoal[startId] && occB !== null && occB.visits[startId] > 0
+      ? stepOf(actionOf(startId).name)
+      : null;
+  let splitStart = false;
+  if (startBaseStepId !== null && occW !== null) {
+    if (whiteBases * occW.visits[startId] > 0) {
+      splitStart = true;
+    } else {
+      for (let s = 0; s < graph.numStates; s++) {
+        if (s === startId || totalVisits[s] <= 0 || graph.isGoal[s] || actionOf(s).isRestart) continue;
+        if (stepOf(actionOf(s).name) === startBaseStepId) {
+          splitStart = true;
+          break;
+        }
+      }
+    }
+  }
+
   // One situation = items that look alike to the player and share the best action.
-  interface Draft { id: string; stepId: StepId; action: string; states: number[] }
+  interface DraftEntry {
+    readonly state: number;
+    readonly visits: number;
+    readonly time: number;
+    readonly ownVisits: number;
+    readonly whiteVisits: number;
+  }
+  interface Draft {
+    readonly id: string;
+    readonly routeStepId: string;
+    readonly stepId: StepId;
+    readonly action: string;
+    readonly isStartOnly: boolean;
+    readonly entries: DraftEntry[];
+  }
   const drafts = new Map<string, Draft>();
-  const situationOf = new Map<number, string>();
+  const normalSituationOf = new Map<number, string>();
   const lowsByLook = new Map<string, Map<string, LowCount[]>>();
+  let splitStartSitId: string | null = null;
+  const recordLook = (look: string, action: string, st: LevelCState) => {
+    const byAction = lowsByLook.get(look) ?? lowsByLook.set(look, new Map()).get(look)!;
+    (byAction.get(action) ?? byAction.set(action, []).get(action)!).push(lowJunk(st, ctx));
+  };
+  const addToDraft = (id: string, routeStepId: string, stepId: StepId, action: string, isStartOnly: boolean, entry: DraftEntry) => {
+    const draft = drafts.get(id) ?? { id, routeStepId, stepId, action, isStartOnly, entries: [] };
+    draft.entries.push(entry);
+    drafts.set(id, draft);
+    if (!isStartOnly) normalSituationOf.set(entry.state, id);
+  };
+
   for (let s = 0; s < graph.numStates; s++) {
     if (totalVisits[s] <= 0 || graph.isGoal[s]) continue;
-    const look = lookOf(graph.states[s]);
-    const action = actionOf(s).name;
-    const byAction = lowsByLook.get(look) ?? lowsByLook.set(look, new Map()).get(look)!;
-    (byAction.get(action) ?? byAction.set(action, []).get(action)!).push(lowJunk(graph.states[s], ctx));
-    if (actionOf(s).isRestart) continue;
-    const id = `${look}|${action}`;
-    const draft = drafts.get(id) ?? { id, stepId: stepOf(action), action, states: [] };
-    draft.states.push(s);
-    drafts.set(id, draft);
-    situationOf.set(s, id);
+    const st = graph.states[s];
+    const look = lookOf(st);
+    const act = actionOf(s);
+    const action = act.name;
+    if (act.isRestart) {
+      recordLook(look, action, st);
+      continue;
+    }
+    const sid = stepOf(action);
+    const normalId = `${look}|${action}`;
+    if (splitStart && s === startId && occB !== null && occW !== null) {
+      splitStartSitId = `${normalId}|start`;
+      addToDraft(splitStartSitId, `${sid}-start`, sid, action, true, {
+        state: s,
+        visits: occB.visits[s],
+        time: occB.time[s],
+        ownVisits: occB.visits[s],
+        whiteVisits: 0,
+      });
+      const wVisits = whiteBases * occW.visits[s];
+      if (wVisits > 0) {
+        recordLook(look, action, st);
+        const wTime = whiteBases * (occW.time[s] + timeOffset * occW.visits[s]);
+        addToDraft(normalId, sid, sid, action, false, {
+          state: s,
+          visits: wVisits,
+          time: wTime,
+          ownVisits: 0,
+          whiteVisits: wVisits,
+        });
+      }
+      continue;
+    }
+    recordLook(look, action, st);
+    const ownV = occB ? occB.visits[s] : 0;
+    const whiteV = occW ? whiteBases * occW.visits[s] : 0;
+    addToDraft(normalId, sid, sid, action, false, {
+      state: s,
+      visits: totalVisits[s],
+      time: totalTime[s],
+      ownVisits: ownV,
+      whiteVisits: whiteV,
+    });
   }
 
   const shopping = new Map<string, RouteMaterial & { count: number }>();
-  const steps = new Map<StepId, { situations: RouteSituation[]; uses: number; time: number }>();
+  const steps = new Map<
+    string,
+    {
+      stepId: StepId;
+      isStartOnly: boolean;
+      ownVisits: number;
+      situations: RouteSituation[];
+      uses: number;
+      time: number;
+    }
+  >();
 
   for (const d of drafts.values()) {
-    const weight = d.states.reduce((a, s) => a + totalVisits[s], 0);
-    const st = graph.states[d.states[0]];
+    const weight = d.entries.reduce((a, e) => a + e.visits, 0);
+    const hasWhiteVisits = d.entries.some((e) => e.whiteVisits > 0);
+    const st = graph.states[d.entries[0].state];
     const merged = new Map<string, RouteOutcome>();
     const lows = new Map<string, LowCount[]>();
     const removed = new Map<string, Set<string | null>>();
     const desecrated = new Map<string, Set<boolean>>();
-    for (const s of d.states) {
+    for (const entry of d.entries) {
+      const s = entry.state;
       const act = actionOf(s);
       for (let i = 0; i < act.targets.length; i++) {
         const t = act.targets[i];
-        const prob = (act.probs[i] * totalVisits[s]) / weight;
+        const prob = (act.probs[i] * entry.visits) / weight;
         const { text, tone } = outcomeOf(d.stepId, graph.states[s], graph.states[t], ctx);
-        const nextSituationId = situationOf.get(t) ?? null;
+        let nextSituationId: string | null;
+        if (graph.isGoal[t] || actionOf(t).isRestart) {
+          nextSituationId = null;
+        } else if (splitStart && t === startId) {
+          const postStartSitId = normalSituationOf.get(startId) ?? null;
+          nextSituationId = d.isStartOnly
+            ? d.id
+            : hasWhiteVisits && postStartSitId !== null
+              ? postStartSitId
+              : splitStartSitId;
+        } else {
+          nextSituationId = normalSituationOf.get(t) ?? null;
+        }
         const kind = graph.isGoal[t]
           ? 'goal'
           : nextSituationId === d.id
@@ -950,7 +1066,7 @@ export function extractRouteMap(
           note: null,
           removed: null,
           desecrated: null,
-          nextStepId: nextSituationId ? drafts.get(nextSituationId)!.stepId : null,
+          nextStepId: nextSituationId ? drafts.get(nextSituationId)!.routeStepId : null,
           nextSituationId,
           remaining: ((prev?.remaining ?? 0) * (prev?.prob ?? 0) + valV[t] * prob) / total,
         });
@@ -982,12 +1098,12 @@ export function extractRouteMap(
         const prev = shopping.get(m.name);
         shopping.set(m.name, { ...m, count: (prev?.count ?? 0) + weight });
       }
-      for (const s of d.states) {
-        const pc = getPoolCounts(graph.states[s].poolBits, symPool.poolIdx);
+      for (const entry of d.entries) {
+        const pc = getPoolCounts(graph.states[entry.state].poolBits, symPool.poolIdx);
         for (const { ess, weight: ew } of poolSymEssenceWeights(symPool, pc.symHave + pc.symBlk, ctx.goal.costModel!.prices)) {
           const mat: RouteMaterial = { name: ess.name, nameZh: getEssenceNameZh(ess.name), iconPath: getEssenceIconPath(ess.name) };
           const prev = shopping.get(mat.name);
-          shopping.set(mat.name, { ...mat, count: (prev?.count ?? 0) + totalVisits[s] * ew });
+          shopping.set(mat.name, { ...mat, count: (prev?.count ?? 0) + entry.visits * ew });
         }
       }
     } else {
@@ -998,12 +1114,22 @@ export function extractRouteMap(
     }
 
     let hint: LowJunk | null = null;
-    const byAction = lowsByLook.get(lookOf(st))!;
-    if (byAction.size > 1) hint = lowJunkHint(byAction.get(d.action)!, [...byAction.values()], ctx);
+    if (!d.isStartOnly) {
+      const byAction = lowsByLook.get(lookOf(st));
+      if (byAction && byAction.size > 1) hint = lowJunkHint(byAction.get(d.action)!, [...byAction.values()], ctx);
+    }
 
-    const step = steps.get(d.stepId) ?? { situations: [], uses: 0, time: 0 };
+    const step = steps.get(d.routeStepId) ?? {
+      stepId: d.stepId,
+      isStartOnly: d.isStartOnly,
+      ownVisits: 0,
+      situations: [],
+      uses: 0,
+      time: 0,
+    };
     step.uses += weight;
-    step.time += d.states.reduce((a, s) => a + totalTime[s], 0);
+    step.time += d.entries.reduce((a, e) => a + e.time, 0);
+    step.ownVisits += d.entries.reduce((a, e) => a + e.ownVisits, 0);
     step.situations.push({
       id: d.id,
       stepId: d.stepId,
@@ -1012,10 +1138,10 @@ export function extractRouteMap(
       hint,
       materials,
       visits: weight,
-      remaining: d.states.reduce((a, s) => a + valV[s] * totalVisits[s], 0) / weight,
+      remaining: d.entries.reduce((a, e) => a + valV[e.state] * e.visits, 0) / weight,
       outcomes: outcomes.sort((a, b) => toneRank(a) - toneRank(b) || b.prob - a.prob),
     });
-    steps.set(d.stepId, step);
+    steps.set(d.routeStepId, step);
   }
 
   /** The best action that keeps the item, and what following the route after it takes. */
@@ -1035,11 +1161,11 @@ export function extractRouteMap(
     });
     return best;
   };
-  const startSituationId = situationOf.get(startId) ?? situationOf.get(0) ?? null;
-  const restartSituationId = situationOf.get(0) ?? null;
-  const startStepId = startSituationId ? drafts.get(startSituationId)!.stepId : null;
-  const stepOrder = (id: StepId, s: { uses: number; time: number }) =>
-    id === startStepId ? -Infinity : s.time / s.uses;
+  const startSituationId = splitStartSitId ?? normalSituationOf.get(startId) ?? normalSituationOf.get(0) ?? null;
+  const restartSituationId = normalSituationOf.get(0) ?? null;
+  const startRouteStepId = startSituationId ? drafts.get(startSituationId)!.routeStepId : null;
+  const stepOrder = (id: string, s: { uses: number; time: number }) =>
+    id === startRouteStepId ? -Infinity : s.time / s.uses;
 
   const runes: (RouteMaterial & { count: number })[] = [];
   if (ctx.pool.runes.length > 0 && bases > 1e-6) {
@@ -1061,8 +1187,12 @@ export function extractRouteMap(
           if (b.id === startSituationId) return 1;
           return b.visits - a.visits;
         });
+        const afterRestartOnly = splitStart && !s.isStartOnly && s.stepId === startBaseStepId && s.ownVisits === 0;
         return {
           id,
+          stepId: s.stepId,
+          ...(s.isStartOnly ? { isStartOnly: true as const } : {}),
+          ...(afterRestartOnly ? { afterRestartOnly: true as const } : {}),
           icons: situations[0].materials.length > 0 ? situations[0].materials.map((m) => m.iconPath) : [ctx.pool.base.iconPath],
           uses: s.uses,
           situations,
