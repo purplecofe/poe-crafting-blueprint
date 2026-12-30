@@ -1587,20 +1587,28 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
             {route && startSit && <button className="go" onClick={() => goTo(startSit)}>{m.follow}</button>}
           </>
         )}
-        {route?.steps.map((s) => (
-          <button
-            key={s.id}
-            className="s"
-            title={m.steps[s.id][0]}
-            aria-label={m.steps[s.id][0]}
-            onClick={() => {
-              setTrail([]);
-              focus(document.getElementById(`step-${s.id}`), { z: 0.75, fx: 0.12, top: 60 });
-            }}
-          >
-            <Img path={s.icons[s.icons.length - 1]} /><span>{m.steps[s.id][0]}</span>
-          </button>
-        ))}
+        {route?.steps.map((s) => {
+          const baseTitle = m.steps[s.stepId][0];
+          const label = s.isStartOnly
+            ? m.startStepNav(baseTitle)
+            : s.afterRestartOnly
+              ? m.restartStepNav(baseTitle)
+              : baseTitle;
+          return (
+            <button
+              key={s.id}
+              className="s"
+              title={label}
+              aria-label={label}
+              onClick={() => {
+                setTrail([]);
+                focus(document.getElementById(`step-${s.id}`), { z: 0.75, fx: 0.12, top: 60 });
+              }}
+            >
+              <Img path={s.icons[s.icons.length - 1]} /><span>{label}</span>
+            </button>
+          );
+        })}
       </nav>
     </>
   );

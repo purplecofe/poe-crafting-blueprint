@@ -500,7 +500,11 @@ export const zh = {
   costNoteRune: '（含每次重來的符文成本）',
 
   startHere: '從這裡開始',
+  afterRestart: '換底後',
+  startStepNav: (step: string) => `${step}（起手）`,
+  restartStepNav: (step: string) => `${step}（換底後）`,
   rarelyUsed: '少數情況才用',
+  usedOnce: '用 1 次',
   usedTimes: (n: string) => `平均用 ${n} 次`,
   moreSituations: (n: number) => `再看 ${n} 種情況`,
   hiddenSituations: (n: number, visits: string) => `還有 ${n} 種，合計平均遇到 ${visits} 次`,

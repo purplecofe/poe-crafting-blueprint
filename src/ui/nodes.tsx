@@ -397,8 +397,8 @@ function Outcome({ o, name, modName, from, steps, restartTo, baseRarity, formatR
     repeat: m.again,
     next: next
       ? formatRemaining
-        ? m.thenCost(m.steps[next.id][0], formatRemaining(o.remaining))
-        : m.then(m.steps[next.id][0], times(o.remaining, m))
+        ? m.thenCost(m.steps[next.stepId][0], formatRemaining(o.remaining))
+        : m.then(m.steps[next.stepId][0], times(o.remaining, m))
       : '',
   }[o.kind];
   const to = {
@@ -519,10 +519,15 @@ export function Step({ step, name, modName, first, steps, restartTo, baseRarity,
   onGo: (to: string, from: string) => void;
 }) {
   const { m } = useWords();
-  const [title, why] = m.steps[step.id];
+  const [title, why] = m.steps[step.stepId];
   const list = step.situations.filter((s, i) => i < shown || s.id === active);
   const rare = !first && step.uses < RARE_USES;
   const rest = step.situations.filter((s) => !list.includes(s));
+  const useLabel = rare
+    ? m.rarelyUsed
+    : step.isStartOnly && Math.abs(step.uses - 1) < 1e-6
+      ? m.usedOnce
+      : m.usedTimes(times(step.uses, m));
   return (
     <Branch
       className="step"
@@ -530,11 +535,12 @@ export function Step({ step, name, modName, first, steps, restartTo, baseRarity,
         <StepCard
           id={`step-${step.id}`}
           rare={rare}
-          badge={first ? m.startHere : null}
+          badge={first ? m.startHere : step.afterRestartOnly ? m.afterRestart : null}
+          badgeSub={!first && Boolean(step.afterRestartOnly)}
           title={title}
           icons={step.icons}
           text={why}
-          foot={rare ? m.rarelyUsed : m.usedTimes(times(step.uses, m))}
+          foot={useLabel}
         />
       }
     >

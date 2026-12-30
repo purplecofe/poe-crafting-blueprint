@@ -32,10 +32,11 @@ export function Rich({ text }: { text: string }) {
   );
 }
 
-export function StepCard({ id, rare, badge, title, icons, text, foot }: {
+export function StepCard({ id, rare, badge, badgeSub, title, icons, text, foot }: {
   id?: string;
   rare?: boolean;
   badge?: string | null;
+  badgeSub?: boolean;
   title: string;
   icons: readonly string[];
   text: string;
@@ -43,7 +44,7 @@ export function StepCard({ id, rare, badge, title, icons, text, foot }: {
 }) {
   return (
     <div className={`n tile ${rare ? 'rare' : ''}`} id={id}>
-      <span>{badge && <em>{badge}</em>}{title}</span>
+      <span>{badge && <em className={badgeSub ? 'sub' : undefined}>{badge}</em>}{title}</span>
       <span className={`pic ${icons.length >= 3 ? 'three' : icons.length > 1 ? 'two' : ''}`}>
         {icons.slice(-3).map((p) => <Img key={p} path={p} />)}
       </span>

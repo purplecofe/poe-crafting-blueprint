@@ -86,8 +86,12 @@ function ambiguousLowJunk(map: RouteMap): string[] {
 }
 
 function assertRouteMap(ctx: ResolvedGoalContext, map: RouteMap, expectedSteps = map.expectedSteps) {
+  const stepIds = new Set(map.steps.map((s) => s.id));
+  expect(stepIds.size).toBe(map.steps.length);
+  const stepById = new Map(map.steps.map((s) => [s.id, s]));
   const situations = map.steps.flatMap((s) => s.situations);
   const ids = new Set(situations.map((s) => s.id));
+  expect(ids.size).toBe(situations.length);
   const uses = map.steps.reduce((a, s) => a + s.uses, 0);
   expect(uses / expectedSteps).toBeCloseTo(1, 3);
   for (const s of situations) {
@@ -98,7 +102,15 @@ function assertRouteMap(ctx: ResolvedGoalContext, map: RouteMap, expectedSteps =
     }
     expect(s.outcomes.reduce((a, o) => a + o.prob, 0)).toBeCloseTo(1, 6);
     for (const o of s.outcomes) {
-      if (o.nextSituationId) expect(ids.has(o.nextSituationId)).toBe(true);
+      if (o.nextSituationId) {
+        expect(ids.has(o.nextSituationId)).toBe(true);
+        expect(o.nextStepId).not.toBeNull();
+        const targetStep = stepById.get(o.nextStepId!);
+        expect(targetStep).toBeDefined();
+        expect(targetStep!.situations.some((x) => x.id === o.nextSituationId)).toBe(true);
+      } else {
+        expect(o.nextStepId).toBeNull();
+      }
     }
     // One full use from here lands, on average, one use closer to done.
     const after = s.outcomes.reduce((a, o) => a + o.prob * o.remaining, 0);
@@ -167,7 +179,7 @@ describe('Route map built from the solved policy', () => {
         console.log(`== ${c.id} E=${map.expectedSteps.toFixed(1)} bases=${map.bases.toFixed(1)} situations=${situations.length}`);
         console.log(map.shopping.map((x) => `${nameOf(x)}×${x.count.toFixed(1)}`).join(' '));
         for (const s of map.steps) {
-          console.log(`# ${m.steps[s.id][0]} uses=${s.uses.toFixed(2)} sits=${s.situations.length}`);
+          console.log(`# ${m.steps[s.stepId][0]} (${s.id}) uses=${s.uses.toFixed(2)} sits=${s.situations.length}`);
           for (const x of s.situations.slice(0, 3)) {
             console.log('  ', x.visits.toFixed(2), x.materials.map(nameOf).join('+'), [...x.board.prefixes, ...x.board.suffixes].map((b) => m.slot(b, name, String)).join('/'), x.hint ? m.lowJunk(x.hint) : '');
             for (const o of x.outcomes) console.log('      ', (o.prob * 100).toFixed(1), o.tone, m.outcome(o.text, name), '→', o.nextStepId ?? o.kind);
@@ -357,14 +369,25 @@ describe('Magic-item starting route maps', () => {
   };
 
   const assertBellmanAndUses = (map: RouteMap) => {
+    const stepById = new Map(map.steps.map((s) => [s.id, s]));
+    expect(stepById.size).toBe(map.steps.length);
     const uses = map.steps.reduce((a, s) => a + s.uses, 0);
     expect(uses / map.expectedSteps).toBeCloseTo(1, 3);
     const situations = map.steps.flatMap((s) => s.situations);
     const ids = new Set(situations.map((s) => s.id));
+    expect(ids.size).toBe(situations.length);
     for (const s of situations) {
       expect(s.outcomes.reduce((a, o) => a + o.prob, 0)).toBeCloseTo(1, 6);
       for (const o of s.outcomes) {
-        if (o.nextSituationId) expect(ids.has(o.nextSituationId)).toBe(true);
+        if (o.nextSituationId) {
+          expect(ids.has(o.nextSituationId)).toBe(true);
+          expect(o.nextStepId).not.toBeNull();
+          const targetStep = stepById.get(o.nextStepId!);
+          expect(targetStep).toBeDefined();
+          expect(targetStep!.situations.some((x) => x.id === o.nextSituationId)).toBe(true);
+        } else {
+          expect(o.nextStepId).toBeNull();
+        }
       }
       const after = s.outcomes.reduce((a, o) => a + o.prob * o.remaining, 0);
       expect((after + 1) / s.remaining).toBeCloseTo(1, 2);
@@ -398,7 +421,7 @@ describe('Magic-item starting route maps', () => {
     expect(map.expectedSteps).toBeLessThan(map.magic!.freshSteps);
     expect(map.magic!.discardFirst).toBe(false);
     expect(map.bases).toBeGreaterThanOrEqual(0);
-    expect(map.steps[0].id).toBe('ESSENCE_REGAL');
+    expect(map.steps[0].stepId).toBe('ESSENCE_REGAL');
     expect(map.startSituationId).toBe(map.steps[0].situations[0].id);
     assertBellmanAndUses(map);
   });
@@ -420,7 +443,7 @@ describe('Magic-item starting route maps', () => {
       expect(map.expectedSteps).toBeLessThan(map.magic!.freshSteps);
       expect(map.magic!.discardFirst).toBe(false);
       expect(map.bases).toBeGreaterThan(0);
-      expect(map.steps.some((s) => s.id === 'NEW_BASE_TRANSMUTE')).toBe(true);
+      expect(map.steps.some((s) => s.stepId === 'NEW_BASE_TRANSMUTE')).toBe(true);
       expect(map.startSituationId).toBe(map.steps[0].situations[0].id);
       const restartSit = map.steps.flatMap((s) => s.situations).find((s) => s.id === map.restartSituationId);
       expect(restartSit?.stepId).toBe('NEW_BASE_TRANSMUTE');
@@ -443,7 +466,7 @@ describe('Magic-item starting route maps', () => {
     const withAll = solveMagicRoute(bootsRib, {
       modIds: ['MovementVelocity6', 'FireResist1'],
     });
-    expect(withAll.map.steps[0].id).toBe('FORGEMARK_S');
+    expect(withAll.map.steps[0].stepId).toBe('FORGEMARK_S');
     expect(withAll.map.bases).toBe(0);
     assertBellmanAndUses(withAll.map);
 
@@ -454,7 +477,7 @@ describe('Magic-item starting route maps', () => {
       },
       { ...ALL_MECHANISMS_ENABLED, forgemark: false }
     );
-    expect(withOmensNoFm.map.steps[0].id).toBe('OMEN_DEXTRAL_ANNUL');
+    expect(withOmensNoFm.map.steps[0].stepId).toBe('OMEN_DEXTRAL_ANNUL');
     expect(withOmensNoFm.map.bases).toBe(0);
     assertBellmanAndUses(withOmensNoFm.map);
 
@@ -465,8 +488,152 @@ describe('Magic-item starting route maps', () => {
       },
       { ...ALL_MECHANISMS_ENABLED, forgemark: false, omens: false }
     );
-    expect(withoutOmens.map.steps[0].id).toBe('ANNUL');
+    expect(withoutOmens.map.steps[0].stepId).toBe('ANNUL');
     assertBellmanAndUses(withoutOmens.map);
+  });
+
+  it('isolates Magic-start Step 1 from post-restart REGAL on Slipstrike Vest (gyIgpUi)', () => {
+    const slipstrikeFixture: GoalFixture = {
+      id: 'gyIgpUi_slipstrike',
+      title: 'Slipstrike Vest 3P Evasion + Deflection + Any 2 Ele Res T1',
+      description: '',
+      baseId: 'Metadata/Items/Armours/BodyArmours/FourBodyDex6Endgame',
+      ilvl: 82,
+      targets: [
+        t('DefencesPercent', 'P', 75),
+        t('EvasionAppliesToDeflection', 'S', 81),
+        t('BaseLocalDefencesAndDefencePercent', 'P', 78),
+        t('BaseLocalDefences', 'P', 79),
+        { id: 'pool|S|any_res', label: 'Any Resistance', side: 'S', isDesecrated: false, group: 'FireResistance', minReq: 82, pool: { id: 'any_res', count: 2 } },
+      ],
+    };
+    const startMods: MagicStartSpec = {
+      modIds: ['LocalIncreasedEvasionRatingPercent8', 'EvasionGrantsDeflection6'],
+    };
+
+    const { ctx, map } = solveMagicRoute(slipstrikeFixture, startMods);
+    assertRouteMap(ctx, map);
+    expect(map.magic).not.toBeNull();
+    expect(map.magic!.discardFirst).toBe(false);
+    expect(map.bases).toBeGreaterThan(1);
+
+    // Step 1 contains strictly the starting Magic item with 1 use.
+    const step1 = map.steps[0];
+    expect(step1.stepId).toBe('REGAL');
+    expect(step1.isStartOnly).toBe(true);
+    expect(step1.situations).toHaveLength(1);
+    expect(step1.situations[0].id).toBe(map.startSituationId);
+    expect(step1.uses).toBeCloseTo(1, 6);
+    expect(step1.situations[0].visits).toBeCloseTo(1, 6);
+
+    // Post-restart REGAL is a separate step placed in its natural chronological order after NEW_BASE_TRANSMUTE.
+    const regalSteps = map.steps.filter((s) => s.stepId === 'REGAL');
+    expect(regalSteps).toHaveLength(2);
+    const postRegal = regalSteps[1];
+    expect(postRegal.id).not.toBe(step1.id);
+    expect(postRegal.afterRestartOnly).toBe(true);
+    expect(postRegal.situations.length).toBeGreaterThan(1);
+    const transmuteIdx = map.steps.findIndex((s) => s.stepId === 'NEW_BASE_TRANSMUTE');
+    const augmentIdx = map.steps.findIndex((s) => s.stepId === 'AUGMENT');
+    const postRegalIdx = map.steps.findIndex((s) => s.id === postRegal.id);
+    expect(transmuteIdx).toBeGreaterThan(0);
+    expect(augmentIdx).toBeGreaterThan(transmuteIdx);
+    expect(postRegalIdx).toBeGreaterThan(transmuteIdx);
+
+    // Total Regal uses match shopping list and conserve visits across Step 1 + post-restart REGAL.
+    const totalRegalUses = step1.uses + postRegal.uses;
+    const regalMat = map.shopping.filter((m) => m.name.includes('Regal Orb')).reduce((a, m) => a + m.count, 0);
+    expect(regalMat).toBeCloseTo(totalRegalUses, 6);
+
+    // Re-rolling the starting item's exact mods on a fresh base lives in postRegal, not Step 1.
+    const startLook = step1.situations[0].id.split('|')[0];
+    const rerolledStartSit = postRegal.situations.find((s) => s.id.split('|')[0] === startLook);
+    expect(rerolledStartSit).toBeDefined();
+    expect(rerolledStartSit!.id).not.toBe(map.startSituationId);
+
+    // No non-Step-1 situation links back to Step 1; white-base steps reaching startId link to postRegal.
+    const nonStartSits = map.steps.slice(1).flatMap((s) => s.situations);
+    let linksToRerolledStart = 0;
+    for (const s of nonStartSits) {
+      for (const o of s.outcomes) {
+        expect(o.nextStepId).not.toBe(step1.id);
+        expect(o.nextSituationId).not.toBe(map.startSituationId);
+        if (o.nextSituationId === rerolledStartSit!.id) {
+          expect(o.nextStepId).toBe(postRegal.id);
+          linksToRerolledStart++;
+        }
+      }
+    }
+    expect(linksToRerolledStart).toBeGreaterThan(0);
+
+    // Edge case: canRestart = false (Transmutation off) does not create a duplicate REGAL step.
+    const noRestart = solveMagicRoute({ ...slipstrikeFixture, disabledCurrencies: ['transmute'] }, startMods);
+    assertRouteMap(noRestart.ctx, noRestart.map);
+    const noRestartRegals = noRestart.map.steps.filter((s) => s.stepId === 'REGAL');
+    expect(noRestartRegals).toHaveLength(1);
+    expect(noRestartRegals[0].isStartOnly).toBeUndefined();
+    expect(noRestartRegals[0].afterRestartOnly).toBeUndefined();
+    expect(noRestartRegals[0].situations).toHaveLength(1);
+
+    // Edge case: white-base start (startId === 0) is unchanged.
+    const white = solveGoal(slipstrikeFixture);
+    const whiteMap = extractRouteMap(white.graph, white.sol);
+    assertRouteMap(white.ctx, whiteMap);
+    expect(whiteMap.steps[0].stepId).toBe('NEW_BASE_TRANSMUTE');
+    expect(whiteMap.steps.some((s) => s.isStartOnly || s.afterRestartOnly)).toBe(false);
+    expect(whiteMap.steps.filter((s) => s.stepId === 'REGAL')).toHaveLength(1);
+
+    // Edge case: discardFirst = true (worthless double-blocker Magic start with forgemark off) is unchanged.
+    const junkStart = solveMagicRoute(
+      slipstrikeFixture,
+      { modIds: ['LocalIncreasedEvasionRating1', 'FireResist1'] },
+      { ...ALL_MECHANISMS_ENABLED, forgemark: false }
+    );
+    assertRouteMap(junkStart.ctx, junkStart.map);
+    expect(junkStart.map.magic?.discardFirst).toBe(true);
+    expect(junkStart.map.steps[0].stepId).toBe('NEW_BASE_TRANSMUTE');
+    expect(junkStart.map.steps.some((s) => s.isStartOnly || s.afterRestartOnly)).toBe(false);
+  });
+
+  it('handles non-REGAL Magic starts cleanly (ESSENCE_REGAL split and 1-mod AUGMENT start)', () => {
+    // Non-REGAL split: endgame_bow_6 2T starts with ESSENCE_REGAL and restarts onto white bases that also use ESSENCE_REGAL.
+    const { ctx: bowCtx, map: bowMap } = solveMagicRoute(TEST_GOALS[2], {
+      modIds: ['LocalIncreasedPhysicalDamagePercent7', 'GlobalProjectileSkillGemLevelWeapon5'],
+    });
+    assertRouteMap(bowCtx, bowMap);
+    expect(bowMap.steps[0].stepId).toBe('ESSENCE_REGAL');
+    expect(bowMap.steps[0].situations).toHaveLength(1);
+    expect(bowMap.steps[0].situations[0].id).toBe(bowMap.startSituationId);
+    expect(bowMap.steps[0].uses).toBeCloseTo(1, 6);
+    const essSteps = bowMap.steps.filter((s) => s.stepId === 'ESSENCE_REGAL');
+    if (essSteps.length > 1) {
+      expect(bowMap.steps[0].isStartOnly).toBe(true);
+      const transmuteIdx = bowMap.steps.findIndex((s) => s.stepId === 'NEW_BASE_TRANSMUTE');
+      const postEssIdx = bowMap.steps.findIndex((s) => s.id === essSteps[1].id);
+      expect(postEssIdx).toBeGreaterThan(transmuteIdx);
+      for (const s of bowMap.steps.slice(1).flatMap((x) => x.situations)) {
+        for (const o of s.outcomes) {
+          expect(o.nextStepId).not.toBe(bowMap.steps[0].id);
+          expect(o.nextSituationId).not.toBe(bowMap.startSituationId);
+        }
+      }
+    }
+
+    // 1-mod Magic start with AUGMENT (can have non-restarting occB loop via Annul or post-restart AUGMENT).
+    const { ctx: augCtx, map: augMap } = solveMagicRoute(physBow4, {
+      modIds: ['LocalIncreasedPhysicalDamagePercent7'],
+    });
+    assertRouteMap(augCtx, augMap);
+    expect(augMap.magic?.discardFirst).toBe(false);
+    expect(augMap.steps[0].situations).toHaveLength(1);
+    expect(augMap.steps[0].situations[0].id).toBe(augMap.startSituationId);
+    if (augMap.steps[0].isStartOnly) {
+      const sameSteps = augMap.steps.filter((s) => s.stepId === augMap.steps[0].stepId);
+      expect(sameSteps).toHaveLength(2);
+      const transmuteIdx = augMap.steps.findIndex((s) => s.stepId === 'NEW_BASE_TRANSMUTE');
+      const postIdx = augMap.steps.findIndex((s) => s.id === sameSteps[1].id);
+      expect(postIdx).toBeGreaterThan(transmuteIdx);
+    }
   });
 });
 

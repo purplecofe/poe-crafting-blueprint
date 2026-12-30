@@ -469,7 +469,11 @@ export const en: Messages = {
   dataVersionTitle: 'View synced data version and source',
 
   startHere: 'Start here',
+  afterRestart: 'After new base',
+  startStepNav: (step) => `${step} (start)`,
+  restartStepNav: (step) => `${step} (new base)`,
   rarelyUsed: 'Rarely needed',
+  usedOnce: '1 use',
   usedTimes: (n) => `${count(n, 'use')} on average`,
   moreSituations: (n) => `Show ${n} more ${noun(n, 'situation')}`,
   hiddenSituations: (n, visits) => `${n} hidden, reached ${count(visits, 'time')} on average in total`,
