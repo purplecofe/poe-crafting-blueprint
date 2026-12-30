@@ -299,6 +299,8 @@ export const zh = {
     return `留不留差不多：這件黃裝繼續做約要 *${keep}* 手，換${base}平均 *${fresh}* 手做成，用掉 *${bases}* ${unit}${base}。做法從${base}開始`;
   },
   aboutEqual: '兩種手數差不多，留不留都可以。',
+  /** The goal only fitted without this omen. */
+  skippedOmen: (omen: string) => `這個組合太大，做法沒有考慮${omen}，手數可能比用上它多一點。`,
   refining: '正在用模擬校正手數…',
   refined: (trials: string, percent: string) =>
     `手數已用 ${trials} 次模擬校正，計算誤差在 ±${percent}% 內（權重是估算的，不算在內）。`,
@@ -656,7 +658,7 @@ export const zh = {
         },
         manyTargets: {
           what: '目標很多的裝備',
-          why: '全部在你的瀏覽器裡算，超過 15 萬種裝備狀態就會停下來。',
+          why: '全部在你的瀏覽器裡算，組合太大時會先不考慮削切之兆，還是超過 15 萬種裝備狀態就會停下來。',
           instead: '拿掉一兩條目標再試。',
         },
       },

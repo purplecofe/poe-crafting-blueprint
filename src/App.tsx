@@ -83,6 +83,7 @@ type Solved = {
   readonly map: RouteMap;
   readonly targets: readonly AffixKind[];
   readonly refined: Extract<WorkerResponse, { type: 'REFINED' }> | null;
+  readonly skippedWhittling: boolean;
 };
 /** Counts closer than this are the same to a player: the solver's own estimate can be off by a few percent. */
 const ABOUT_EQUAL = 0.05;
@@ -386,10 +387,11 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
       worker.onerror = () => fail({ code: 'workerCrashed' });
       worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
         clearTimeout(deadline);
+        if (e.data.type === 'RETRYING') armDeadline();
         if (e.data.type === 'ERROR') fail(e.data.error);
         if (e.data.type === 'SOLVED') {
           setTrail([]);
-          setSolved({ map: e.data.route, targets: chosen.map((c) => c.kind), refined: null });
+          setSolved({ map: e.data.route, targets: chosen.map((c) => c.kind), refined: null, skippedWhittling: e.data.skippedWhittling });
           setShown({});
           setSolve({ status: 'done' });
           // The route is there; if sharpening its count goes wrong, the estimate simply stays.
@@ -406,7 +408,8 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
         }
       };
       const timeout = rareSpec ? RARE_TIMEOUT_MS : SOLVE_TIMEOUT_MS;
-      deadline = setTimeout(() => fail({ code: 'solveTimedOut', seconds: timeout / 1000 }), timeout);
+      const armDeadline = () => { deadline = setTimeout(() => fail({ code: 'solveTimedOut', seconds: timeout / 1000 }), timeout); };
+      armDeadline();
       const goal: CraftingGoal = {
         id: 'custom',
         title: base.name,
@@ -1152,6 +1155,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                 </p>
                 {solve.status === 'done' && route && (
                   <>
+                    {solved?.skippedWhittling && <p>{m.skippedOmen(nameOf(CURRENCY_TOGGLE_BY_ID.get('omen_whittling')!))}</p>}
                     {rareIsClose(route) && !route.rare!.discardFirst && <p>{m.aboutEqual}</p>}
                     <p className="refined" role="status">
                       {!solved?.refined?.done && m.refining}

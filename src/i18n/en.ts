@@ -267,6 +267,7 @@ export const en: Messages = {
     return `Keeping this Rare item or not makes little difference: working on it takes about *${keep}* ${noun(keep, 'use')}, while a ${base} base takes *${fresh}* currency ${noun(fresh, 'use')} and *${bases}* ${noun(bases, 'base')} on average. The route starts from a ${base} base`;
   },
   aboutEqual: 'Both take about the same number of uses, so keeping it is up to you.',
+  skippedOmen: (omen) => `This goal is too big to plan around ${omen}, so the route may take slightly more uses than one with it.`,
   refining: 'Sharpening the count with a simulation…',
   refined: (trials, percent) =>
     `Count checked with ${trials} simulated crafts, to within ±${percent}%. The weights are estimates, and that error is not included.`,
@@ -624,7 +625,7 @@ export const en: Messages = {
         },
         manyTargets: {
           what: 'Items with many targets',
-          why: 'Everything runs in your browser, and it stops at 150,000 item states.',
+          why: 'Everything runs in your browser. A goal that is too big is first planned without Omen of Whittling; if it still needs more than 150,000 item states, solving stops.',
           instead: 'Remove one or two targets and try again.',
         },
       },
