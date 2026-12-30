@@ -428,8 +428,8 @@ function Outcome({ o, name, modName, from, steps, restartTo, baseRarity, formatR
     repeat: m.again,
     next: next
       ? formatRemaining
-        ? m.thenCost(m.steps[next.id][0], formatRemaining(o.remaining))
-        : m.then(m.steps[next.id][0], times(o.remaining, m))
+        ? m.thenCost(m.steps[next.stepId][0], formatRemaining(o.remaining))
+        : m.then(m.steps[next.stepId][0], times(o.remaining, m))
       : '',
   }[o.kind];
   const body = (
@@ -555,21 +555,30 @@ export function Step({ step, name, modName, first, steps, restartTo, baseRarity,
   onGo: (to: string, from: string) => void;
 }) {
   const { m } = useWords();
-  const [title, why] = m.steps[step.id];
+  const [title, why] = m.steps[step.stepId];
   const list = step.situations.filter((s, i) => i < shown || s.id === active);
   const rare = !first && step.uses < RARE_USES;
   const rest = step.situations.filter((s) => !list.includes(s));
+  const useLabel = rare
+    ? m.rarelyUsed
+    : step.isStartOnly && Math.abs(step.uses - 1) < 1e-6
+      ? m.usedOnce
+      : m.usedTimes(times(step.uses, m));
   return (
     <Branch
       className="step"
       node={
         <div className={`n tile ${rare ? 'rare' : ''}`} id={`step-${step.id}`}>
-          <span>{first && <em>{m.startHere}</em>}{title}</span>
+          <span>
+            {first && <em>{m.startHere}</em>}
+            {!first && step.afterRestartOnly && <em className="sub">{m.afterRestart}</em>}
+            {title}
+          </span>
           <span className={`pic ${step.icons.length >= 3 ? 'three' : step.icons.length > 1 ? 'two' : ''}`}>
             {step.icons.slice(-3).map((p) => <Img key={p} path={p} />)}
           </span>
           <small><Rich text={why} /></small>
-          <small className="use">{rare ? m.rarelyUsed : m.usedTimes(times(step.uses, m))}</small>
+          <small className="use">{useLabel}</small>
         </div>
       }
     >

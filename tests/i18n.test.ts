@@ -49,7 +49,7 @@ describe('both languages describe the same route', () => {
         return [
           ...map.shopping.map(nameOf),
           ...map.steps.flatMap((s) => [
-            ...m.steps[s.id],
+            ...m.steps[s.stepId],
             ...s.situations.flatMap((x) => [
               m.use(x.materials.map(nameOf)),
               ...[...x.board.prefixes, ...x.board.suffixes].map((q) => m.slot(q, name, String)),
