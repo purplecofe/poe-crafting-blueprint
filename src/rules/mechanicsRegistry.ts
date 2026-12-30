@@ -8,11 +8,13 @@ import {
   ORB_MIN_MOD_LEVEL,
   type AbyssBoneSpec,
   type CraftingRuneMeta,
+  type CurrencyMeta,
   type CurrencyTier,
   type EssenceOption,
   type MechanismId,
   type OrbFamily,
   type PriceBook,
+  type WeaponDataset,
 } from '../data/types';
 
 /** Every action a route can show: its name without the orb tier or target index. */
@@ -349,6 +351,19 @@ export function listPriceableMaterials(runes: readonly CraftingRuneMeta[]): read
   return out;
 }
 
+/** Every material in the game data, whether or not a route can use it. The ones a route can use come first in their group. */
+export function listAllMaterials({ currencies: c, runes }: Pick<WeaponDataset, 'currencies' | 'runes'>): readonly PriceableMaterial[] {
+  const known = listPriceableMaterials(runes);
+  const seen = new Set(known.map((x) => x.name));
+  const groups = {
+    orbs: [...c.orbs, ...c.fracture], omens: c.omens, essences: c.essences, desecration: c.desecrate, forgemark: c.forgemark, bloodmark: c.bloodmark, runes,
+  } satisfies Record<PriceableMaterial['group'], readonly CurrencyMeta[]>;
+  return (Object.keys(groups) as (keyof typeof groups)[]).flatMap((group) => [
+    ...known.filter((x) => x.group === group),
+    ...groups[group].filter((x) => !seen.has(x.name)).map(({ name, nameZh, iconPath }) => ({ name, nameZh, iconPath, group })),
+  ]);
+}
+
 const STATIC_ACTIONS: Readonly<Record<string, Omit<ActionMeta, 'key'>>> = {
   GOAL: {
     labelZh: '打造完成',
@@ -581,6 +596,3 @@ export function describeAction(
     ruleSummary: '執行對應做裝步驟。',
   };
 }
-
-/** Every material a route can use, whatever the item. Here, not in `routeMap.ts`, because the creator board must not load the solver. */
-export const MATERIALS = listPriceableMaterials([]);

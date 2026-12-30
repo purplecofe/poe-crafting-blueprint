@@ -5,9 +5,10 @@ import type { RouteOutcome, RouteSituation, RouteSlot } from '../solver/routeMap
 
 /* The route's cards. They only show the text they are given, so the planner and the creator's board share them. */
 
-export function Img({ path, alt = '', className }: { path: string; alt?: string; className?: string }) {
+export function Img({ path, alt = '', className, lazy }: { path: string; alt?: string; className?: string; /** For long lists: loads once scrolled near. */ lazy?: boolean }) {
   return (
     <img
+      loading={lazy ? 'lazy' : undefined}
       src={getPrimaryAssetUrl(path)}
       alt={alt}
       className={className}

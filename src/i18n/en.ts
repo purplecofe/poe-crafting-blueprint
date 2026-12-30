@@ -608,8 +608,8 @@ export const en: Messages = {
     lock: 'Lock',
     lockLine: (line) => `Lock ${line}`,
     materials: 'Currency',
-    materialGroups: { all: 'All', orbs: 'Currency', omens: 'Omens', essences: 'Essences' },
-    findMaterial: 'Search currency, omens, essences',
+    materialGroups: { all: 'All', orbs: 'Currency', omens: 'Omens', essences: 'Essences', desecration: 'Desecration', forgemark: 'Forgemarks', bloodmark: 'Bloodvials', runes: 'Runes' },
+    findMaterial: 'Search all currency',
     addMaterial: 'Add currency',
     noMaterial: (query) => `Nothing matches "${query}"`,
     materialsFull: (max) => `A card holds up to ${max}.`,
@@ -626,7 +626,6 @@ export const en: Messages = {
       mod: { name: 'Modifiers', loading: 'Loading modifiers…', failed: 'The modifier list did not load. You can still type your own.', none: 'No modifier matches. Your own text is kept.' },
       cur: { name: 'Currency', loading: 'Loading currency…', failed: 'The currency list did not load. You can still type your own.', none: 'No currency matches. Your own text is kept.' },
     },
-    moreChoices: (n) => `${n} more. Keep typing to narrow the list.`,
 
     a11y: {
       node: 'Press Enter to select. Then use the arrow keys to move and Delete to remove.',

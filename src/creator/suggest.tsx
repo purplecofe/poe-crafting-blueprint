@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { AffixSide } from '../data/types';
 import { useWords, type Messages } from '../i18n';
-import { MATERIALS } from '../rules/mechanicsRegistry';
 import { Img } from '../ui/cards';
+import { MATERIALS } from './materials';
 import { loadModNames, searchNames, type ModName } from './modNames';
 
 const MAX_TEXT = 5000;
-const SHOWN = 60;
 
 interface Choice {
   readonly name: string;
@@ -35,7 +34,6 @@ function useSuggest(all: Choices, query: string | null, what: keyof Messages['cr
   const [active, setActive] = useState(-1);
   const open = query !== null;
   const found = useMemo(() => (query === null || typeof all === 'string' ? [] : searchNames(all, query)), [all, query]);
-  const shown = found.slice(0, SHOWN);
   useEffect(() => {
     if (open) document.getElementById(`b-choice-${active}`)?.scrollIntoView({ block: 'nearest' });
   }, [open, active]);
@@ -43,24 +41,24 @@ function useSuggest(all: Choices, query: string | null, what: keyof Messages['cr
   const onKeyDown = (e: KeyboardEvent) => {
     if (!open || e.nativeEvent.isComposing) return;
     if (e.key === 'Escape') close();
-    else if (shown.length === 0) return;
-    else if (e.key === 'ArrowDown') setActive((active + 1) % shown.length);
-    else if (e.key === 'ArrowUp') setActive((Math.max(active, 0) + shown.length - 1) % shown.length);
-    else if (e.key === 'Enter' && shown[active]) choose(shown[active].name);
+    else if (found.length === 0) return;
+    else if (e.key === 'ArrowDown') setActive((active + 1) % found.length);
+    else if (e.key === 'ArrowUp') setActive((Math.max(active, 0) + found.length - 1) % found.length);
+    else if (e.key === 'Enter' && found[active]) choose(found[active].name);
     else return;
     e.preventDefault();
   };
   const field = {
     onKeyDown,
-    'aria-autocomplete': 'list', 'aria-controls': open ? 'b-choices' : undefined, 'aria-activedescendant': open && shown[active] ? `b-choice-${active}` : undefined,
+    'aria-autocomplete': 'list', 'aria-controls': open ? 'b-choices' : undefined, 'aria-activedescendant': open && found[active] ? `b-choice-${active}` : undefined,
   } as const;
   const list = open && (
     // Pressing the mouse must not take the focus from the field, or the list would close first.
     <div className="choices-list" onMouseDown={(e) => e.preventDefault()}>
       <ul id="b-choices" role="listbox" aria-label={words.name}>
-        {shown.map((x, i) => (
+        {found.map((x, i) => (
           <li key={`${x.side}${x.name}`} id={`b-choice-${i}`} role="option" aria-selected={i === active} onClick={() => choose(x.name)}>
-            {x.iconPath && <Img path={x.iconPath} />}
+            {x.iconPath && <Img path={x.iconPath} lazy />}
             <span className={x.side ? 'mod' : 'cur'}>{x.name}</span>
             {x.side && <small>{creator.side[x.side]}</small>}
           </li>
@@ -68,8 +66,7 @@ function useSuggest(all: Choices, query: string | null, what: keyof Messages['cr
       </ul>
       {all === 'loading' ? <small>{words.loading}</small>
         : all === 'failed' ? <small className="bad">{words.failed}</small>
-        : found.length === 0 ? <small>{words.none}</small>
-        : found.length > SHOWN && <small>{creator.moreChoices(found.length - SHOWN)}</small>}
+        : found.length === 0 && <small>{words.none}</small>}
     </div>
   );
   return { field, list, setActive };

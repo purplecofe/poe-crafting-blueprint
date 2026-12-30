@@ -643,8 +643,8 @@ export const zh = {
     lock: '鎖定',
     lockLine: (line: string) => `鎖定${line}`,
     materials: '通貨',
-    materialGroups: { all: '全部', orbs: '通貨', omens: '預兆', essences: '精髓' },
-    findMaterial: '搜尋通貨、預兆、精髓',
+    materialGroups: { all: '全部', orbs: '通貨', omens: '預兆', essences: '精髓', desecration: '深淵揭示', forgemark: '熔爐標記', bloodmark: '鮮血標記', runes: '符文' },
+    findMaterial: '搜尋通貨、預兆、精髓、符文',
     addMaterial: '加入通貨',
     noMaterial: (query: string) => `找不到「${query}」`,
     materialsFull: (max: number) => `一張卡最多放 ${max} 種。`,
@@ -662,7 +662,6 @@ export const zh = {
       mod: { name: '詞綴', loading: '載入詞綴…', failed: '詞綴清單載入失敗，仍可自己輸入。', none: '沒有符合的詞綴，會保留你輸入的文字。' },
       cur: { name: '通貨', loading: '載入通貨…', failed: '通貨清單載入失敗，仍可自己輸入。', none: '沒有符合的通貨，會保留你輸入的文字。' },
     },
-    moreChoices: (n: number) => `還有 ${n} 個，繼續輸入可縮小範圍。`,
 
     /** Read out by screen readers. */
     a11y: {
