@@ -147,7 +147,8 @@ export const heldMagic = (magic: MagicPlan | null) => (magic && magic.modIds.len
 
 const NUM = String.raw`\(?[\d.]+(?:–[\d.]+)?\)?`;
 
-function nameZh(textZh: string): string {
+/** Also names the modifiers on the creator's board. */
+export function nameZh(textZh: string): string {
   return textZh
     .split(' / ')
     .map((part) => {

@@ -10,7 +10,8 @@ import { useNarrow } from '../../src/ui/canvas';
 import '../../src/styles/app.css';
 import { emptyBoard, MAX_FILE, newPart, PART_TYPES, parseBoard, type Board, type Part, type PartType } from './board';
 import './creator.css';
-import { EdgePanel, PartPanel } from './panel';
+import { DRAG_TYPE, Palette } from './palette';
+import { EdgePanel, Panel, PartPanel } from './panel';
 import { PART_NAMES, PartView, ResizeStart, type PartNode } from './parts';
 import { createBoard, deleteBoard, listBoards, loadBoard, saveBoard, type Listed } from './store';
 
@@ -20,7 +21,6 @@ interface Scene {
   readonly edges: Wire[];
 }
 const nodeTypes = { part: PartView };
-const DRAG_TYPE = 'application/x-board-part';
 const HISTORY = 100;
 const MAC = navigator.platform.startsWith('Mac');
 
@@ -67,7 +67,7 @@ const failed = (what: string) => (e: unknown) => alert(`${what}：${String(e)}`)
 
 type SaveState = 'saved' | 'waiting' | 'conflict' | { readonly error: string };
 
-function Editor({ id, first, rev: firstRev, boards, left }: { id: string; first: Board; rev: number; boards: readonly Listed[]; left: number }) {
+function Editor({ id, first, rev: firstRev, boards }: { id: string; first: Board; rev: number; boards: readonly Listed[] }) {
   const narrow = useNarrow();
   const flow = useReactFlow<PartNode, Wire>();
   const [title, setTitle] = useState(first.title);
@@ -341,23 +341,27 @@ function Editor({ id, first, rev: firstRev, boards, left }: { id: string; first:
             </>
           )}
         </span>
-        {left > 0 && <p>帶入了最常遇到的情況，另外 {left} 種少見情況沒有帶入。</p>}
       </header>
 
       {!narrow && (
-        <nav id="b-tools" aria-label="元件">
-          {PART_TYPES.map((t) => (
-            <button key={t} draggable data-add={t} onDragStart={(e) => e.dataTransfer.setData(DRAG_TYPE, t)} onClick={() => add(t)}>{PART_NAMES[t]}</button>
-          ))}
-          <small>點一下或拖到畫板上。從卡片右側的圓點拉到另一張卡片，就能畫出路徑。</small>
+        <Palette onAdd={add}>
           <button className="chip" aria-pressed={boxMode} onClick={() => setBoxMode(!boxMode)}>框選</button>
           {scene.edges.some((e) => e.data?.jump) && <button className="chip" aria-pressed={showJumps} onClick={() => setShowJumps(!showJumps)}>顯示跳接線</button>}
-        </nav>
+        </Palette>
       )}
 
       {!narrow && count > 0 && (
-        <aside id="b-panel" aria-label="編輯" onBlur={() => (lastKey.current = null)}>
-          <h2>{only ? PART_NAMES[only.data.part.type] : wire ? '路徑' : `選了 ${count} 個`}</h2>
+        <Panel
+          type={only?.data.part.type ?? null} title={wire ? '路徑' : `選了 ${count} 個`} onBlur={() => (lastKey.current = null)}
+          onClose={() => setScene({ nodes: unselect(now.current.nodes), edges: unselect(now.current.edges) })}
+          actions={
+            <>
+              {pair && <button className="chip" onClick={() => connect(pair[0].id, pair[1].id)}>由左連到右</button>}
+              {picked.length > 0 && <button className="chip" onClick={duplicate}>複製</button>}
+              <button className="chip danger" onClick={() => void flow.deleteElements({ nodes: picked, edges: pickedWires })}>刪除</button>
+            </>
+          }
+        >
           {only && (
             <PartPanel key={`${only.id} ${depth.future}`} part={only.data.part} onChange={(part) => {
               record(`edit ${only.id}`);
@@ -370,12 +374,7 @@ function Editor({ id, first, rev: firstRev, boards, left }: { id: string; first:
               setScene({ nodes: now.current.nodes, edges: now.current.edges.map((e) => (e.id === wire.id ? { ...e, label, data: { jump } } : e)) });
             }} />
           )}
-          <div className="acts">
-            {pair && <button className="chip" onClick={() => connect(pair[0].id, pair[1].id)}>由左連到右</button>}
-            {picked.length > 0 && <button className="chip" onClick={duplicate}>複製</button>}
-            <button className="chip" onClick={() => void flow.deleteElements({ nodes: picked, edges: pickedWires })}>刪除</button>
-          </div>
-        </aside>
+        </Panel>
       )}
     </ResizeStart.Provider>
   );
@@ -405,7 +404,7 @@ async function start() {
       <LocaleProvider value="zh">
         {'raw' in found
           ? <Broken raw={found.raw} />
-          : <ReactFlowProvider><Editor id={id} first={found.board} rev={found.rev} boards={boards} left={Number(new URLSearchParams(location.search).get('left')) || 0} /></ReactFlowProvider>}
+          : <ReactFlowProvider><Editor id={id} first={found.board} rev={found.rev} boards={boards} /></ReactFlowProvider>}
       </LocaleProvider>
     );
   } catch (e) {

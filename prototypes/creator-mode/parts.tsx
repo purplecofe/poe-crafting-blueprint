@@ -18,7 +18,7 @@ const icons = (names: readonly string[]) => names.map((n) => materialOf(n).iconP
 /** Called before a frame changes size, so that it can be undone. */
 export const ResizeStart = createContext<() => void>(() => {});
 
-function Card({ part }: { part: Part }) {
+export function Card({ part }: { part: Part }) {
   const { m, nameOf } = useWords();
   switch (part.type) {
     case 'step': return <StepCard title={part.title} text={part.text} foot={part.foot} icons={icons(part.materials)} />;

@@ -1,6 +1,6 @@
 import { readBoard, type Board } from './board';
 
-/* Boards live in IndexedDB: a whole route can be larger than the 5 MB localStorage holds. */
+/* Boards live in IndexedDB: a large board can be larger than the 5 MB localStorage holds. */
 
 interface Row {
   readonly id: string;

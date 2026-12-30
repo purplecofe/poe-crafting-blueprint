@@ -1585,23 +1585,6 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
             {!narrow && <button aria-label={m.zoomOut} onClick={() => zoom(0.8)}>−</button>}
             {!narrow && <button aria-label={m.zoomIn} onClick={() => zoom(1.25)}>＋</button>}
             {route && startSit && <button className="go" onClick={() => goTo(startSit)}>{m.follow}</button>}
-            {/* Prototype only: a production build drops this, so the labels are not in the catalog. */}
-            {import.meta.env.DEV && solved && solve.status === 'done' && [30, 300].map((limit) => (
-              <button
-                key={limit}
-                onClick={() => void import('../prototypes/creator-mode/copyRoute').then((c) => c.copyRoute(
-                  solved.map,
-                  { m, nameOf },
-                  nameIn(solved.targets, solved.map.poolGroups),
-                  base ? nameOf(base) : '',
-                  limit,
-                  modName,
-                  solved.map.mode === 'cost' ? formatEx : undefined
-                ))}
-              >
-                {`Copy top ${limit} to board (prototype)`}
-              </button>
-            ))}
           </>
         )}
         {route?.steps.map((s) => (

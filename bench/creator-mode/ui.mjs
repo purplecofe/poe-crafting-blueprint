@@ -1,11 +1,10 @@
-/** Works through the board in a real Chrome: copy a route, add, edit, connect, group, undo, reload, export and import. */
+/** Works through the board in a real Chrome: add, edit, connect, group, undo, reload, export and import. */
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'vite';
 import { launch, openPage } from '../../scripts/loading-frames.mjs';
 
-const PLAN = '#base=Items/Weapons/TwoHandWeapons/Bows/FourBow6Endgame&ilvl=82&mods=LocalIncreasedPhysicalDamagePercent7,LocalAddedPhysicalDamage8,LocalIncreasedAttackSpeed4,GlobalProjectileSkillGemLevelWeapon5';
 const shots = process.argv[2];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
@@ -72,28 +71,19 @@ try {
   const placed = (b, id) => b.nodes.find((n) => n.id === id);
   const spot = (b, id) => [placed(b, id).x, placed(b, id).y];
 
-  /* From the planner. */
-  await go(url + PLAN);
-  await until(`[...document.querySelectorAll('button')].some((b) => b.textContent === 'Copy top 30 to board (prototype)')`, 'the solved route');
-  await press('Copy top 30 to board (prototype)');
-  await until(`location.pathname.includes('creator-mode')`, 'the board page');
-  await ready();
-  const copied = await settled();
-  check('a solved route arrives as separate parts', copied.nodes.filter((n) => n.part.type === 'item').length === 30 && copied.nodes.filter((n) => n.part.type === 'outcome').length > 60, copied.nodes.length);
-  check('it says what was left out', await evaluate(`/另外 52 種/.test(document.querySelector('#b-top').textContent)`), await evaluate(`document.querySelector('#b-top').textContent`));
-  await shot('1-route');
-  // Zoomed out far enough that every card is drawn and measured.
-  await press_fit();
-  const overlaps = await evaluate(`(() => { const r = [...document.querySelectorAll('.b-part')].map((e) => e.getBoundingClientRect()); let n = 0; r.forEach((a, i) => r.slice(i + 1).forEach((b) => { if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) n++; })); return [r.length, n]; })()`);
-  check('no copied card covers another', overlaps[0] === copied.nodes.filter((n) => n.part.type !== 'frame').length && overlaps[1] === 0, overlaps);
-  await shot('2-whole-route');
-  const routeHash = await evaluate('location.hash');
-
   /* From nothing. */
+  await go(`${url}prototypes/creator-mode/`);
+  await ready();
+  const firstHash = await evaluate('location.hash');
   await press('新畫板');
-  await until(`location.hash !== ${JSON.stringify(routeHash)}`, 'a new board');
+  await until(`location.hash !== ${JSON.stringify(firstHash)}`, 'a new board');
   await ready();
   check('a new board is empty', (await stored()).nodes.length === 0);
+  const reachable = await evaluate(`[...document.querySelectorAll('[data-add]')].filter((b) => { const r = b.getBoundingClientRect(); return b.querySelector('.pv') && document.elementFromPoint(r.left + 14, r.top + 14)?.closest('[data-add]') === b; }).length`);
+  await evaluate(`document.querySelector('[data-add=item]').focus()`);
+  await sleep(60);
+  check('the toolbar shows all six parts, and a large preview of the one in focus', reachable === 6 && await evaluate(`document.querySelector('.fly')?.textContent.includes('物品狀態')`), reachable);
+  await shot('2-toolbar');
   await evaluate(`document.querySelector('[data-add=item]').click()`);
   await sleep(100);
   await evaluate(`document.querySelector('[data-add=currency]').click()`);
@@ -101,9 +91,15 @@ try {
   await type('說明', '先別急');
   await evaluate(`(() => { const i = document.querySelector('[aria-label="加入通貨"]'); i.focus(); })()`);
   await cdp('Input.insertText', { text: '完美混沌石' });
+  await sleep(60);
+  await key('Enter', 'Enter', 13);
   let b = await settled();
   const [item, currency] = b.nodes.map((n) => n.id);
   check('a currency part takes a material and a text', same(b.nodes[1].part, { type: 'currency', materials: ['Perfect Chaos Orb'], text: '先別急' }), b.nodes[1]);
+
+  await evaluate(`document.querySelector('[data-material="Exalted Orb"]').click()`);
+  check('a picture on the shelf adds that material', same((await settled()).nodes[1].part.materials, ['Perfect Chaos Orb', 'Exalted Orb']));
+  await evaluate(`document.querySelector('[aria-label="移除崇高石"]').click()`);
 
   await drag(await at(nodeAt(currency, ' .n'), 0.5, 0.2), [420, 0]);
   b = await settled();
@@ -135,6 +131,28 @@ try {
   b = await settled();
   const outcome = b.nodes.find((n) => n.part.type === 'outcome');
   check('an outcome takes a chance and a text', outcome.part.chance === 0.125 && outcome.part.text === '出 {物理傷害}', outcome);
+  await type('結果', '出 {附加攻擊');
+  await until(`document.querySelectorAll('#b-choices li').length > 0`, 'the modifier list');
+  const offered = await evaluate(`[...document.querySelectorAll('#b-choices li .mod')].map((x) => x.textContent)`);
+  await key('ArrowDown', 'ArrowDown', 40);
+  await key('Enter', 'Enter', 13);
+  check('a modifier is completed from the list', (await settled()).nodes.find((n) => n.id === outcome.id).part.text === `出 {${offered[1]}}` && await evaluate(`!document.querySelector('#b-choices')`), offered);
+  await press('＋ 插入詞綴');
+  await until(`document.querySelectorAll('#b-choices li').length > 0`, 'the modifier list');
+  await shot('3-modifiers');
+  const second = await at('#b-choices li:nth-child(2)');
+  const wanted = await evaluate(`document.querySelector('#b-choices li:nth-child(2) .mod').textContent`);
+  await click(second);
+  check('a click on the list inserts a second one', (await settled()).nodes.find((n) => n.id === outcome.id).part.text === `出 {${offered[1]}}{${wanted}}`, wanted);
+  await evaluate('document.activeElement.blur()');
+  await press('＋ 插入通貨');
+  await sleep(100);
+  check('inserting without the caret in the text adds to its end', await evaluate(`document.querySelector('#b-panel textarea').value`) === `出 {${offered[1]}}{${wanted}}[]`);
+  await type('結果', '用 [完美混沌');
+  await until(`document.querySelectorAll('#b-choices li img').length > 0`, 'the currency list');
+  await key('Enter', 'Enter', 13);
+  check('a currency is completed from the list', (await settled()).nodes.find((n) => n.id === outcome.id).part.text === '用 [完美混沌石]');
+  await type('結果', '出 {物理傷害}');
   await type('機率', '140');
   check('a chance above 100 is refused', (await settled()).nodes.find((n) => n.id === outcome.id).part.chance === 0.125 && await evaluate(`document.querySelector('#b-panel').textContent.includes('請填 0 到 100')`));
   await key('z', 'KeyZ', 90, 4);
@@ -147,7 +165,7 @@ try {
   check('and deleted', (await settled()).nodes.length === 3);
   await press('復原');
   check('and brought back', (await settled()).nodes.length === 4);
-  await shot('3-from-nothing');
+  await shot('1-board');
 
   /* A frame around everything. */
   await press_fit();
@@ -165,6 +183,32 @@ try {
   check('a frame takes its contents along, and nothing else', by(frame)[0] > 0 && same(by(frame), by(item)) && same(by(outcome.id), [0, 0]), [by(frame), by(item), by(outcome.id)]);
   await press('復原');
   check('one undo puts the frame and its contents back', same((await settled()).nodes.map((n) => [n.x, n.y]), b.nodes.map((n) => [n.x, n.y])));
+  await click(await at(nodeAt(item), 0.5, 0.2));
+  await press('＋ 加一條前綴');
+  await sleep(60);
+  await evaluate(`document.querySelector('[aria-label="鎖定前綴第 2 條"]').click()`);
+  await sleep(60);
+  const kindOf = async () => placed(await settled(), item).part.prefixes[1].kind;
+  const kinds = [await kindOf()];
+  for (const k of ['junk', 'empty']) {
+    await evaluate(`(() => { const s = document.querySelector('[aria-label="前綴第 2 條的種類"]'); s.value = '${k}'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    kinds.push(await kindOf());
+  }
+  check('a line keeps its lock when its kind changes, unless that kind has none', same(kinds, ['locked', 'lockedJunk', 'empty']), kinds);
+  await evaluate(`document.querySelector('[aria-label="前綴第 2 條"]').focus()`);
+  await until(`document.querySelectorAll('#b-choices li').length > 0`, 'the prefixes');
+  await shot('4-item-modifiers');
+  const sides = await evaluate(`[...new Set([...document.querySelectorAll('#b-choices li small')].map((x) => x.textContent))]`);
+  await cdp('Input.insertText', { text: '附加攻擊' });
+  await sleep(100);
+  const first = await evaluate(`document.querySelector('#b-choices li .mod').textContent`);
+  await key('Enter', 'Enter', 13);
+  const chosen = placed(await settled(), item).part.prefixes[1];
+  check('an empty place takes a modifier of its own side', same(sides, ['前綴']) && first.includes('攻擊附加') && same(chosen, { kind: 'hit', text: first }), [sides, first, chosen]);
+  await evaluate(`document.querySelector('[aria-label="移除前綴第 2 條"]').click()`);
+  await evaluate(`document.querySelector('[aria-label="關閉編輯"]').click()`);
+  await sleep(60);
+  check('the panel can be closed', await evaluate(`!document.querySelector('#b-panel')`));
   await click(await at(nodeAt(item), 0.5, 0.2));
   const i0 = spot(await settled(), item);
   await key('ArrowRight', 'ArrowRight', 39);
@@ -206,10 +250,10 @@ try {
   check('no worker ran on the board page', await evaluate(`!performance.getEntriesByType('resource').some((r) => /worker|howardSolver|mdpGraph/.test(r.name))`), await evaluate(`performance.getEntriesByType('resource').map((r) => r.name).filter((n) => /worker|howardSolver|mdpGraph/.test(n))`));
 
   await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
-  await go(`${url}prototypes/creator-mode/${routeHash}`);
+  await go(`${url}prototypes/creator-mode/${mine}`);
   await ready();
   check('a phone can only look', await evaluate(`!document.querySelector('#b-tools') && !document.querySelector('#b-panel') && !document.querySelector('.react-flow__node.draggable')`));
-  await shot('4-phone');
+  await shot('5-phone');
   check('no script errors', errors.length === 0, errors);
 
   async function press_fit() {
