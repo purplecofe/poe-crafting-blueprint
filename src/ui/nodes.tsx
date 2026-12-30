@@ -409,7 +409,7 @@ const TONE = { good: 'good', neutral: 'plain', loss: 'alt', brick: 'brick' } as 
 /** Below this many expected uses, most players finish without ever needing the move. */
 const RARE_USES = 0.5;
 
-function Outcome({ o, name, modName, from, steps, restartTo, baseRarity, onGo }: {
+function Outcome({ o, name, modName, from, steps, restartTo, baseRarity, formatRemaining, onGo }: {
   o: RouteOutcome;
   name: TargetName;
   modName: ModName;
@@ -417,6 +417,7 @@ function Outcome({ o, name, modName, from, steps, restartTo, baseRarity, onGo }:
   steps: readonly RouteStep[];
   restartTo: string | null;
   baseRarity: 0 | 1;
+  formatRemaining?: (v: number) => string;
   onGo: (to: string, from: string) => void;
 }) {
   const { m } = useWords();
@@ -425,7 +426,11 @@ function Outcome({ o, name, modName, from, steps, restartTo, baseRarity, onGo }:
     goal: m.done,
     restart: baseRarity === 1 ? m.nextMagicBase : m.nextBase,
     repeat: m.again,
-    next: next ? m.then(m.steps[next.id][0], times(o.remaining, m)) : '',
+    next: next
+      ? formatRemaining
+        ? m.thenCost(m.steps[next.id][0], formatRemaining(o.remaining))
+        : m.then(m.steps[next.id][0], times(o.remaining, m))
+      : '',
   }[o.kind];
   const body = (
     <>
@@ -447,7 +452,7 @@ function Outcome({ o, name, modName, from, steps, restartTo, baseRarity, onGo }:
 const FIRST_OUTCOMES = 6;
 const FOLD_OUTCOMES_OVER = 8;
 
-function Situation({ s, name, modName, steps, restartTo, baseRarity, active, onGo }: {
+function Situation({ s, name, modName, steps, restartTo, baseRarity, active, formatRemaining, onGo }: {
   s: RouteSituation;
   name: TargetName;
   modName: ModName;
@@ -455,6 +460,7 @@ function Situation({ s, name, modName, steps, restartTo, baseRarity, active, onG
   restartTo: string | null;
   baseRarity: 0 | 1;
   active: boolean;
+  formatRemaining?: (v: number) => string;
   onGo: (to: string, from: string) => void;
 }) {
   const { m, nameOf } = useWords();
@@ -491,7 +497,7 @@ function Situation({ s, name, modName, steps, restartTo, baseRarity, active, onG
           {shownOutcomes.map((o) => (
             <Branch
               key={o.id}
-              node={<Outcome o={o} name={name} modName={modName} from={s.id} steps={steps} restartTo={restartTo} baseRarity={baseRarity} onGo={onGo} />}
+              node={<Outcome o={o} name={name} modName={modName} from={s.id} steps={steps} restartTo={restartTo} baseRarity={baseRarity} formatRemaining={formatRemaining} onGo={onGo} />}
             />
           ))}
           {foldable && (
@@ -534,7 +540,7 @@ function Situation({ s, name, modName, steps, restartTo, baseRarity, active, onG
   );
 }
 
-export function Step({ step, name, modName, first, steps, restartTo, baseRarity, shown, active, onMore, onGo }: {
+export function Step({ step, name, modName, first, steps, restartTo, baseRarity, shown, active, formatRemaining, onMore, onGo }: {
   step: RouteStep;
   name: TargetName;
   modName: ModName;
@@ -544,6 +550,7 @@ export function Step({ step, name, modName, first, steps, restartTo, baseRarity,
   baseRarity: 0 | 1;
   shown: number;
   active: string | null;
+  formatRemaining?: (v: number) => string;
   onMore: () => void;
   onGo: (to: string, from: string) => void;
 }) {
@@ -576,6 +583,7 @@ export function Step({ step, name, modName, first, steps, restartTo, baseRarity,
           restartTo={restartTo}
           baseRarity={baseRarity}
           active={s.id === active}
+          formatRemaining={formatRemaining}
           onGo={onGo}
         />
       ))}

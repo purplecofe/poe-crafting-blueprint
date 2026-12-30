@@ -650,6 +650,33 @@ export interface RareStartSpec {
   readonly crafted?: string;
 }
 
+export type OptimizeMode = 'steps' | 'cost';
+export type PriceUnit = 'exalted' | 'divine' | 'chaos';
+/** Keyed by canonical English material name (`RouteMaterial.name` / `CraftingRuneMeta.name`), denominated in Exalted Orbs. */
+export type PriceBook = Readonly<Record<string, number>>;
+
+export interface PriceRates {
+  readonly exalted: number;
+  readonly chaos: number;
+}
+
+export interface PriceSnapshot {
+  readonly league: string;
+  readonly updatedAt: string;
+  readonly rates: PriceRates;
+  /** Item price in Divine Orbs, keyed by canonical English name. */
+  readonly pricesDiv: PriceBook;
+}
+
+export interface CostModel {
+  readonly mode: OptimizeMode;
+  readonly prices: PriceBook;
+  /** What one fresh base costs, in Exalted Orbs. */
+  readonly basePrice?: number;
+  /** What an hour of the player's time is worth, in Exalted Orbs. Without it, a route may use bases by the ten thousand. */
+  readonly timeValue?: number;
+}
+
 export interface CraftingGoal {
   readonly id: string;
   readonly title: string;
@@ -668,6 +695,8 @@ export interface CraftingGoal {
   readonly rareStart?: RareStartSpec;
   /** Active Warping Runes socketed into the base item (limit 1 each). */
   readonly runes?: readonly CraftingRuneId[];
+  /** Optional optimization mode and Exalted-denominated consumable prices (omitted means Steps Mode). */
+  readonly costModel?: CostModel;
 }
 
 export type LichId = 'ulaman' | 'amanamu' | 'kurgal';

@@ -1,4 +1,5 @@
 import type { AffixSide, CurrencyTier, DefenceArchetype, MacroCategory, MechanismId } from '../data/types';
+import { DIVINE_PER_HOUR, SECONDS_PER_BASE, SECONDS_PER_USE, type PlanMode, type PricedMode } from '../data/effort';
 import type { ErrorDetail } from '../errors';
 import type { CurrencyGroupId, EssenceTier } from '../rules/mechanicsRegistry';
 import type { LowJunk, OutcomeText, RouteSlot, StepId, TargetRef } from '../solver/routeMap';
@@ -165,6 +166,8 @@ function error(e: ErrorDetail, name: TargetName): string {
     case 'noSafeRoute':
       return '這件沒有不會做壞的做法，而且這個底子做壞了沒得換。可能是鎖住的雜詞佔了目標的位置。請換一條目標，或放寬做法。';
     case 'badProbabilities': return `轉移機率總和異常: ${e.sum}`;
+    case 'missingPrice': return `缺少通貨價格：${e.item}`;
+    case 'priceFetchFailed': return '暫時無法取得 poe.ninja 市價，請稍後重試。';
     case 'notSolvedYet': return '請先推導最佳路線，再執行 Monte Carlo 驗證。';
     case 'solveTimedOut': return `計算超過 ${e.seconds} 秒上限，請減少目標數量或簡化條件。`;
     case 'workerCrashed': return '計算程式沒有回應，請重新整理頁面再試。';
@@ -272,40 +275,69 @@ export const zh = {
   solving: '正在算做法',
   unsolvable: '算不出做法',
   averageUses: (n: string) => `平均 ${n} 手`,
+  averageCost: (cost: string) => `平均 ${cost}`,
+  costAndUses: (cost: string, uses: string) => `${cost}（${uses} 手）`,
   solved: (uses: string, bases: string, unit: string, baseRarity: 0 | 1 = 0) =>
     `平均 *${uses}* 手做成，用掉 *${bases}* ${unit}${baseRarity === 1 ? '藍底' : '白底'}`,
+  solvedCost: (cost: string, bases: string, unit: string, baseRarity: 0 | 1 = 0) =>
+    `平均花費 *${cost}*，用掉 *${bases}* ${unit}${baseRarity === 1 ? '藍底' : '白底'}`,
   solvedMagicOnly: (uses: string) => `從這件藍裝平均 *${uses}* 手做成`,
+  solvedCostMagicOnly: (cost: string) => `從這件藍裝平均花費 *${cost}*`,
   solvedMagicNoFresh: (uses: string, saved: string, baseRarity: 0 | 1 = 0) =>
     `從這件藍裝平均 *${uses}* 手做成，比${baseRarity === 1 ? '新藍底' : '白底'}省 *${saved}* 手`,
+  solvedCostMagicNoFresh: (cost: string, fresh: string, baseRarity: 0 | 1 = 0) =>
+    `從這件藍裝平均花費 *${cost}*，從${baseRarity === 1 ? '新藍底' : '白底'}做要 *${fresh}*`,
   solvedMagicWithFresh: (uses: string, saved: string, bases: string, unit: string, baseRarity: 0 | 1 = 0) =>
     `從這件藍裝平均 *${uses}* 手做成，比${baseRarity === 1 ? '新藍底' : '白底'}省 *${saved}* 手，做壞平均補 *${bases}* ${unit}${baseRarity === 1 ? '藍底' : '白底'}`,
+  solvedCostMagicWithFresh: (cost: string, fresh: string, bases: string, unit: string, baseRarity: 0 | 1 = 0) =>
+    `從這件藍裝平均花費 *${cost}*，從${baseRarity === 1 ? '新藍底' : '白底'}做要 *${fresh}*。做壞平均補 *${bases}* ${unit}${baseRarity === 1 ? '藍底' : '白底'}`,
   solvedMagicDiscard: (uses: string, bases: string, unit: string, baseRarity: 0 | 1 = 0) =>
     `!這件藍裝不值得留（省 0 手）!，直接換${baseRarity === 1 ? '新藍底' : '白底'}平均 *${uses}* 手做成，用掉 *${bases}* ${unit}${baseRarity === 1 ? '藍底' : '白底'}`,
+  solvedCostMagicDiscard: (cost: string, bases: string, unit: string, baseRarity: 0 | 1 = 0) =>
+    `!這件藍裝不值得留!，直接換${baseRarity === 1 ? '新藍底' : '白底'}平均花費 *${cost}*，用掉 *${bases}* ${unit}${baseRarity === 1 ? '藍底' : '白底'}`,
 
   solvedRareOnly: (uses: string) => `從這件黃裝平均 *${uses}* 手做成`,
+  solvedCostRareOnly: (cost: string) => `從這件黃裝平均花費 *${cost}*`,
   /** `bases` is null when no fresh base is ever needed. */
   solvedRare: (uses: string, fresh: string, bases: string | null, unit: string, baseRarity: 0 | 1 = 0) => {
     const base = baseRarity === 1 ? '藍底' : '白底';
     return `從這件黃裝平均 *${uses}* 手做成，從${base}做要 *${fresh}* 手${bases === null ? '' : `。做壞平均補 *${bases}* ${unit}${base}`}`;
+  },
+  solvedCostRare: (cost: string, fresh: string, bases: string | null, unit: string, baseRarity: 0 | 1 = 0) => {
+    const base = baseRarity === 1 ? '藍底' : '白底';
+    return `從這件黃裝平均花費 *${cost}*，從${base}做要 *${fresh}*${bases === null ? '' : `。做壞平均補 *${bases}* ${unit}${base}`}`;
   },
   /** `keep` is null when the item cannot be finished at all. */
   solvedRareDiscard: (fresh: string, keep: string | null, bases: string, unit: string, baseRarity: 0 | 1 = 0) => {
     const base = baseRarity === 1 ? '藍底' : '白底';
     return `!這件黃裝不值得留!：${keep === null ? '這件做不成' : `繼續做約要 *${keep}* 手`}，換${base}平均 *${fresh}* 手做成，用掉 *${bases}* ${unit}${base}`;
   },
+  solvedCostRareDiscard: (fresh: string, keep: string | null, bases: string, unit: string, baseRarity: 0 | 1 = 0) => {
+    const base = baseRarity === 1 ? '藍底' : '白底';
+    return `!這件黃裝不值得留!：${keep === null ? '這件做不成' : `繼續做約要 *${keep}*`}，換${base}平均花費 *${fresh}*，用掉 *${bases}* ${unit}${base}`;
+  },
   /** Near enough to call it even, though the fresh base comes out ahead and is what the route starts from. */
   solvedRareClose: (fresh: string, keep: string, bases: string, unit: string, baseRarity: 0 | 1 = 0) => {
     const base = baseRarity === 1 ? '藍底' : '白底';
     return `留不留差不多：這件黃裝繼續做約要 *${keep}* 手，換${base}平均 *${fresh}* 手做成，用掉 *${bases}* ${unit}${base}。做法從${base}開始`;
   },
+  solvedCostRareClose: (fresh: string, keep: string, bases: string, unit: string, baseRarity: 0 | 1 = 0) => {
+    const base = baseRarity === 1 ? '藍底' : '白底';
+    return `留不留差不多：這件黃裝繼續做約要 *${keep}*，換${base}平均花費 *${fresh}*，用掉 *${bases}* ${unit}${base}。做法從${base}開始`;
+  },
   aboutEqual: '兩種手數差不多，留不留都可以。',
-  /** The goal only fitted without this omen. */
+  aboutEqualCost: '把時間算進去，兩種差不多，留不留都可以。',
   /** `omen` is null when only what is known about the player's own junk was simplified. */
   improving: (omen: string | null) => `這是先算出來的簡化版${omen ? `，還沒考慮${omen}` : ''}。正在算更準的版本，算好會自動更新；跟著做的時候不會換掉。`,
+  /** The goal only fitted without this omen. */
   skippedOmen: (omen: string) => `這個組合太大，做法沒有考慮${omen}。用上它可能更省，有些組合會差很多。`,
+  skippedOmenCost: (omen: string) => `這個組合太大，做法沒有考慮${omen}。用上它成本可能更低，有些組合會差很多。`,
   refining: '正在用模擬校正手數…',
+  refiningCost: '正在用模擬校正成本…',
   refined: (trials: string, percent: string) =>
     `手數已用 ${trials} 次模擬校正，計算誤差在 ±${percent}% 內（權重是估算的，不算在內）。`,
+  refinedCost: (trials: string, percent: string) =>
+    `成本已用 ${trials} 次模擬校正，計算誤差在 ±${percent}% 內（權重與市價波動不算在內）。`,
 
   pickClass: '選一種',
   classGroups: '裝備大類',
@@ -381,6 +413,23 @@ export const zh = {
   } satisfies Readonly<Record<ItemLock, string>>,
 
   limits: '做法',
+  modeAndPrices: '模式與價格',
+  modes: { steps: '最少手數', thrifty: '省錢', balanced: '平衡', fast: '省時' } satisfies Readonly<Record<PlanMode, string>>,
+  modeNoteSteps: '只求手數最少，不看價格。',
+  modeNote: (mode: PricedMode, divine: number) =>
+    `${{ thrifty: '多花時間和底材，換比較低的花費', balanced: '在花費和時間之間取平衡', fast: '多花通貨，少換底材、少點幾手' }[mode]}。算法是把一小時當作 ${divine} 神聖石。`,
+  basePrice: (base: string) => `一件${base}價格`,
+  basePriceUnit: '底材價格單位',
+  basePriceNote: 'poe.ninja 沒有底材價格，請照交易站的價格填。',
+  displayUnit: '花費顯示單位',
+  unitLabels: { exalted: '崇高石', divine: '神聖石', chaos: '混沌石' },
+  unitShort: { exalted: 'Ex', divine: 'Div', chaos: 'C' },
+  priceSource: '市價來源：poe.ninja',
+  priceLoading: '正在取得 poe.ninja 市價…',
+  priceError: '暫時無法取得 poe.ninja 市價，請重試或稍後再切回。',
+  priceNeedData: '請先等待 poe.ninja 市價載入。',
+  refreshPrices: '更新市價',
+  priceRateNote: (league: string, exPerDiv: string, chaosPerDiv: string) => `${league}・1 Div = ${exPerDiv} Ex = ${chaosPerDiv} C`,
   everythingAllowed: '全部可用',
   without: (off: readonly Method[]) => `不用${list(off.map((m) => methods[m]))}`,
   withoutItems: (names: readonly string[]) => `不用${list(names)}`,
@@ -441,10 +490,16 @@ export const zh = {
   intro: '先選裝備種類和想要的詞綴，這裡就會長出做法。',
   askAffixes: '接著選想要的前綴和後綴。',
   shopping: '平均備料',
+  estimatedTime: '估計時間',
+  duration: (hours: number) => (hours < 1 ? `約 ${Math.max(1, Math.round(hours * 60))} 分鐘` : `約 ${hours.toFixed(hours < 10 ? 1 : 0)} 小時`),
+  shoppingTotal: '預估總花費',
   whiteBase: '白底',
   blueBase: '藍底',
   freshMagicBase: '新藍底',
   disclaimer: '機率用社群估算的權重計算，不是官方數字。做法只求手數最少，沒有算通貨價格。',
+  costDisclaimer: (league: string) =>
+    `機率用社群估算的權重計算。通貨依 ${league || 'poe.ninja'} 市價，底材依你填的價格。時間以每手 ${SECONDS_PER_USE} 秒、每件底材 ${SECONDS_PER_BASE} 秒估計，不是實測。`,
+  costNoteRune: '（含每次重來的符文成本）',
 
   startHere: '從這裡開始',
   rarelyUsed: '少數情況才用',
@@ -473,12 +528,14 @@ export const zh = {
   again: '再來一手',
   removedOwn: (mods: readonly string[]) => `拿掉的是 ${mods.join(' 或 ')}`,
   then: (step: string, uses: string) => `接著「${step}」，平均再 ${uses} 手`,
+  thenCost: (step: string, cost: string) => `接著「${step}」，平均再 ${cost}`,
 
   moveView: '移動畫面',
   usesDone: (n: number) => `已做 ${n} 手`,
   stepBack: '上一步',
   stopFollowing: '結束跟做',
   showBetter: (uses: string) => `改看更準的做法（平均 ${uses} 手）`,
+  showBetterCost: (cost: string) => `改看更準的做法（平均 ${cost}）`,
   toChoices: '選裝備',
   fitAll: '看全圖',
   zoomOut: '縮小',
@@ -588,10 +645,16 @@ export const zh = {
         colours: faq('顏色代表什麼？', { show: 'colours' }),
         average: faq(
           '「平均 18 手」是什麼意思？',
-          '用一次通貨算一手，開一個或多個預兆再點通貨也都算一手，沒有白底的珠寶換一顆新藍底也計為一手，且未計算預兆與通貨市價。平均 18 手，是同樣的目標做很多次的平均，你這次可能更快，也可能更久。'
+          '在「最少手數」模式裡，用一次通貨算一手，開一個或多個預兆再點通貨也都算一手，沒有白底的珠寶換一顆新藍底也計為一手，且未計算預兆與通貨市價。平均 18 手，是同樣的目標做很多次的平均，你這次可能更快，也可能更久。'
+        ),
+        cost: faq(
+          '「省錢」「平衡」「省時」怎麼算？',
+          '這三個模式會從 poe.ninja 抓取目前聯盟的通貨、精髓、預兆、深淵骨頭、熔爐標記、鮮血標記與符文市價，並可切換崇高石、神聖石或混沌石顯示。價格快取與顯示單位存在你的瀏覽器裡，分享連結只會帶上模式和你填的底材價格。',
+          `除了通貨、符文和底材的花費，時間也算成本：每手當作 ${SECONDS_PER_USE} 秒，每件底材 ${SECONDS_PER_BASE} 秒，一小時在「省錢」「平衡」「省時」分別當作 ${DIVINE_PER_HOUR.thrifty}、${DIVINE_PER_HOUR.balanced}、${DIVINE_PER_HOUR.fast} 神聖石。秒數是假設，不是實測。`,
+          '如果只看花費，算出來的做法會為了省通貨丟掉上萬件白底。算進時間之後，完美階通貨和預兆會用在划算的地方。同一件裝備在不同模式也可能得到一樣的做法。'
         ),
         shopping: faq('平均備料要照著買嗎？', '那是平均會用掉的數量，不是保證夠用的數量。運氣差的時候會超過，建議多備一些。'),
-        brick: faq('為什麼一直叫我換底？', '因為繼續補救這件，平均要花的手數比拿新底子重做還多。做法只看手數，所以會很果斷。'),
+        brick: faq('為什麼一直叫我換底？', '因為繼續補救這件，平均要花的手數或成本比拿新底子重做還高。做法會依目前模式選擇最划算的決定。'),
       },
     },
     accuracy: {

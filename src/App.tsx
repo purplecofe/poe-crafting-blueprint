@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { isRareOnlyBase, maxRuneSocketsOfClass } from './data/baseRules';
 import { isoDateOf, parseWeaponDataset } from './data/loader';
+import { costModelFor, DEFAULT_BASE_PRICE, DIVINE_PER_HOUR, hoursOf, isBasePrice, objectiveOf, PLAN_MODES, type PlanMode } from './data/effort';
+import { formatPrice, fromExalted, toExalted, toExaltedPriceBook } from './data/prices';
 import {
   BLOODVIALS,
   canStartFromMagic,
@@ -18,6 +20,8 @@ import {
   type DefenceArchetype,
   type MacroCategory,
   type MechanismId,
+  type PriceSnapshot,
+  type PriceUnit,
   type ResolvedMod,
   type WeaponBase,
   type WeaponDataset,
@@ -49,6 +53,14 @@ import { AffixPicker, BaseCard, Branch, HeldAffixPicker, HeldMod, Img, Picked, R
 import { StatusScreen } from './ui/status';
 import { importItem } from './ui/itemText';
 import { offSetOfPlan, planFromHash, planToHash, rememberPlan, type PlanNote } from './ui/planLink';
+import {
+  fetchPricesFromApi,
+  isSnapshotFresh,
+  loadCachedSnapshot,
+  loadPriceUnit,
+  saveCachedSnapshot,
+  savePriceUnit,
+} from './ui/priceStore';
 import { TopBar } from './ui/topbar';
 
 const MACRO_TABS: readonly MacroCategory[] = ['weapon', 'armour', 'offhand', 'accessory', 'jewel'];
@@ -73,10 +85,13 @@ const SLOW_LOAD_MS = 20_000;
 const SOLVE_TIMEOUT_MS = 30_000;
 /** Six targets on a Rare item can take three tries to fit within the state cap. */
 const RARE_TIMEOUT_MS = 90_000;
+/** Keep an idle worker briefly so price edits and mode toggles reuse the built graph. */
+const WORKER_IDLE_MS = 60_000;
+const PRICE_UNITS: readonly PriceUnit[] = ['exalted', 'divine', 'chaos'];
 /** Improving only replaces a route that is already on screen, so it may take longer, but not forever. */
 const IMPROVE_TIMEOUT_MS = 180_000;
 
-type Open = 'class' | 'base' | 'P' | 'S' | 'limits' | null;
+type Open = 'class' | 'base' | 'P' | 'S' | 'limits' | 'mode' | null;
 /** Set in vite.config.ts. */
 declare const __DATA_URL__: string;
 
@@ -97,6 +112,27 @@ const NOT_REFINED: Solved['refined'] = { type: 'REFINED', own: null, fresh: null
 /** Counts closer than this are the same to a player: the solver's own estimate can be off by a few percent. */
 const ABOUT_EQUAL = 0.05;
 type Solve = { status: 'idle' | 'busy' | 'done' } | { status: 'error'; error: ErrorDetail };
+
+/** Keeps what is being typed, such as an empty field, and passes on only prices that make sense. */
+function PriceInput({ id, value, onChange }: { id?: string; value: number; onChange: (n: number) => void }) {
+  const [text, setText] = useState(String(value));
+  return (
+    <input
+      id={id}
+      type="number"
+      min={0}
+      step="any"
+      inputMode="decimal"
+      value={text}
+      onChange={(e) => {
+        setText(e.target.value);
+        const n = Number(e.target.value);
+        if (e.target.value !== '' && isBasePrice(n)) onChange(n);
+      }}
+      onBlur={() => setText(String(value))}
+    />
+  );
+}
 
 function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   data: WeaponDataset;
@@ -120,6 +156,24 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   const { mechs, disabled } = useMemo(() => normalizeOffSet(offCurrencies), [offCurrencies]);
   const disabledEssenceTiers = useMemo(() => disabledEssenceTiersFromOffSet(offCurrencies), [offCurrencies]);
   const [orbTier, setOrbTier] = useState<CurrencyTier>(initial.orbTier);
+  const [planMode, setPlanMode] = useState<PlanMode>(initial.mode ?? 'steps');
+  const mode = objectiveOf(planMode);
+  const [basePrice, setBasePrice] = useState(initial.basePrice ?? DEFAULT_BASE_PRICE);
+  const [basePriceUnit, setBasePriceUnit] = useState<PriceUnit>(initial.basePriceUnit ?? 'exalted');
+  const [priceUnit, setPriceUnit] = useState<PriceUnit>(loadPriceUnit);
+  const [priceSnapshot, setPriceSnapshot] = useState<PriceSnapshot | null>(loadCachedSnapshot);
+  const [priceStatus, setPriceStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>(() =>
+    priceSnapshot ? 'ready' : 'idle'
+  );
+  const autoFetchedRef = useRef(false);
+  const workerRef = useRef<Worker | null>(null);
+  const workerIdleRef = useRef(false);
+  const solveGenRef = useRef(0);
+  const topologyKeyRef = useRef<string | null>(null);
+  const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const deadlineRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const idleTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const targetsRef = useRef<readonly AffixKind[]>([]);
   /** Modifiers already on the player's item; null while there are none, which makes it a white base. */
   const rareOnlyStart = isRareOnlyBase(initial.base?.id ?? '');
   const [magic, setMagic] = useState<MagicPlan | null>(() => (rareOnlyStart ? null : heldMagic(initial.magic)));
@@ -244,6 +298,11 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
       if (!allDropped.some((d) => d.key === k.key)) allDropped.push(k);
     }
     setBaseId(id);
+    // The price was for the base being left.
+    if (id !== baseId) {
+      setBasePrice(DEFAULT_BASE_PRICE);
+      setBasePriceUnit('exalted');
+    }
     setIlvl(lvl);
     setRunes(nextRuneIds);
     setPicks(withoutLost(kept, nextKinds, nextRare));
@@ -335,9 +394,62 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
       return t.label[locale];
     };
 
+  const effectivePrices = useMemo(
+    () => (priceSnapshot ? toExaltedPriceBook(priceSnapshot) : null),
+    [priceSnapshot]
+  );
+  const rates = priceSnapshot?.rates ?? { exalted: 1, chaos: 1 };
+  const basePriceEx = priceSnapshot ? toExalted(basePrice, basePriceUnit, priceSnapshot.rates) : basePrice;
+  const formatEx = useCallback(
+    (ex: number) => `${formatPrice(fromExalted(ex, priceUnit, rates), m.numberFormat)} ${m.unitShort[priceUnit]}`,
+    [priceUnit, rates, m]
+  );
+  const spend = (cost: number, uses: number) => m.costAndUses(formatEx(cost), times(uses, m));
+  const betterLabel = ({ map, refined }: Solved) =>
+    map.mode === 'cost'
+      ? m.showBetterCost(formatEx(refined?.own?.steps ?? map.expectedCost))
+      : m.showBetter(times(refined?.own?.steps ?? map.expectedSteps, m));
+  const refreshPrices = useCallback(() => {
+    setPriceStatus('loading');
+    fetchPricesFromApi()
+      .then((snap) => {
+        saveCachedSnapshot(snap);
+        setPriceSnapshot(snap);
+        setPriceStatus('ready');
+      })
+      .catch(() => setPriceStatus('error'));
+  }, []);
+  useEffect(() => {
+    if (mode !== 'cost') return;
+    if (isSnapshotFresh(priceSnapshot) || autoFetchedRef.current) return;
+    autoFetchedRef.current = true;
+    refreshPrices();
+  }, [mode, priceSnapshot, refreshPrices]);
+  const updateUnit = (next: PriceUnit) => {
+    setPriceUnit(next);
+    savePriceUnit(next);
+  };
+
   const hash = useMemo(
-    () => planToHash({ base, ilvl, picks, mechs, disabled, orbTier, magic, rare, ...(runeIds.length ? { runes: runeIds } : {}) }, kinds),
-    [base, ilvl, picks, mechs, disabled, orbTier, magic, rare, runeIds, kinds]
+    () =>
+      planToHash(
+        {
+          base,
+          ilvl,
+          picks,
+          mechs,
+          disabled,
+          orbTier,
+          magic,
+          rare,
+          ...(runeIds.length ? { runes: runeIds } : {}),
+          mode: planMode,
+          basePrice,
+          basePriceUnit,
+        },
+        kinds
+      ),
+    [base, ilvl, picks, mechs, disabled, orbTier, magic, rare, runeIds, planMode, basePrice, basePriceUnit, kinds]
   );
   const linkAt = (path: string) => `${location.origin}${path}${location.search}${hash}`;
   const link = linkAt(pathFor(locale));
@@ -366,43 +478,94 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
       history.replaceState(null, '', link);
       const { plan: goal, skipped, rare: item, locked } = result;
       const plan = item ? { ...goal, picks: [], rare: item } : goal;
-      const next = planToHash(plan, kindsFor(data, plan.base!.id, plan.ilvl, plan.runes));
+      const next = planToHash({ ...plan, mode: planMode }, kindsFor(data, plan.base!.id, plan.ilvl, plan.runes));
       if (locked) return onGo(next, { code: 'itemLocked', reason: locked });
       onGo(next, item ? { code: 'itemImported', count: item.mods.length, skipped: [], unread: item.unread } : { code: 'itemImported', count: plan.picks.length, skipped });
     };
     addEventListener('paste', onPaste);
     return () => removeEventListener('paste', onPaste);
-  }, [narrow, data, link, onGo]);
+  }, [narrow, data, link, planMode, onGo]);
 
-  // Re-solve on every change; a newer request replaces the one still running.
+  const stopWorker = useCallback(() => {
+    clearTimeout(deadlineRef.current);
+    clearTimeout(idleTimerRef.current);
+    workerRef.current?.terminate();
+    workerRef.current = null;
+    workerIdleRef.current = false;
+  }, []);
+  useEffect(() => () => {
+    clearTimeout(debounceRef.current);
+    stopWorker();
+  }, [stopWorker]);
+
+  const topologyKey = useMemo(
+    () =>
+      JSON.stringify([
+        base?.id ?? '',
+        ilvl,
+        runeIds,
+        chosen.map((c) => [c.kind.key, c.pick]),
+        mechs,
+        disabled,
+        orbTier,
+        magicSpec,
+        rareSpec,
+      ]),
+    [base, ilvl, runeIds, chosen, mechs, disabled, orbTier, magicSpec, rareSpec]
+  );
+
+  // Re-solve on every change. Price edits and mode switches reuse an idle worker via RESOLVE.
   useEffect(() => {
+    clearTimeout(debounceRef.current);
+    clearTimeout(idleTimerRef.current);
+    const gen = ++solveGenRef.current;
     setTrail([]);
     if (!base || chosen.length === 0 || nothingToMake || rareGap) {
+      stopWorker();
+      topologyKeyRef.current = null;
       setSolved(null);
       setSolve({ status: 'idle' });
       return;
     }
+    if (mode === 'cost' && !priceSnapshot) {
+      stopWorker();
+      topologyKeyRef.current = null;
+      setSolved(null);
+      setSolve({ status: 'idle' });
+      return;
+    }
+    if (!workerIdleRef.current || topologyKeyRef.current !== topologyKey) {
+      stopWorker();
+      topologyKeyRef.current = null;
+    }
     setSolve({ status: 'busy' });
-    let worker: Worker | null = null;
-    let deadline: ReturnType<typeof setTimeout> | undefined;
-    const timer = setTimeout(() => {
-      worker = new Worker(new URL('./solver/solver.worker.ts', import.meta.url), { type: 'module' });
-      // A follow-along trail names situations of the old route, so drop it whenever the route changes.
+    debounceRef.current = setTimeout(() => {
+      if (solveGenRef.current !== gen) return;
+      const canReuse =
+        workerRef.current !== null &&
+        workerIdleRef.current &&
+        topologyKeyRef.current === topologyKey;
       const fail = (error: ErrorDetail) => {
-        clearTimeout(deadline);
-        worker?.terminate();
+        if (solveGenRef.current !== gen) return;
+        stopWorker();
+        topologyKeyRef.current = null;
         setTrail([]);
         setSolved(null);
         setSolve({ status: 'error', error });
       };
+      if (!canReuse) {
+        stopWorker();
+        workerRef.current = new Worker(new URL('./solver/solver.worker.ts', import.meta.url), { type: 'module' });
+      }
+      const worker = workerRef.current!;
       let hasDraft = false;
-      worker.onerror = () => fail({ code: 'workerCrashed' });
       worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
-        clearTimeout(deadline);
+        if (solveGenRef.current !== gen) return;
+        clearTimeout(deadlineRef.current);
         if (e.data.type === 'ERROR') fail(e.data.error);
         if (e.data.type === 'SOLVED') {
           const { route: map, skippedWhittling, improving } = e.data;
-          const next: Solved = { map, targets: chosen.map((c) => c.kind), refined: null, skippedWhittling, improving, better: null };
+          const next: Solved = { map, targets: targetsRef.current, refined: null, skippedWhittling, improving, better: null };
           if (hasDraft && following.current) {
             // Do not take away the steps the player is in the middle of.
             setSolved((s) => s && { ...s, improving: false, better: next });
@@ -414,23 +577,32 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
           setSolve({ status: 'done' });
           // The route is there; if improving it or sharpening its count goes wrong, it simply stays as it is.
           const settle = () => {
-            worker?.terminate();
+            if (solveGenRef.current !== gen) return;
+            stopWorker();
             setSolved((s) => s && updateLatest(s, { improving: false, refined: NOT_REFINED }));
           };
-          worker!.onerror = settle;
+          worker.onerror = settle;
           hasDraft = improving;
-          if (improving) deadline = setTimeout(settle, IMPROVE_TIMEOUT_MS);
+          if (improving) deadlineRef.current = setTimeout(settle, IMPROVE_TIMEOUT_MS);
         }
         if (e.data.type === 'DRAFT_KEPT') setSolved((s) => s && updateLatest(s, { improving: false }));
         if (e.data.type === 'REFINED') {
           const refined = e.data;
           setSolved((s) => s && updateLatest(s, { refined }));
-          // One worker solves one plan. Left running, it would keep the whole graph in memory.
-          if (refined.done) worker?.terminate();
+          if (refined.done) {
+            workerIdleRef.current = true;
+            clearTimeout(idleTimerRef.current);
+            idleTimerRef.current = setTimeout(() => stopWorker(), WORKER_IDLE_MS);
+          }
         }
       };
+      worker.onerror = () => fail({ code: 'workerCrashed' });
+      workerIdleRef.current = false;
+      topologyKeyRef.current = topologyKey;
+      targetsRef.current = chosen.map((c) => c.kind);
       const timeout = rareSpec ? RARE_TIMEOUT_MS : SOLVE_TIMEOUT_MS;
-      deadline = setTimeout(() => fail({ code: 'solveTimedOut', seconds: timeout / 1000 }), timeout);
+      clearTimeout(deadlineRef.current);
+      deadlineRef.current = setTimeout(() => fail({ code: 'solveTimedOut', seconds: timeout / 1000 }), timeout);
       const goal: CraftingGoal = {
         id: 'custom',
         title: base.name,
@@ -445,16 +617,14 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
         ...(magicSpec ? { magicStart: magicSpec } : {}),
         ...(rareSpec ? { rareStart: rareSpec } : {}),
         ...(runeIds.length ? { runes: runeIds } : {}),
+        ...(planMode !== 'steps' && priceSnapshot ? { costModel: costModelFor(planMode, priceSnapshot, basePriceEx) } : {}),
       };
-      const request: WorkerRequest = { type: 'SOLVE', dataset: data, goal, overlay: DEFAULT_COMMUNITY_OVERLAY };
+      const request: WorkerRequest = canReuse
+        ? { type: 'RESOLVE', goal }
+        : { type: 'SOLVE', dataset: data, goal, overlay: DEFAULT_COMMUNITY_OVERLAY };
       worker.postMessage(request);
     }, 250);
-    return () => {
-      clearTimeout(timer);
-      clearTimeout(deadline);
-      worker?.terminate();
-    };
-  }, [data, base, ilvl, runeIds, chosen, mechs, disabled, orbTier, magicSpec, rareSpec, rareGap, nothingToMake]);
+  }, [data, base, ilvl, runeIds, chosen, mechs, disabled, orbTier, magicSpec, rareSpec, rareGap, nothingToMake, topologyKey, planMode, mode, priceSnapshot, basePriceEx, stopWorker]);
 
   useLayoutEffect(draw);
   useEffect(() => {
@@ -697,11 +867,20 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   };
 
   const refinedOwn: RefinedCount | null = solved?.refined?.own ?? null;
-  const ownSteps = (r: RouteMap) => refinedOwn?.steps ?? r.expectedSteps;
+  const ownSteps = (r: RouteMap) => refinedOwn?.steps ?? (r.mode === 'cost' ? r.expectedCost : r.expectedSteps);
   const freshSteps = (r: { readonly freshSteps: number }) => solved?.refined?.fresh?.steps ?? r.freshSteps;
+  const freshCost = (r: { readonly freshCost: number }) => solved?.refined?.fresh?.steps ?? r.freshCost;
 
   const status =
-    solve.status === 'busy' ? m.solving : solve.status === 'error' ? m.unsolvable : route ? m.averageUses(times(ownSteps(route), m)) : '';
+    solve.status === 'busy'
+      ? m.solving
+      : solve.status === 'error'
+        ? m.unsolvable
+        : route
+          ? route.mode === 'cost'
+            ? m.averageCost(formatEx(ownSteps(route)))
+            : m.averageUses(times(ownSteps(route), m))
+          : '';
 
   // A Magic start needs at least one usable Magic slot whose side can roll modifiers.
   const canStartMagic =
@@ -788,12 +967,37 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
 
   const rareIsClose = (r: RouteMap) => {
     if (!r.rare || !Number.isFinite(r.rare.freshSteps)) return false;
+    // Money alone can favour one side while time favours the other.
+    if (r.mode === 'cost') return Math.abs(r.rare.keepTotal - r.rare.freshTotal) <= ABOUT_EQUAL * Math.min(r.rare.keepTotal, r.rare.freshTotal);
     const [keep, fresh] = [r.rare.discardFirst ? r.rare.keepSteps : ownSteps(r), freshSteps(r.rare)];
     return Math.abs(keep - fresh) <= ABOUT_EQUAL * Math.min(keep, fresh);
   };
   const solvedSummary = (r: RouteMap): string => {
+    const runeNote =
+      r.runes?.length && r.bases > 1e-6
+        ? r.mode === 'cost'
+          ? m.costNoteRune
+          : m.runeSummary(r.runes.map(nameOf), times(r.bases, m))
+        : '';
+    if (r.mode === 'cost') {
+      const cost = spend(ownSteps(r), r.expectedSteps);
+      if (r.rare) {
+        const fresh = spend(freshCost(r.rare), r.rare.freshSteps);
+        const keep = Number.isFinite(r.rare.keepSteps) ? spend(r.rare.keepCost, r.rare.keepSteps) : null;
+        if (keep && r.rare.discardFirst && rareIsClose(r)) return m.solvedCostRareClose(fresh, keep, times(r.bases, m), profile.unitZh, r.baseRarity) + runeNote;
+        if (r.rare.discardFirst) return m.solvedCostRareDiscard(fresh, keep, times(r.bases, m), profile.unitZh, r.baseRarity) + runeNote;
+        if (!Number.isFinite(r.rare.freshSteps)) return m.solvedCostRareOnly(cost);
+        return m.solvedCostRare(cost, fresh, r.bases > 1e-6 ? times(r.bases, m) : null, profile.unitZh, r.baseRarity) + runeNote;
+      }
+      if (!r.magic) return m.solvedCost(cost, times(r.bases, m), profile.unitZh, r.baseRarity) + runeNote;
+      if (r.magic.discardFirst) return m.solvedCostMagicDiscard(cost, times(r.bases, m), profile.unitZh, r.baseRarity) + runeNote;
+      if (r.magic.freshSteps === Infinity) return m.solvedCostMagicOnly(cost);
+      const fresh = spend(freshCost(r.magic), r.magic.freshSteps);
+      return r.bases > 1e-6
+        ? m.solvedCostMagicWithFresh(cost, fresh, times(r.bases, m), profile.unitZh, r.baseRarity) + runeNote
+        : m.solvedCostMagicNoFresh(cost, fresh, r.baseRarity);
+    }
     const uses = times(ownSteps(r), m);
-    const runeNote = r.runes?.length && r.bases > 1e-6 ? m.runeSummary(r.runes.map(nameOf), times(r.bases, m)) : '';
     if (r.rare) {
       const fresh = times(freshSteps(r.rare), m);
       const keep = Number.isFinite(r.rare.keepSteps) ? times(r.rare.keepSteps, m) : null;
@@ -999,6 +1203,88 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                 />
               )}
             </Branch>
+            <Branch
+              node={
+                <button className="n tile small" aria-expanded={open === 'mode'} onClick={() => toggle('mode')}>
+                  {m.modes[planMode]}
+                  <small>
+                    {mode === 'cost'
+                      ? priceSnapshot
+                        ? `${m.unitShort[priceUnit]} · ${priceSnapshot.league}`
+                        : priceStatus === 'loading'
+                          ? m.priceLoading
+                          : m.unitShort[priceUnit]
+                      : m.modeAndPrices}
+                  </small>
+                </button>
+              }
+            >
+              {open === 'mode' && (
+                <Branch
+                  node={
+                    <div className="n panel mode-panel">
+                      <div className="tools" role="group" aria-label={m.modeAndPrices}>
+                        {PLAN_MODES.map((next) => (
+                          <button key={next} type="button" className="chip" aria-pressed={planMode === next} onClick={() => setPlanMode(next)}>
+                            {m.modes[next]}
+                          </button>
+                        ))}
+                      </div>
+                      <small>{planMode === 'steps' ? m.modeNoteSteps : m.modeNote(planMode, DIVINE_PER_HOUR[planMode])}</small>
+                      {mode === 'cost' && (
+                        <>
+                          <div className="tools" role="group" aria-label={m.displayUnit}>
+                            <span>{m.displayUnit}</span>
+                            {PRICE_UNITS.map((u) => (
+                              <button key={u} type="button" className="chip" aria-pressed={priceUnit === u} onClick={() => updateUnit(u)}>
+                                {m.unitLabels[u]} ({m.unitShort[u]})
+                              </button>
+                            ))}
+                          </div>
+                          {base && !isRareOnlyBase(base.id) && (
+                            <div className="base-price">
+                              <label htmlFor="base-price-input">
+                                {m.basePrice(profile.minRarity === 1 ? m.blueBase : m.whiteBase)}
+                              </label>
+                              <PriceInput key={base.id} id="base-price-input" value={basePrice} onChange={setBasePrice} />
+                              <select
+                                aria-label={m.basePriceUnit}
+                                value={basePriceUnit}
+                                onChange={(e) => setBasePriceUnit(e.target.value as PriceUnit)}
+                              >
+                                {PRICE_UNITS.map((u) => (
+                                  <option key={u} value={u}>
+                                    {m.unitLabels[u]} ({m.unitShort[u]})
+                                  </option>
+                                ))}
+                              </select>
+                              <small>{m.basePriceNote}</small>
+                            </div>
+                          )}
+                          <div className="price-bar">
+                            <small>
+                              {priceSnapshot
+                                ? m.priceRateNote(
+                                    priceSnapshot.league,
+                                    formatPrice(priceSnapshot.rates.exalted, m.numberFormat),
+                                    formatPrice(priceSnapshot.rates.chaos, m.numberFormat)
+                                  )
+                                : m.priceSource}
+                            </small>
+                            <div className="tools">
+                              <button type="button" className="lim-all" disabled={priceStatus === 'loading'} onClick={refreshPrices}>
+                                {priceStatus === 'loading' ? m.priceLoading : m.refreshPrices}
+                              </button>
+                            </div>
+                          </div>
+                          {priceStatus === 'error' && <p className="bad price-err">{m.priceError}</p>}
+                        </>
+                      )}
+                    </div>
+                  }
+                />
+              )}
+            </Branch>
           </div>
 
           <div className="center">
@@ -1180,8 +1466,16 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                     </ul>
                   </>
                 )}
-                <p role="status" className={solve.status === 'error' ? 'bad' : ''}>
+                <p role="status" className={solve.status === 'error' || (mode === 'cost' && !effectivePrices && priceStatus === 'error') ? 'bad' : ''}>
                   {nothingToMake && m.askMoreMods}
+                  {!nothingToMake && !rareGap && base && chosen.length > 0 && mode === 'cost' && !effectivePrices && (
+                    <>
+                      {priceStatus === 'error' ? m.priceError : priceStatus === 'loading' ? m.priceLoading : m.priceNeedData}
+                      {priceStatus === 'error' && (
+                        <> <button type="button" className="chip" onClick={refreshPrices}>{m.refreshPrices}</button></>
+                      )}
+                    </>
+                  )}
                   {solve.status === 'busy' && m.solving}
                   {solve.status === 'error' && m.error(solve.error, nameIn(chosen.map((c) => c.kind)))}
                   {solve.status === 'done' && route && <Rich text={solvedSummary(route)} />}
@@ -1190,12 +1484,15 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                   <>
                     {solved?.improving
                       ? <p>{m.improving(solved.skippedWhittling ? whittling : null)}</p>
-                      : solved?.skippedWhittling && !better && <p>{m.skippedOmen(whittling)}</p>}
-                    {rareIsClose(route) && !route.rare!.discardFirst && <p>{m.aboutEqual}</p>}
+                      : solved?.skippedWhittling && !better && <p>{(route.mode === 'cost' ? m.skippedOmenCost : m.skippedOmen)(whittling)}</p>}
+                    {rareIsClose(route) && !route.rare!.discardFirst && <p>{route.mode === 'cost' ? m.aboutEqualCost : m.aboutEqual}</p>}
                     <p className="refined" role="status">
-                      {!solved?.refined?.done && !solved?.improving && !better && m.refining}
+                      {!solved?.refined?.done && !solved?.improving && !better && (route.mode === 'cost' ? m.refiningCost : m.refining)}
                       {solved?.refined?.done && refinedOwn &&
-                        m.refined(m.numberFormat.format(refinedOwn.trials), (100 * Math.max(0.0005, refinedOwn.error)).toFixed(refinedOwn.error > 0.001 ? 1 : 2))}
+                        (route.mode === 'cost' ? m.refinedCost : m.refined)(
+                          m.numberFormat.format(refinedOwn.trials),
+                          (100 * Math.max(0.0005, refinedOwn.error)).toFixed(refinedOwn.error > 0.001 ? 1 : 2)
+                        )}
                     </p>
                   </>
                 )}
@@ -1216,13 +1513,40 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                     <p><Img path={base.iconPath} />{route.rare ? m.rareBase : m.magicBase}<b>1</b></p>
                   )}
                   {(!ownStart || ownStart.discardFirst || route.bases >= 0.05) && (
-                    <p><Img path={base.iconPath} />{route.baseRarity === 1 ? m.blueBase : m.whiteBase}<b>{times(route.bases, m)}</b></p>
+                    <p><Img path={base.iconPath} />{route.baseRarity === 1 ? m.blueBase : m.whiteBase}
+                      <span className="shop-row-right">
+                        {route.mode === 'cost' && <small>{formatEx(route.bases * basePriceEx)}</small>}
+                        <b>{times(route.bases, m)}</b>
+                      </span>
+                    </p>
                   )}
-                  {route.shopping.filter((x) => x.count >= 0.05).map((x) => (
-                    <p key={x.name}><Img path={x.iconPath} />{nameOf(x)}<b>{times(x.count, m)}</b></p>
-                  ))}
+                  {route.shopping.filter((x) => x.count >= 0.05).map((x) => {
+                    const price = route.mode === 'cost' && effectivePrices ? effectivePrices[x.name] : undefined;
+                    return (
+                      <p key={x.name}>
+                        <Img path={x.iconPath} />
+                        {nameOf(x)}
+                        <span className="shop-row-right">
+                          {price !== undefined && <small>{formatEx(x.count * price)}</small>}
+                          <b>{times(x.count, m)}</b>
+                        </span>
+                      </p>
+                    );
+                  })}
                 </div>
-                <small>{m.disclaimer}</small>
+                {route.mode === 'cost' && (
+                  <>
+                    <p className="shop-total">
+                      <span>{m.shoppingTotal}</span>
+                      <b>{formatEx(ownSteps(route))}</b>
+                    </p>
+                    <p className="shop-total">
+                      <span>{m.estimatedTime}</span>
+                      <b>{m.duration(hoursOf(route.expectedSteps, route.bases))}</b>
+                    </p>
+                  </>
+                )}
+                <small>{route.mode === 'cost' ? m.costDisclaimer(priceSnapshot?.league ?? '') : m.disclaimer}</small>
               </div>
             )}
           </div>
@@ -1240,6 +1564,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                 baseRarity={solved.map.baseRarity}
                 shown={shown[s.id] ?? FIRST_SHOWN}
                 active={active}
+                formatRemaining={solved.map.mode === 'cost' ? formatEx : undefined}
                 onMore={() => setShown({ ...shown, [s.id]: (shown[s.id] ?? FIRST_SHOWN) + 6 })}
                 onGo={goTo}
               />
@@ -1256,7 +1581,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
             <span role="status">{m.usesDone(trail.length - 1)}</span>
             <button onClick={() => setTrail(trail.slice(0, -1))}>{m.stepBack}</button>
             <button onClick={() => setTrail([])}>{m.stopFollowing}</button>
-            {better && <button className="go" onClick={showBetter}>{m.showBetter(times(better.refined?.own?.steps ?? better.map.expectedSteps, m))}</button>}
+            {better && <button className="go" onClick={showBetter}>{betterLabel(better)}</button>}
           </>
         ) : (
           <>
