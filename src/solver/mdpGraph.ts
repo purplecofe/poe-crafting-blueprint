@@ -72,7 +72,13 @@ function withoutDeadEnds(actionsByState: readonly (readonly CompiledAction[])[],
 /** Bounds memory more than time; see `bench/state-cap/REPORT.md`. */
 export const MAX_STATES = 150_000;
 
-export function buildMdpGraph(ctx: ResolvedGoalContext, maxStates = MAX_STATES, budgetMs = Infinity): MdpGraph {
+/** `slow.run` is called once, in the middle of the work, when that has taken `slow.afterMs`. */
+export function buildMdpGraph(
+  ctx: ResolvedGoalContext,
+  maxStates = MAX_STATES,
+  slow?: { readonly afterMs: number; readonly run: () => void }
+): MdpGraph {
+  let onSlow = slow?.run;
   const t0 = performance.now();
   const keyToId = new Map<string, number>();
   const states: LevelCState[] = [];
@@ -105,8 +111,9 @@ export function buildMdpGraph(ctx: ResolvedGoalContext, maxStates = MAX_STATES, 
     if (states.length > maxStates) {
       throw new AppError({ code: 'tooManyStates', max: maxStates });
     }
-    if (head % 64 === 0 && performance.now() - t0 > budgetMs) {
-      throw new AppError({ code: 'solveTimedOut', seconds: budgetMs / 1000 });
+    if (onSlow && head % 64 === 0 && performance.now() - t0 > slow!.afterMs) {
+      onSlow();
+      onSlow = undefined;
     }
     const id = head++;
     const st = states[id];

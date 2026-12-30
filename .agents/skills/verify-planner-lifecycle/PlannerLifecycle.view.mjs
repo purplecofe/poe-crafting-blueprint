@@ -1,8 +1,10 @@
 export const title = "Planner solve and follow-along lifecycle";
 
+const staleFollow = (v) => v.followPlan !== "none" && (v.followPlan !== v.solvedPlan || v.followKind !== v.solvedKind);
+
 export function state(v) {
   if (v.crashed) return "Language switch lost its step";
-  if (v.followPlan !== "none" && v.followPlan !== v.solvedPlan) {
+  if (staleFollow(v)) {
     return v.solvedPlan === "none"
       ? "Follow-along stuck after error"
       : "Follow-along on old route";
@@ -11,6 +13,8 @@ export function state(v) {
     return v.followPlan !== "none" ? "Following old route while solving" : "Solving";
   }
   if (v.solveStatus === "done") {
+    if (v.betterPlan !== "none") return "Better route waiting";
+    if (v.workerState === "improving") return v.followPlan !== "none" ? "Following first route" : "First route ready";
     return v.followPlan !== "none" ? "Following solved route" : "Route ready";
   }
   if (v.solveStatus === "error") return "Solve failed";
@@ -19,7 +23,7 @@ export function state(v) {
 
 export function group(v) {
   if (v.crashed) return "lostAnchor";
-  if (v.followPlan !== "none" && v.followPlan !== v.solvedPlan) return "staleFollow";
+  if (staleFollow(v)) return "staleFollow";
   if (v.workerState === "debouncing" || v.workerState === "running") return "busy";
   if (v.solveStatus === "error") return "error";
   if (v.solveStatus === "done") return "ready";
@@ -45,6 +49,11 @@ export function step(action, from, to) {
   }
   if (action === "FireDebounceTimer") return "solver worker starts";
   if (action === "WorkerSolved") return "worker returns a route";
+  if (action === "WorkerDraft") return "worker returns a quick first route";
+  if (action === "WorkerBetter") return "worker returns a better route";
+  if (action === "WorkerKeepsDraft") return "worker finds nothing better";
+  if (action === "ImproveTimesOut") return "improving takes too long";
+  if (action === "ShowBetter") return "the better route takes over";
   if (action === "WorkerError") return "worker reports an error";
   if (action === "SolveTimesOut") return "solving takes over 30 seconds";
   if (action === "StartFollow") return "you enter follow-along mode";

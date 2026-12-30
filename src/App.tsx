@@ -73,6 +73,8 @@ const SLOW_LOAD_MS = 20_000;
 const SOLVE_TIMEOUT_MS = 30_000;
 /** Six targets on a Rare item can take three tries to fit within the state cap. */
 const RARE_TIMEOUT_MS = 90_000;
+/** Improving only replaces a route that is already on screen, so it may take longer, but not forever. */
+const IMPROVE_TIMEOUT_MS = 180_000;
 
 type Open = 'class' | 'base' | 'P' | 'S' | 'limits' | null;
 /** Set in vite.config.ts. */
@@ -84,7 +86,14 @@ type Solved = {
   readonly targets: readonly AffixKind[];
   readonly refined: Extract<WorkerResponse, { type: 'REFINED' }> | null;
   readonly skippedWhittling: boolean;
+  /** This is a quick first route and the worker is still looking for a better one. */
+  readonly improving: boolean;
+  /** A better route that arrived while the player was following this one. */
+  readonly better: Solved | null;
 };
+/** The same change to whichever route the worker is still working on. */
+const updateLatest = (s: Solved, change: Partial<Solved>): Solved => (s.better ? { ...s, better: { ...s.better, ...change } } : { ...s, ...change });
+const NOT_REFINED: Solved['refined'] = { type: 'REFINED', own: null, fresh: null, done: true };
 /** Counts closer than this are the same to a player: the solver's own estimate can be off by a few percent. */
 const ABOUT_EQUAL = 0.05;
 type Solve = { status: 'idle' | 'busy' | 'done' } | { status: 'error'; error: ErrorDetail };
@@ -134,6 +143,8 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   const [shown, setShown] = useState<Readonly<Record<string, number>>>({});
   /** Situations visited while following along; the last one is where the player is now. */
   const [trail, setTrail] = useState<readonly string[]>([]);
+  const following = useRef(false);
+  following.current = trail.length > 0;
   const narrow = useNarrow();
   const { view, world, wire, draw, focus, reveal, hold, zoom } = useCanvas(narrow);
 
@@ -384,32 +395,42 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
         setSolved(null);
         setSolve({ status: 'error', error });
       };
+      let hasDraft = false;
       worker.onerror = () => fail({ code: 'workerCrashed' });
       worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
         clearTimeout(deadline);
-        if (e.data.type === 'RETRYING') armDeadline();
         if (e.data.type === 'ERROR') fail(e.data.error);
         if (e.data.type === 'SOLVED') {
-          setTrail([]);
-          setSolved({ map: e.data.route, targets: chosen.map((c) => c.kind), refined: null, skippedWhittling: e.data.skippedWhittling });
-          setShown({});
+          const { route: map, skippedWhittling, improving } = e.data;
+          const next: Solved = { map, targets: chosen.map((c) => c.kind), refined: null, skippedWhittling, improving, better: null };
+          if (hasDraft && following.current) {
+            // Do not take away the steps the player is in the middle of.
+            setSolved((s) => s && { ...s, improving: false, better: next });
+          } else {
+            setTrail([]);
+            setSolved(next);
+            setShown({});
+          }
           setSolve({ status: 'done' });
-          // The route is there; if sharpening its count goes wrong, the estimate simply stays.
-          worker!.onerror = () => {
+          // The route is there; if improving it or sharpening its count goes wrong, it simply stays as it is.
+          const settle = () => {
             worker?.terminate();
-            setSolved((s) => s && { ...s, refined: { type: 'REFINED', own: null, fresh: null, done: true } });
+            setSolved((s) => s && updateLatest(s, { improving: false, refined: NOT_REFINED }));
           };
+          worker!.onerror = settle;
+          hasDraft = improving;
+          if (improving) deadline = setTimeout(settle, IMPROVE_TIMEOUT_MS);
         }
+        if (e.data.type === 'DRAFT_KEPT') setSolved((s) => s && updateLatest(s, { improving: false }));
         if (e.data.type === 'REFINED') {
           const refined = e.data;
-          setSolved((s) => s && { ...s, refined });
+          setSolved((s) => s && updateLatest(s, { refined }));
           // One worker solves one plan. Left running, it would keep the whole graph in memory.
           if (refined.done) worker?.terminate();
         }
       };
       const timeout = rareSpec ? RARE_TIMEOUT_MS : SOLVE_TIMEOUT_MS;
-      const armDeadline = () => { deadline = setTimeout(() => fail({ code: 'solveTimedOut', seconds: timeout / 1000 }), timeout); };
-      armDeadline();
+      deadline = setTimeout(() => fail({ code: 'solveTimedOut', seconds: timeout / 1000 }), timeout);
       const goal: CraftingGoal = {
         id: 'custom',
         title: base.name,
@@ -451,6 +472,18 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     reveal(document.querySelector('.choices .panel'), true);
   }, [focus, reveal, narrow]);
 
+  const better = solved?.better ?? null;
+  const showBetter = useCallback(() => {
+    setTrail([]);
+    setShown({});
+    setSolved((s) => s?.better ?? s);
+  }, []);
+  // Once the player stops following the first route, nothing holds the better one back.
+  useEffect(() => {
+    if (better && trail.length === 0) showBetter();
+  }, [better, trail.length, showBetter]);
+
+  const whittling = nameOf(CURRENCY_TOGGLE_BY_ID.get('omen_whittling')!);
   const active = trail[trail.length - 1] ?? null;
   const goTo = (id: string, from?: string) => setTrail((t) => (t.length === 0 && from ? [from, id] : [...t, id]));
   useEffect(() => {
@@ -1155,10 +1188,12 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                 </p>
                 {solve.status === 'done' && route && (
                   <>
-                    {solved?.skippedWhittling && <p>{m.skippedOmen(nameOf(CURRENCY_TOGGLE_BY_ID.get('omen_whittling')!))}</p>}
+                    {solved?.improving
+                      ? <p>{m.improving(solved.skippedWhittling ? whittling : null)}</p>
+                      : solved?.skippedWhittling && !better && <p>{m.skippedOmen(whittling)}</p>}
                     {rareIsClose(route) && !route.rare!.discardFirst && <p>{m.aboutEqual}</p>}
                     <p className="refined" role="status">
-                      {!solved?.refined?.done && m.refining}
+                      {!solved?.refined?.done && !solved?.improving && !better && m.refining}
                       {solved?.refined?.done && refinedOwn &&
                         m.refined(m.numberFormat.format(refinedOwn.trials), (100 * Math.max(0.0005, refinedOwn.error)).toFixed(refinedOwn.error > 0.001 ? 1 : 2))}
                     </p>
@@ -1221,6 +1256,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
             <span role="status">{m.usesDone(trail.length - 1)}</span>
             <button onClick={() => setTrail(trail.slice(0, -1))}>{m.stepBack}</button>
             <button onClick={() => setTrail([])}>{m.stopFollowing}</button>
+            {better && <button className="go" onClick={showBetter}>{m.showBetter(times(better.refined?.own?.steps ?? better.map.expectedSteps, m))}</button>}
           </>
         ) : (
           <>

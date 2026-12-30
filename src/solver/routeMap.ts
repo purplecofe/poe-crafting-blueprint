@@ -670,6 +670,10 @@ class MinHeap {
   }
 }
 
+/** Elimination moves from maps to plain arrays once at most this many states are left and this share of moves exists. */
+const MAX_CORE = 3000;
+const CORE_FILL = 0.1;
+
 /**
  * Expected visits (and visit-weighted total time) of each state within one base, under the policy:
  * v = e0 + Pᵀv and w = Pᵀ(v + w), with the goal and discarded bases absorbing.
@@ -713,7 +717,18 @@ function occupancyFrom(graph: MdpGraph, sol: SolverSolution, rootId: number) {
   for (let j = 0; j < n; j++) enqueue(j);
   const done = new Uint8Array(n);
   const plan: { k: number; out: number; from: [number, number][]; to: [number, number][] }[] = [];
+  /** What is left once nearly every state leads to every other, in elimination order from the end. */
+  let core: number[] = [];
   while (plan.length < n) {
+    const left = n - plan.length;
+    // Counting the moves takes a while, so look only now and then.
+    if (left <= MAX_CORE && left % 64 === 0) {
+      const rest = order.map((_, j) => j).filter((j) => !done[j]);
+      if (rest.reduce((sum, j) => sum + succ[j].size, 0) > CORE_FILL * left * left) {
+        core = rest;
+        break;
+      }
+    }
     const entry = queue.pop()!;
     const k = entry % n;
     if (done[k] || entry !== costOf(k) * n + k) continue;
@@ -738,10 +753,43 @@ function occupancyFrom(graph: MdpGraph, sol: SolverSolution, rootId: number) {
     for (const [m] of to) enqueue(m);
   }
 
+  // The same elimination on arrays. `moves[i][k]` with i < k keeps the chance of going from i to k when k was removed.
+  const coreAt = new Map(core.map((j, i) => [j, i]));
+  const moves = core.map((j) => {
+    const row = new Float64Array(core.length);
+    for (const [m, p] of succ[j]) if (m !== j) row[coreAt.get(m)!] = p;
+    return row;
+  });
+  const coreExit = Float64Array.from(core, (j) => exit[j]);
+  const coreOut = new Float64Array(core.length);
+  for (let k = core.length - 1; k >= 0; k--) {
+    const last = moves[k];
+    let out = coreExit[k];
+    for (let j = 0; j < k; j++) out += last[j];
+    coreOut[k] = out;
+    for (let i = 0; i < k; i++) {
+      const row = moves[i];
+      const share = row[k] / out;
+      if (share === 0) continue;
+      coreExit[i] += share * coreExit[k];
+      for (let j = 0; j < k; j++) row[j] += share * last[j];
+      row[i] = 0;
+    }
+  }
+
   const solve = (b: Float64Array) => {
     const rhs = b.slice();
     for (const { k, out, to } of plan) for (const [m, p] of to) rhs[m] += (rhs[k] * p) / out;
     const x = new Float64Array(n);
+    for (let k = core.length - 1; k >= 0; k--) {
+      const share = rhs[core[k]] / coreOut[k];
+      for (let j = 0; j < k; j++) rhs[core[j]] += share * moves[k][j];
+    }
+    for (let k = 0; k < core.length; k++) {
+      let sum = rhs[core[k]];
+      for (let i = 0; i < k; i++) sum += x[core[i]] * moves[i][k];
+      x[core[k]] = sum / coreOut[k];
+    }
     for (let q = plan.length - 1; q >= 0; q--) {
       const { k, out, from } = plan[q];
       x[k] = from.reduce((a, [i, p]) => a + x[i] * p, rhs[k]) / out;

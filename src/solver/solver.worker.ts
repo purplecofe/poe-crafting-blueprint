@@ -4,9 +4,9 @@ import { resolveWeaponPool } from '../data/loader';
 import { AppError, errorDetail, type ErrorDetail } from '../errors';
 import type { CraftingGoal, SpawnWeightOverlay, WeaponDataset } from '../data/types';
 import type { ResolvedGoalContext } from '../rules/transitionEngine';
-import { fitGraph } from './fitGraph';
-import { solveMdp, type SolverSolution } from './howardSolver';
+import type { SolverSolution } from './howardSolver';
 import type { MdpGraph } from './mdpGraph';
+import { solveStaged, type SolvedGoal } from './stagedSolve';
 import { runConcreteMonteCarlo, type MonteCarloReport } from './monteCarlo';
 import { refineSteps, type RefinedCount } from './refine';
 import { extractRouteMap, type RouteMap } from './routeMap';
@@ -26,11 +26,14 @@ export type WorkerRequest =
     };
 
 export type WorkerResponse =
-  /** The goal turned out too big and a smaller version of it is being solved, which deserves the full time again. */
-  | { type: 'RETRYING' }
-  /** `skippedWhittling`: the goal only fitted without Omen of Whittling, so the route never uses it. */
-  | { type: 'SOLVED'; model: PolicyGraphModel; route: RouteMap; skippedWhittling: boolean }
-  /** Follows `SOLVED`: the same counts measured on concrete items. Null while unknown, or when there is no such count. */
+  /**
+   * `skippedWhittling`: the route never uses Omen of Whittling, although the player allows it.
+   * `improving`: a quick first answer. Another `SOLVED` or `DRAFT_KEPT` follows.
+   */
+  | { type: 'SOLVED'; model: PolicyGraphModel; route: RouteMap; skippedWhittling: boolean; improving: boolean }
+  /** There is no better route than the first one within our limits. */
+  | { type: 'DRAFT_KEPT' }
+  /** Follows the last `SOLVED`: the same counts measured on concrete items. Null while unknown, or when there is no such count. */
   | { type: 'REFINED'; own: RefinedCount | null; fresh: RefinedCount | null; done: boolean }
   | { type: 'MC_PROGRESS'; done: number; total: number }
   | { type: 'MC_RESULT'; report: MonteCarloReport }
@@ -57,6 +60,12 @@ function refine(graph: MdpGraph, sol: SolverSolution, route: RouteMap) {
   if (hasFresh) post(own, refineSteps(graph, sol, { fresh: true, budgetMs: REFINE_BUDGET_MS / 2 }), true);
 }
 
+function keepDraft(route: RouteMap): RouteMap {
+  const response: WorkerResponse = { type: 'DRAFT_KEPT' };
+  self.postMessage(response);
+  return route;
+}
+
 let lastCtx: ResolvedGoalContext | null = null;
 let lastGraph: MdpGraph | null = null;
 let lastSol: SolverSolution | null = null;
@@ -66,28 +75,38 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
   try {
     if (msg.type === 'SOLVE') {
       const pool = resolveWeaponPool(msg.dataset, msg.goal.baseId, msg.goal.ilvl, msg.overlay, msg.goal.runes);
-      const { graph, skippedWhittling } = fitGraph(pool, msg.goal, {
-        onSkipWhittling: () => {
-          const response: WorkerResponse = { type: 'RETRYING' };
-          self.postMessage(response);
-        },
-      });
-      if (!graph.isGoal.includes(1)) {
-        throw new AppError({ code: graph.ctx.rareStart && !graph.ctx.canRestart ? 'noSafeRoute' : 'unreachable' });
-      }
-      const sol = solveMdp(graph, { restartPenalty: msg.goal.restartPenalty });
-      // The low-weight-first baseline costs another linear solve and the UI never shows it.
-      const model = extractPolicyGraph(graph, sol, null);
-
-      lastCtx = graph.ctx;
-      lastGraph = graph;
-      lastSol = sol;
-
-      const route = extractRouteMap(graph, sol);
-      const response: WorkerResponse = { type: 'SOLVED', model, route, skippedWhittling };
-      self.postMessage(response);
+      let draft: SolvedGoal | null = null;
+      let draftRoute: RouteMap | null = null;
+      const show = ({ graph, sol, skippedWhittling }: SolvedGoal, improving: boolean): RouteMap => {
+        const route = extractRouteMap(graph, sol);
+        // The low-weight-first baseline costs another linear solve and the UI never shows it.
+        const model = extractPolicyGraph(graph, sol, null);
+        const response: WorkerResponse = { type: 'SOLVED', model, route, skippedWhittling, improving };
+        self.postMessage(response);
+        return route;
+      };
+      let solved: SolvedGoal;
+      let route: RouteMap;
       try {
-        refine(graph, sol, route);
+        solved = solveStaged(pool, msg.goal, {
+          onDraft: (d) => {
+            draftRoute = show(d, true);
+            draft = d;
+          },
+        });
+        route = solved === draft ? keepDraft(draftRoute!) : show(solved, false);
+      } catch (err) {
+        // A route is on screen already, so failing to improve it is no error.
+        if (!draft || !draftRoute) throw err;
+        solved = draft;
+        route = keepDraft(draftRoute);
+      }
+
+      lastCtx = solved.graph.ctx;
+      lastGraph = solved.graph;
+      lastSol = solved.sol;
+      try {
+        refine(solved.graph, solved.sol, route);
       } catch {
         // The route on screen stands on its own; only the sharper number is missing.
         const failed: WorkerResponse = { type: 'REFINED', own: null, fresh: null, done: true };
