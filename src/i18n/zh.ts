@@ -327,9 +327,11 @@ export const zh = {
   },
   aboutEqual: '兩種手數差不多，留不留都可以。',
   aboutEqualCost: '把時間算進去，兩種差不多，留不留都可以。',
+  /** `omen` is null when only what is known about the player's own junk was simplified. */
+  improving: (omen: string | null) => `這是先算出來的簡化版${omen ? `，還沒考慮${omen}` : ''}。正在算更準的版本，算好會自動更新；跟著做的時候不會換掉。`,
   /** The goal only fitted without this omen. */
-  skippedOmen: (omen: string) => `這個組合太大，做法沒有考慮${omen}，手數可能比用上它多一點。`,
-  skippedOmenCost: (omen: string) => `這個組合太大，做法沒有考慮${omen}，成本可能比用上它高一點。`,
+  skippedOmen: (omen: string) => `這個組合太大，做法沒有考慮${omen}。用上它可能更省，有些組合會差很多。`,
+  skippedOmenCost: (omen: string) => `這個組合太大，做法沒有考慮${omen}。用上它成本可能更低，有些組合會差很多。`,
   refining: '正在用模擬校正手數…',
   refiningCost: '正在用模擬校正成本…',
   refined: (trials: string, percent: string) =>
@@ -532,6 +534,8 @@ export const zh = {
   usesDone: (n: number) => `已做 ${n} 手`,
   stepBack: '上一步',
   stopFollowing: '結束跟做',
+  showBetter: (uses: string) => `改看更準的做法（平均 ${uses} 手）`,
+  showBetterCost: (cost: string) => `改看更準的做法（平均 ${cost}）`,
   toChoices: '選裝備',
   fitAll: '看全圖',
   zoomOut: '縮小',
@@ -720,7 +724,7 @@ export const zh = {
         },
         manyTargets: {
           what: '目標很多的裝備',
-          why: '全部在你的瀏覽器裡算，組合太大時會先不考慮削切之兆，還是超過 15 萬種裝備狀態就會停下來。',
+          why: '全部在你的瀏覽器裡算，組合很大時會先給不考慮削切之兆的簡化版，再算更準的。連簡化版都超過 15 萬種裝備狀態，或 30 秒內算不出來，就會停下來。',
           instead: '拿掉一兩條目標再試。',
         },
       },

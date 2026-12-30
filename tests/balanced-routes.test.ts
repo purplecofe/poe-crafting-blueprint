@@ -8,7 +8,7 @@ import { resolveGoalContext } from '../src/rules/transitionEngine';
 import { buildMdpGraph } from '../src/solver/mdpGraph';
 import { runConcreteMonteCarlo } from '../src/solver/monteCarlo';
 import { refineSteps } from '../src/solver/refine';
-import { solveRoute } from '../src/solver/solveRoute';
+import { routeOf, solvePolicy } from '../src/solver/solveRoute';
 import { dataset, SHIFTED_LIMIT_GOALS, TEST_GOALS, TIMELOST_RUBY, TIMELOST_RUBY_TARGETS, type GoalFixture } from './fixtures';
 
 /*
@@ -31,7 +31,8 @@ function solveWith(fixture: GoalFixture, costModel?: CostModel) {
   const full = { ...fixture, enabledMechanisms: ALL_MECHANISMS_ENABLED, restartPenalty: 0, ...(costModel ? { costModel } : {}) };
   const pool = resolveWeaponPool(dataset, full.baseId, full.ilvl, DEFAULT_COMMUNITY_OVERLAY);
   const graph = buildMdpGraph(resolveGoalContext(pool, full));
-  const { sol, route } = solveRoute(graph);
+  const sol = solvePolicy(graph);
+  const route = routeOf(graph, sol);
   expect(sol.converged, fixture.id).toBe(true);
   return { graph, sol, route, hours: hoursOf(route.expectedSteps, route.bases) };
 }

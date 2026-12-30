@@ -293,7 +293,8 @@ function solveLinear(
   b: Float64Array,
   x: Float64Array,
   rowScale: Float64Array,
-  tol: number
+  tol: number,
+  rounds: number
 ): { iters: number; converged: boolean } {
   const { n } = sys;
   const r = new Float64Array(n);
@@ -308,7 +309,7 @@ function solveLinear(
       worst = Math.max(worst, Math.abs(r[i]) / (rowScale[i] || 1));
     }
     if (worst <= tol) return { iters, converged: true };
-    if (round === KRYLOV_ROUNDS) return { iters, converged: false };
+    if (round === rounds) return { iters, converged: false };
 
     const norm = Math.sqrt(dot(r, r));
     const first = (basis[0] ??= new Float64Array(n));
@@ -371,6 +372,7 @@ interface PolicyValue {
 /**
  * Follow `policy` and work out what it costs. `tol` is how far, in actions, any state's value may be from what its
  * action leads to; that bounds the relative error of `objective`. `start` is a nearby solution to begin from.
+ * `rounds` limits the work, and with it how close the answer gets.
  */
 function evalPolicy(
   graph: MdpGraph,
@@ -378,7 +380,8 @@ function evalPolicy(
   costs: readonly Float64Array[],
   restartPenaltyNorm: number,
   tol: number,
-  start?: PolicyValue
+  start?: PolicyValue,
+  rounds = KRYLOV_ROUNDS
 ): PolicyValue {
   breakClosedPolicyCycles(graph, policy);
   const sys = compilePolicySystem(graph, policy, costs);
@@ -388,7 +391,7 @@ function evalPolicy(
     const out = new Float64Array(n);
     // Goals and restarts keep their exact value, which no longer changes.
     for (let s = 0; s < n; s++) x[rowOf[s]] = from && sys.steps[rowOf[s]] > 0 ? from[s] : b[rowOf[s]];
-    const { iters: used, converged: ok } = solveLinear(sys, b, x, rowScale, eachRow);
+    const { iters: used, converged: ok } = solveLinear(sys, b, x, rowScale, eachRow, rounds);
     iters += used;
     converged &&= ok;
     for (let s = 0; s < n; s++) out[s] = x[rowOf[s]];
@@ -549,6 +552,9 @@ export function actionQValue(
  * (keeping GMRES's stopping check aligned with relative residuals). Let `r = max_s max(0, V[s] - restartVal)`
  * charged onto every exit from state 0. Then `eps = max((move * V[s] - nextV + charge) / c - 1)` gives a
  * dimensionless lower bound `V(start) / (1 + eps)` that degenerates identically to Steps Mode when all costs = 1.
+ *
+ * `warmPolicy` and `guess` (a rough cost from every state, say from a simpler version of the goal, in the units of
+ * `costOf`) only decide where the search starts, so the proof does not depend on them.
  */
 export function solveMdp(
   graph: MdpGraph,
@@ -558,6 +564,7 @@ export function solveMdp(
     moneyOf,
     mode = 'steps',
     warmPolicy,
+    guess,
   }: {
     restartPenalty?: number;
     /** What to minimize; one per action when omitted. */
@@ -566,6 +573,7 @@ export function solveMdp(
     moneyOf?: ActionCostFn;
     mode?: OptimizeMode;
     warmPolicy?: Int32Array;
+    guess?: Float64Array;
   } = {}
 ): SolverSolution {
   const t0 = performance.now();
@@ -597,12 +605,18 @@ export function solveMdp(
   const restartPenaltyNorm = restartPenalty / cScale;
   const maxNormCost = isUnit ? 1 : maxCost / cScale;
 
-  const forcedRestart = computeForcedRestart(graph);
-  const policy = warmPolicy && warmPolicy.length === n ? Int32Array.from(warmPolicy) : new Int32Array(n);
-  let totalMatVecs =
-    warmPolicy && warmPolicy.length === n
-      ? (breakClosedPolicyCycles(graph, policy), 0)
-      : warmInitPolicy(graph, costs, forcedRestart, restartPenaltyNorm, maxNormCost, isUnit, policy);
+  const policy = new Int32Array(n);
+  let totalMatVecs = 0;
+  const warm = warmPolicy?.length === n;
+  if (warm) {
+    policy.set(warmPolicy);
+    breakClosedPolicyCycles(graph, policy);
+  } else if (guess) {
+    graph.actionsByState.forEach((list, s) => { policy[s] = graph.isGoal[s] ? -1 : restartIndex(list); });
+    improvePolicy(graph, costs, guess.map((v) => v / cScale), restartPenaltyNorm, minZeroNorm, isUnit, policy);
+  } else {
+    totalMatVecs = warmInitPolicy(graph, costs, computeForcedRestart(graph), restartPenaltyNorm, maxNormCost, isUnit, policy);
+  }
 
   const V = new Float64Array(n);
   let value: PolicyValue | undefined;
@@ -615,7 +629,9 @@ export function solveMdp(
 
   while (outerIters < MAX_POLICY_ITERS) {
     outerIters++;
-    value = evalPolicy(graph, policy, costs, restartPenaltyNorm, EVAL_TOL, value);
+    // The very first policy can be so poor that its exact cost takes longer than all later rounds together.
+    const rounds = outerIters === 1 && !warm && !guess ? 1 : KRYLOV_ROUNDS;
+    value = evalPolicy(graph, policy, costs, restartPenaltyNorm, EVAL_TOL, value, rounds);
     totalMatVecs += value.iters;
     for (let s = 0; s < n; s++) {
       V[s] = graph.isGoal[s] ? 0 : value.steps[s] + (1 - value.win[s]) * (value.objective + restartPenaltyNorm);
@@ -638,7 +654,7 @@ export function solveMdp(
             : Math.max(gap, lower[i] > 0 ? best.V[starts[i]] / lower[i] - 1 : Infinity);
       }
     }
-    if (gap <= MAX_GAP || changed === 0) break;
+    if ((gap <= MAX_GAP || changed === 0) && (value.converged || outerIters > 1)) break;
   }
 
   const chosen = best!;
@@ -718,7 +734,8 @@ function improvePolicy(
     const rowCosts = costs[s];
     let bestIdx = policy[s];
     let bestSaved = -Infinity;
-    let ownSaved = 0;
+    // Without a restart to start from, a guess leaves the state with no action yet, so any is a gain.
+    let ownSaved = policy[s] < 0 ? -Infinity : 0;
     for (let i = 0; i < count; i++) {
       const a = first + i;
       let perAction: number;
@@ -742,7 +759,7 @@ function improvePolicy(
         bestIdx = i;
       }
     }
-    const thresh = isUnit
+    const thresh = isUnit || policy[s] < 0
       ? MIN_GAIN
       : isRestart[first + bestIdx]
       ? MIN_GAIN * minZeroNorm

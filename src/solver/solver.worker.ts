@@ -4,13 +4,13 @@ import { resolveWeaponPool } from '../data/loader';
 import { AppError, errorDetail, type ErrorDetail } from '../errors';
 import type { CraftingGoal, ResolvedWeaponPool, SpawnWeightOverlay, WeaponDataset } from '../data/types';
 import { resolveGoalContext, type ResolvedGoalContext } from '../rules/transitionEngine';
-import { fitGraph, type FittedGraph } from './fitGraph';
 import type { SolverSolution } from './howardSolver';
 import type { MdpGraph } from './mdpGraph';
+import { solveStaged, type SolvedGoal } from './stagedSolve';
 import { runConcreteMonteCarlo, type MonteCarloReport } from './monteCarlo';
 import { refineSteps, type RefinedCount } from './refine';
 import type { RouteMap } from './routeMap';
-import { solveRoute } from './solveRoute';
+import { routeOf, solvePolicy } from './solveRoute';
 import { extractPolicyGraph, type PolicyGraphModel } from './policyGraphExtractor';
 
 export type WorkerRequest =
@@ -31,11 +31,14 @@ export type WorkerRequest =
     };
 
 export type WorkerResponse =
-  /** The goal turned out too big and a smaller version of it is being solved, which deserves the full time again. */
-  | { type: 'RETRYING' }
-  /** `skippedWhittling`: the goal only fitted without Omen of Whittling, so the route never uses it. */
-  | { type: 'SOLVED'; model: PolicyGraphModel; route: RouteMap; skippedWhittling: boolean }
-  /** Follows `SOLVED`: the same counts measured on concrete items. Null while unknown, or when there is no such count. */
+  /**
+   * `skippedWhittling`: the route never uses Omen of Whittling, although the player allows it.
+   * `improving`: a quick first answer. Another `SOLVED` or `DRAFT_KEPT` follows.
+   */
+  | { type: 'SOLVED'; model: PolicyGraphModel; route: RouteMap; skippedWhittling: boolean; improving: boolean }
+  /** There is no better route than the first one within our limits. */
+  | { type: 'DRAFT_KEPT' }
+  /** Follows the last `SOLVED`: the same counts measured on concrete items. Null while unknown, or when there is no such count. */
   | { type: 'REFINED'; own: RefinedCount | null; fresh: RefinedCount | null; done: boolean }
   | { type: 'MC_PROGRESS'; done: number; total: number }
   | { type: 'MC_RESULT'; report: MonteCarloReport }
@@ -62,12 +65,15 @@ function refine(graph: MdpGraph, sol: SolverSolution, route: RouteMap) {
   if (hasFresh) post(own, refineSteps(graph, sol, { fresh: true, budgetMs: REFINE_BUDGET_MS / 2 }), true);
 }
 
+function keepDraft(route: RouteMap): RouteMap {
+  const response: WorkerResponse = { type: 'DRAFT_KEPT' };
+  self.postMessage(response);
+  return route;
+}
+
 let lastDataset: WeaponDataset | null = null;
 let lastOverlay: SpawnWeightOverlay | null = null;
-let lastCtx: ResolvedGoalContext | null = null;
-let lastGraph: MdpGraph | null = null;
-let lastSol: SolverSolution | null = null;
-let lastSkippedWhittling = false;
+let last: SolvedGoal | null = null;
 
 function essencesMatch(a: ResolvedGoalContext, b: ResolvedGoalContext): boolean {
   if (a.targets.length !== b.targets.length) return false;
@@ -84,29 +90,45 @@ function essencesMatch(a: ResolvedGoalContext, b: ResolvedGoalContext): boolean 
   return true;
 }
 
-/** `fitGraph`, telling the page when it starts over with a smaller graph. */
-const fitAndTell = (pool: ResolvedWeaponPool, goal: CraftingGoal) =>
-  fitGraph(pool, goal, {
-    onSkipWhittling: () => {
-      const response: WorkerResponse = { type: 'RETRYING' };
-      self.postMessage(response);
-    },
-  });
-
-function solveAndPost({ graph, skippedWhittling }: FittedGraph, warmPolicy?: Int32Array) {
-  const { sol, route } = solveRoute(graph, warmPolicy);
+/** Post the route of `solved` as the worker's answer, or as a first one that will be improved. */
+function show({ graph, sol, skippedWhittling }: SolvedGoal, improving: boolean): RouteMap {
+  const route = routeOf(graph, sol);
+  // The low-weight-first baseline costs another linear solve and the UI never shows it.
   const model = extractPolicyGraph(graph, sol, null);
-
-  lastCtx = graph.ctx;
-  lastGraph = graph;
-  lastSol = sol;
-  lastSkippedWhittling = skippedWhittling;
-
-  const response: WorkerResponse = { type: 'SOLVED', model, route, skippedWhittling };
+  const response: WorkerResponse = { type: 'SOLVED', model, route, skippedWhittling, improving };
   self.postMessage(response);
+  return route;
+}
+
+function solveFresh(pool: ResolvedWeaponPool, goal: CraftingGoal) {
+  let draft: SolvedGoal | null = null;
+  let draftRoute: RouteMap | null = null;
+  let solved: SolvedGoal;
+  let route: RouteMap;
   try {
-    refine(graph, sol, route);
+    solved = solveStaged(pool, goal, {
+      onDraft: (d) => {
+        draftRoute = show(d, true);
+        draft = d;
+      },
+    });
+    route = solved === draft ? keepDraft(draftRoute!) : show(solved, false);
+  } catch (err) {
+    // A route is on screen already, so failing to improve it is no error.
+    if (!draft || !draftRoute) throw err;
+    solved = draft;
+    route = keepDraft(draftRoute);
+  }
+  finish(solved, route);
+}
+
+/** Remember the answer for `RESOLVE` and `RUN_MC`, then sharpen its count. */
+function finish(solved: SolvedGoal, route: RouteMap) {
+  last = solved;
+  try {
+    refine(solved.graph, solved.sol, route);
   } catch {
+    // The route on screen stands on its own; only the sharper number is missing.
     const failed: WorkerResponse = { type: 'REFINED', own: null, fresh: null, done: true };
     self.postMessage(failed);
   }
@@ -118,44 +140,30 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
     if (msg.type === 'SOLVE') {
       lastDataset = msg.dataset;
       lastOverlay = msg.overlay;
-      const pool = resolveWeaponPool(msg.dataset, msg.goal.baseId, msg.goal.ilvl, msg.overlay, msg.goal.runes);
-      const fitted = fitAndTell(pool, msg.goal);
-      const { graph } = fitted;
-      if (!graph.isGoal.includes(1)) {
-        throw new AppError({ code: graph.ctx.rareStart && !graph.ctx.canRestart ? 'noSafeRoute' : 'unreachable' });
-      }
-      solveAndPost(fitted);
+      solveFresh(resolveWeaponPool(msg.dataset, msg.goal.baseId, msg.goal.ilvl, msg.overlay, msg.goal.runes), msg.goal);
       return;
     }
 
     if (msg.type === 'RESOLVE') {
-      if (!lastDataset || !lastOverlay || !lastGraph || !lastSol || !lastCtx) {
-        throw new AppError({ code: 'notSolvedYet' });
-      }
+      if (!lastDataset || !lastOverlay || !last) throw new AppError({ code: 'notSolvedYet' });
       const pool = resolveWeaponPool(lastDataset, msg.goal.baseId, msg.goal.ilvl, lastOverlay, msg.goal.runes);
-      const nextCtx = resolveGoalContext(pool, msg.goal, lastCtx.forgetAfter);
-      // If a price edit changed which essence satisfies a target, rebuild the graph cleanly.
-      const reused = essencesMatch(lastCtx, nextCtx);
-      const fitted: FittedGraph = reused
-        ? { graph: { ...lastGraph, ctx: { ...lastCtx, goal: msg.goal } }, skippedWhittling: lastSkippedWhittling }
-        : fitAndTell(pool, msg.goal);
-      const { graph } = fitted;
-      if (!graph.isGoal.includes(1)) {
-        throw new AppError({ code: graph.ctx.rareStart && !graph.ctx.canRestart ? 'noSafeRoute' : 'unreachable' });
-      }
-      solveAndPost(fitted, reused ? lastSol.policy : undefined);
+      const { ctx } = last.graph;
+      // If a price edit changed which essence satisfies a target, start over with a new graph.
+      if (!essencesMatch(ctx, resolveGoalContext(pool, msg.goal, ctx.forgetAfter))) return solveFresh(pool, msg.goal);
+      const graph: MdpGraph = { ...last.graph, ctx: { ...ctx, goal: msg.goal } };
+      const solved = { graph, sol: solvePolicy(graph, { warmPolicy: last.sol.policy }), skippedWhittling: last.skippedWhittling };
+      finish(solved, show(solved, false));
       return;
     }
 
     if (msg.type === 'RUN_MC') {
-      if (!lastCtx || !lastGraph || !lastSol) {
-        throw new AppError({ code: 'notSolvedYet' });
-      }
+      if (!last) throw new AppError({ code: 'notSolvedYet' });
+      const { graph, sol } = last;
       const report = runConcreteMonteCarlo(
-        lastCtx,
-        lastGraph,
-        lastSol.policyNames,
-        lastSol.stepV[lastGraph.startId],
+        graph.ctx,
+        graph,
+        sol.policyNames,
+        sol.stepV[graph.startId],
         {
           trials: msg.trials,
           seed: msg.seed,

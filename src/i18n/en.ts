@@ -295,8 +295,10 @@ export const en: Messages = {
   },
   aboutEqual: 'Both take about the same number of uses, so keeping it is up to you.',
   aboutEqualCost: 'Counting time, both cost about the same, so keeping it is up to you.',
-  skippedOmen: (omen) => `This goal is too big to plan around ${omen}, so the route may take slightly more uses than one with it.`,
-  skippedOmenCost: (omen) => `This goal is too big to plan around ${omen}, so the route may cost slightly more than one with it.`,
+  improving: (omen) =>
+    `This is a quick first route${omen ? ` that leaves out ${omen}` : ''}. A more exact one is being worked out and will replace it, but not while you follow along.`,
+  skippedOmen: (omen) => `This goal is too big to plan around ${omen}. A route with it may take fewer uses, for some goals far fewer.`,
+  skippedOmenCost: (omen) => `This goal is too big to plan around ${omen}. A route with it may cost less, for some goals far less.`,
   refining: 'Sharpening the count with a simulation…',
   refiningCost: 'Sharpening the cost with a simulation…',
   refined: (trials, percent) =>
@@ -501,6 +503,8 @@ export const en: Messages = {
   usesDone: (n) => `${count(n, 'use')} done`,
   stepBack: 'Back',
   stopFollowing: 'Stop following',
+  showBetter: (uses) => `Use the better route (${uses} uses)`,
+  showBetterCost: (cost) => `Use the better route (${cost})`,
   toChoices: 'Choices',
   fitAll: 'Fit all',
   zoomOut: 'Zoom out',
@@ -687,7 +691,7 @@ export const en: Messages = {
         },
         manyTargets: {
           what: 'Items with many targets',
-          why: 'Everything runs in your browser. A goal that is too big is first planned without Omen of Whittling; if it still needs more than 150,000 item states, solving stops.',
+          why: 'Everything runs in your browser. A very big goal gets a quick route without Omen of Whittling first, then a more exact one. If even the quick one needs more than 150,000 item states or 30 seconds, solving stops.',
           instead: 'Remove one or two targets and try again.',
         },
       },
