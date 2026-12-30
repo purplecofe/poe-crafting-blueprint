@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { isRareOnlyBase, maxRuneSocketsOfClass } from './data/baseRules';
 import { isoDateOf, parseWeaponDataset } from './data/loader';
-import { costModelFor, DEFAULT_BASE_PRICE, DIVINE_PER_HOUR, hoursOf, isBasePrice, objectiveOf, PLAN_MODES, type PlanMode } from './data/effort';
+import { costModelFor, DEFAULT_BASE_PRICE, DIVINE_PER_HOUR, isBasePrice, objectiveOf, PLAN_MODES, type PlanMode } from './data/effort';
 import { formatPrice, fromExalted, toExalted, toExaltedPriceBook } from './data/prices';
 import {
   BLOODVIALS,
@@ -1536,16 +1536,10 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                   })}
                 </div>
                 {route.mode === 'cost' && (
-                  <>
-                    <p className="shop-total">
-                      <span>{m.shoppingTotal}</span>
-                      <b>{formatEx(ownSteps(route))}</b>
-                    </p>
-                    <p className="shop-total">
-                      <span>{m.estimatedTime}</span>
-                      <b>{m.duration(hoursOf(route.expectedSteps, route.bases))}</b>
-                    </p>
-                  </>
+                  <p className="shop-total">
+                    <span>{m.shoppingTotal}</span>
+                    <b>{formatEx(ownSteps(route))}</b>
+                  </p>
                 )}
                 <small>{route.mode === 'cost' ? m.costDisclaimer(priceSnapshot?.league ?? '') : m.disclaimer}</small>
               </div>
