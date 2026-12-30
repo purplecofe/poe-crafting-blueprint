@@ -1,4 +1,6 @@
+import fs from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
+import { costModelFor } from '../src/data/effort';
 import { resolveWeaponPool } from '../src/data/loader';
 import { ALL_MECHANISMS_ENABLED, type CraftingGoal } from '../src/data/types';
 import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
@@ -8,6 +10,7 @@ import { solveMdp } from '../src/solver/howardSolver';
 import { buildMdpGraph } from '../src/solver/mdpGraph';
 import { runConcreteMonteCarlo } from '../src/solver/monteCarlo';
 import { extractRouteMap } from '../src/solver/routeMap';
+import { solvePolicy } from '../src/solver/solveRoute';
 import { solveStaged } from '../src/solver/stagedSolve';
 import { dataset } from './fixtures';
 
@@ -128,6 +131,32 @@ describe('Goals too big to solve exactly', () => {
     expect(onDraft).toHaveBeenCalledExactlyOnceWith(tight);
     const slow = solveStaged(pool, goal, { draftAfterMs: 0 });
     expect(slow).toMatchObject({ skippedWhittling: false, graph: { numStates: sizes[0] }, sol: { converged: true } });
+  });
+
+  it('are improved for the same price that the first route was chosen for', () => {
+    const snapshot = JSON.parse(fs.readFileSync('bench/cost-balance/prices.json', 'utf8'));
+    const goal: CraftingGoal = { ...ROOMY, costModel: costModelFor('balanced', snapshot, 1) };
+    const onDraft = vi.fn();
+    const solved = solveStaged(pool, goal, { draftAfterMs: 0, onDraft });
+    const draft = onDraft.mock.calls[0][0];
+    const direct = solvePolicy(build(goal));
+    for (const { sol } of [solved, draft]) expect(sol).toMatchObject({ mode: 'cost', converged: true });
+    expect(solved.sol.V[0] / direct.V[0]).toBeCloseTo(1, 2);
+    expect(solved.sol.V[0]).toBeLessThanOrEqual(draft.sol.V[0] * 1.001);
+  });
+
+  it.each(['steps', 'balanced'] as const)('are improved when the item cannot be replaced (%s)', (mode) => {
+    const snapshot = JSON.parse(fs.readFileSync('bench/cost-balance/prices.json', 'utf8'));
+    const goal: CraftingGoal = {
+      ...ROOMY, baseId: 'Metadata/Items/Rings/FourRingB1',
+      targets: [target('IncreasedLife', 'P', 40), target('FireResistance', 'S', 40), target('ColdResistance', 'S', 40)],
+      rareStart: { modIds: ['IncreasedLife7', 'Dexterity1', 'Strength1'] },
+      ...(mode === 'balanced' ? { costModel: costModelFor(mode, snapshot, 1) } : {}),
+    };
+    const solved = solveStaged(poolOf(goal), goal, { draftAfterMs: 0 });
+    expect(solved.graph.ctx.canRestart).toBe(false);
+    expect(solved).toMatchObject({ skippedWhittling: false, sol: { converged: true } });
+    expect(solved.sol.V[solved.graph.startId] / solvePolicy(solved.graph).V[solved.graph.startId]).toBeCloseTo(1, 2);
   });
 
   it('still fail when nothing is left to drop', () => {

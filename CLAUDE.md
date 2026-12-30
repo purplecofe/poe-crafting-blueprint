@@ -2,7 +2,10 @@
 
 React 19 + Vite app; everything but short links runs in the browser. The player picks a Path of Exile 2 weapon base, item level, target affixes and allowed methods; a web worker solves the crafting process as an MDP and the UI draws the optimal policy as a mind map (steps, odds, shopping list).
 
-The objective is the expected number of **actions** (currency uses), not market cost. There is no price data.
+The player picks what a route minimizes (`PlanMode` in `data/effort.ts`):
+
+- `steps`: the expected number of **actions** (currency uses). It needs no prices.
+- `thrifty`, `balanced`, `fast`: money plus time. Money is poe.ninja prices (`functions/api/prices`) and a base price the player enters; time is assumed seconds per use and per base, at a set number of Divine Orbs an hour. Never drop the time part: with money alone, routes throw away bases by the ten thousand (`tests/balanced-routes.test.ts`, `bench/cost-balance`).
 
 ## Commands
 
@@ -28,10 +31,10 @@ Set `ROUTE_DUMP=1` (Chinese) or `ROUTE_DUMP=en` when running `tests/route-map.te
 2. `rules/transitionEngine.ts` `resolveGoalContext`: targets, blockers, roll distributions.
 3. `solver/stagedSolve.ts` `solveStaged` runs steps 3 and 4. `mdpGraph.ts` `buildMdpGraph`: BFS over `enumerateActionsC`, capped at 150,000 states. Over the cap, or after 3 s of building, it first solves a draft without Omen of Whittling, which the page shows at once; then it finishes the exact graph, starting the search from the draft's costs. Over the cap the draft is the answer.
 4. `solver/howardSolver.ts` `solveMdp`: policy iteration until the policy is proven within 0.1% of the best (`gap`). `converged` is false if that fails.
-5. `solver/routeMap.ts` `extractRouteMap`: policy → the steps, situations and outcomes the UI renders.
+5. `solver/routeMap.ts` `extractRouteMap`: policy → the steps, situations and outcomes the UI renders. `solver/solveRoute.ts` (`solvePolicy`, `routeOf`) runs steps 4 and 5 for the goal's mode; use it instead of wiring the cost functions again.
 6. `solver/refine.ts` `refineSteps`: after the route is on screen, measures the same policy on concrete items until the count is within 0.1% (99% interval), or 60 s pass.
 
-`App.tsx` starts a new worker for each change and terminates the old one. The worker posts `SOLVED` (for a draft with `improving`, followed by a second `SOLVED` or `DRAFT_KEPT`), then one or two `REFINED`, and is terminated at `done`. The page's 30 s limit (90 s from a Rare start) only applies until the first route; after that nothing may turn it into an error. A better route never replaces one the player is following: it waits in `solved.better`. The 0.1% is against our own rules and weights: it does not make the weights exact or prove the route optimal, so never word it that way. The worker also returns a `PolicyGraphModel` (`policyGraphExtractor.ts`) and handles `RUN_MC`; the current UI uses neither, but tests cover the extractor and the Monte Carlo code.
+`App.tsx` starts a new worker for each change and terminates the old one. The exception is a change of mode or price: a worker that is done stays for 60 s and gets `RESOLVE`, which solves the same graph again from its last policy. The worker posts `SOLVED` (for a draft with `improving`, followed by a second `SOLVED` or `DRAFT_KEPT`), then one or two `REFINED`, and is idle at `done`. The page's 30 s limit (90 s from a Rare start) only applies until the first route; after that nothing may turn it into an error. A better route never replaces one the player is following: it waits in `solved.better`. The 0.1% is against our own rules and weights: it does not make the weights exact or prove the route optimal, so never word it that way. The worker also returns a `PolicyGraphModel` (`policyGraphExtractor.ts`) and handles `RUN_MC`; the current UI uses neither, but tests cover the extractor and the Monte Carlo code.
 
 ## Rules and state model
 
@@ -43,6 +46,7 @@ Set `ROUTE_DUMP=1` (Chinese) or `ROUTE_DUMP=en` when running `tests/route-map.te
 - Without a replacement base (`canRestart` false: the bases in `RARE_ONLY_BASES`, or a kept Genesis Tree or Otherworldly target) the graph drops every action that could ruin the item.
 - A new `LevelCState` field or code must also reach `stateKeyC`, and `packC`/`encodeFrac` in `monteCarlo.ts`, which have fixed ranges per field.
 - `monteCarlo.ts` deliberately reimplements the rules on concrete mods to check the solver. Change both when a rule changes, and don't make it share transition code. If the gap grows, find the modelling error rather than loosening the test tolerance.
+- In cost mode `sol.V` is what the solver minimizes (money and time). Show the player `costV` (money) and `stepV` (actions), never `V`. The Monte Carlo checks each of those two on its own.
 - Transition probabilities must sum to 1; `normalizeTransitions` throws otherwise.
 
 Action names are strings: `CHAOS`, `CHAOS_PERFECT` (orb tier suffix), `ESSENCE_REGAL:2` (target index). Adding one means updating:

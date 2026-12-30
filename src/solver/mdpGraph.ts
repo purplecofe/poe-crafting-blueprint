@@ -144,6 +144,7 @@ export function buildMdpGraph(
   if (own && !ctx.canRestart) {
     const { kept, actions } = withoutDeadEnds(actionsByState, isGoalArr);
     const keys = kept.map((s) => stateKeys[s]);
+    ctx.rareRolls.clear();
     return {
       ctx,
       startId,
@@ -159,6 +160,7 @@ export function buildMdpGraph(
     };
   }
 
+  ctx.rareRolls.clear();
   return {
     ctx,
     startId,
