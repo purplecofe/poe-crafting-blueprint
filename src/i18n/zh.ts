@@ -490,15 +490,13 @@ export const zh = {
   intro: '先選裝備種類和想要的詞綴，這裡就會長出做法。',
   askAffixes: '接著選想要的前綴和後綴。',
   shopping: '平均備料',
-  estimatedTime: '估計時間',
-  duration: (hours: number) => (hours < 1 ? `約 ${Math.max(1, Math.round(hours * 60))} 分鐘` : `約 ${hours.toFixed(hours < 10 ? 1 : 0)} 小時`),
   shoppingTotal: '預估總花費',
   whiteBase: '白底',
   blueBase: '藍底',
   freshMagicBase: '新藍底',
   disclaimer: '機率用社群估算的權重計算，不是官方數字。做法只求手數最少，沒有算通貨價格。',
   costDisclaimer: (league: string) =>
-    `機率用社群估算的權重計算。通貨依 ${league || 'poe.ninja'} 市價，底材依你填的價格。時間以每手 ${SECONDS_PER_USE} 秒、每件底材 ${SECONDS_PER_BASE} 秒估計，不是實測。`,
+    `機率用社群估算的權重計算。通貨依 ${league || 'poe.ninja'} 市價，底材依你填的價格。`,
   costNoteRune: '（含每次重來的符文成本）',
 
   startHere: '從這裡開始',
