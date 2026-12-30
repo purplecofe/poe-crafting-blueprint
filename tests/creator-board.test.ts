@@ -3,7 +3,7 @@ import { WORDS } from '../src/i18n';
 import { extractRouteMap, MATERIALS } from '../src/solver/routeMap';
 import { emptyBoard, newPart, PART_TYPES, parseBoard, type Board, type Part } from '../prototypes/creator-mode/board';
 import { boardFromRoute } from '../prototypes/creator-mode/fromRoute';
-import { SHIFTED_LIMIT_GOALS, solveGoal, TEST_GOALS, TIMELOST_RUBY, TIMELOST_RUBY_TARGETS } from './fixtures';
+import { RARE_GOALS, SHIFTED_LIMIT_GOALS, solveGoal, TEST_GOALS, TIMELOST_RUBY, TIMELOST_RUBY_TARGETS } from './fixtures';
 
 const routes = [
   { title: 'bow', goal: TEST_GOALS[0] },
@@ -34,7 +34,7 @@ describe('copying a route to the board', () => {
         const id = itemOf.get(s.id)!;
         const item = partOf(board, id, 'item');
         expect(item.rarity).toBe(s.rarity);
-        expect([...item.prefixes, ...item.suffixes]).toEqual([...s.board.prefixes, ...s.board.suffixes].map((x) => ({ kind: x.kind, text: words.m.slot(x, name) })));
+        expect([...item.prefixes, ...item.suffixes]).toEqual([...s.board.prefixes, ...s.board.suffixes].map((x) => ({ kind: x.kind, text: words.m.slot(x, name, (id) => id) })));
         const [use, ...others] = to(id, false);
         expect(others).toEqual([]);
         expect(partOf(board, use, 'currency').materials).toEqual(s.materials.map((x) => x.name));
@@ -60,7 +60,7 @@ describe('copying a route to the board', () => {
   });
 
   it('every kind of route can be opened again', () => {
-    for (const goal of [...TEST_GOALS, ...SHIFTED_LIMIT_GOALS]) {
+    for (const goal of [...TEST_GOALS, ...SHIFTED_LIMIT_GOALS, ...RARE_GOALS.map((g) => g.goal)]) {
       const { graph, sol } = solveGoal(goal);
       const { board } = boardFromRoute(extractRouteMap(graph, sol), WORDS.zh, (i) => goal.targets[i].label, '', 300);
       expect(parseBoard(JSON.stringify(board)), goal.id).toEqual(board);

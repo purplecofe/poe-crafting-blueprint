@@ -43,8 +43,8 @@ export function StepCard({ id, rare, badge, title, icons, text, foot }: {
   return (
     <div className={`n tile ${rare ? 'rare' : ''}`} id={id}>
       <span>{badge && <em>{badge}</em>}{title}</span>
-      <span className={`pic ${icons.length > 1 ? 'two' : ''}`}>
-        {icons.slice(-2).map((p) => <Img key={p} path={p} />)}
+      <span className={`pic ${icons.length >= 3 ? 'three' : icons.length > 1 ? 'two' : ''}`}>
+        {icons.slice(-3).map((p) => <Img key={p} path={p} />)}
       </span>
       <small><Rich text={text} /></small>
       {foot && <small className="use">{foot}</small>}
@@ -57,8 +57,9 @@ export interface ItemLine {
   readonly text: string;
 }
 
-export function ItemCard({ rarity, prefixes, suffixes, hint }: {
+export function ItemCard({ rarity, emptyLabel, prefixes, suffixes, hint }: {
   rarity: RouteSituation['rarity'];
+  emptyLabel?: string;
   prefixes: readonly ItemLine[];
   suffixes: readonly ItemLine[];
   hint?: string | null;
@@ -67,7 +68,7 @@ export function ItemCard({ rarity, prefixes, suffixes, hint }: {
   return (
     <div className="n">
       <div className="st">
-        {rarity === 0 ? m.whiteBase : <small>{m.rarity[rarity]}</small>}
+        {rarity === 0 ? (emptyLabel ?? m.whiteBase) : <small>{m.rarity[rarity]}</small>}
         {rarity !== 0 && [prefixes, suffixes].filter((side) => side.length > 0).map((side, i) => (
           <Fragment key={i}>
             {i > 0 && <hr />}
@@ -92,15 +93,16 @@ export function OutcomeCard({ tone, chance, text, note, next, icon, onClick }: {
   tone: RouteOutcome['tone'];
   chance: string | null;
   text: string;
-  note?: string | null;
+  note?: string | readonly (string | false | null | undefined)[] | null;
   next?: string | null;
   icon?: string;
   onClick?: () => void;
 }) {
+  const notes = (Array.isArray(note) ? note : [note]).filter((x): x is string => Boolean(x));
   const body = (
     <>
       {chance !== null && <span className="pct">{chance}</span>}
-      <span><Rich text={text} />{note && <small>{note}</small>}{next && <small>{next}</small>}</span>
+      <span><Rich text={text} />{notes.map((n, i) => <small key={i}>{n}</small>)}{next && <small>{next}</small>}</span>
       {icon && <Img path={icon} className="to" />}
     </>
   );

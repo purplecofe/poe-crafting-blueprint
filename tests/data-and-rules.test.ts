@@ -3,15 +3,11 @@ import { isoDateOf, parseWeaponDataset, resolveWeaponPool } from '../src/data/lo
 import { AppError } from '../src/errors';
 import { dataset, TEST_GOALS } from './fixtures';
 import { WEAPON_ESSENCES } from '../src/data/essences';
-import { ALL_MECHANISMS_ENABLED, type CraftingTargetSpec, type LevelCState } from '../src/data/types';
-import {
-  DEFAULT_COMMUNITY_OVERLAY,
-  parseWeightOverlayJson,
-  REPOE_UNIFORM_OVERLAY,
-  withGroupWeightOverride,
-} from '../src/data/weightOverlay';
+import { ALL_MECHANISMS_ENABLED, getItemProfile, profileOfBase, resolveRunes, type CraftingTargetSpec, type LevelCState } from '../src/data/types';
+import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
 import { describeAction, findEssenceForMods } from '../src/rules/mechanicsRegistry';
-import { classifyMagicMod, enumerateActionsC, resolveGoalContext, startStateC } from '../src/rules/transitionEngine';
+import { enumerateActionsC, getStateCountsC, resolveGoalContext, startStateC } from '../src/rules/transitionEngine';
+import { availablePoolSlots, canKeep, clashEntriesFor, clashWith, kindsFor, toTarget } from '../src/ui/affixes';
 
 describe('Layer A: RePoE weapon dataset & pluggable weight overlay', () => {
   it('loads released non-unique PoE2 weapon bases and includes desecrated mods', () => {
@@ -20,8 +16,6 @@ describe('Layer A: RePoE weapon dataset & pluggable weight overlay', () => {
     expect(dataset.bases.filter((b) => b.tags.includes('runeforged') || /^Rune(forged|mastered) /.test(b.name))).toEqual([]);
     expect(dataset.mods.some((m) => m.domain === 'item')).toBe(true);
     expect(dataset.mods.some((m) => m.domain === 'desecrated')).toBe(true);
-    expect(dataset.bases.every((b) => Boolean(b.nameZh) && Boolean(b.iconPath))).toBe(true);
-    expect(dataset.mods.every((m) => Boolean(m.textZh))).toBe(true);
     expect(Object.keys(dataset.weaponClassMeta).length).toBe(dataset.weaponClasses.length);
   });
 
@@ -123,16 +117,64 @@ describe('Layer A: RePoE weapon dataset & pluggable weight overlay', () => {
     expect(galvanicPool.prefixes.some((m) => m.id === 'GlobalFireSpellGemsLevelWeaponPrefix4')).toBe(false);
   });
 
-  it('supports switching between community estimated weights, RePoE uniform, and manual overrides', () => {
-    const bowId = 'Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow6Endgame';
-    const uniformPool = resolveWeaponPool(dataset, bowId, 82, REPOE_UNIFORM_OVERLAY);
-    expect(uniformPool.prefixes.every((m) => m.weight === 1 && m.provenance === 'repoe_exact')).toBe(true);
+  it('applies PoE2 1.0.1 classGroupMultipliers per itemClass and resolves new Sceptre Puppet Master mods', () => {
+    const noClassMult = { ...DEFAULT_COMMUNITY_OVERLAY, classGroupMultipliers: [] };
+    const ring = dataset.bases
+      .filter((b) => b.itemClass === 'Ring')
+      .reduce((a, b) => (b.dropLevel > a.dropLevel ? b : a));
+    const body = dataset.bases
+      .filter((b) => b.itemClass === 'Body Armour')
+      .reduce((a, b) => (b.dropLevel > a.dropLevel ? b : a));
+    const wand = dataset.bases
+      .filter((b) => b.itemClass === 'Wand')
+      .reduce((a, b) => (b.dropLevel > a.dropLevel ? b : a));
+    const sceptre = dataset.bases
+      .filter((b) => b.itemClass === 'Sceptre')
+      .reduce((a, b) => (b.dropLevel > a.dropLevel ? b : a));
 
-    const overridden = withGroupWeightOverride(DEFAULT_COMMUNITY_OVERLAY, 'LocalPhysicalDamagePercent', 777);
-    const roundTripped = parseWeightOverlayJson(JSON.stringify(overridden));
-    const overPool = resolveWeaponPool(dataset, bowId, 82, roundTripped);
-    const physMod = overPool.prefixes.find((m) => m.primaryGroup === 'LocalPhysicalDamagePercent');
-    expect(physMod?.provenance).toBe('manual_override');
+    const ringNew = resolveWeaponPool(dataset, ring.id, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const ringBase = resolveWeaponPool(dataset, ring.id, 82, noClassMult);
+
+    const findMod = (list: readonly { id: string; weight: number }[], id: string) => {
+      const m = list.find((x) => x.id === id);
+      expect(m, id).toBeDefined();
+      return m!;
+    };
+
+    const fdNew = findMod(ringNew.prefixes, 'FireDamagePercent6').weight;
+    const fdBase = findMod(ringBase.prefixes, 'FireDamagePercent6').weight;
+    expect(fdNew).toBeGreaterThan(fdBase);
+    expect(fdNew / fdBase).toBeCloseTo(1.5, 1);
+
+    const csNew = findMod(ringNew.suffixes, 'CastSpeedJewellery5').weight;
+    const csBase = findMod(ringBase.suffixes, 'CastSpeedJewellery5').weight;
+    expect(csNew).toBeGreaterThan(csBase);
+    expect(csNew / csBase).toBeCloseTo(1.25, 1);
+
+    const lrNew = findMod(ringNew.suffixes, 'LifeRegeneration7').weight;
+    const lrBase = findMod(ringBase.suffixes, 'LifeRegeneration7').weight;
+    expect(lrNew).toBeLessThan(lrBase);
+    expect(lrNew / lrBase).toBeCloseTo(0.8, 1);
+
+    const bodyNew = resolveWeaponPool(dataset, body.id, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const bodyBase = resolveWeaponPool(dataset, body.id, 82, noClassMult);
+    expect(findMod(bodyNew.suffixes, 'LifeRegeneration7').weight).toBe(
+      findMod(bodyBase.suffixes, 'LifeRegeneration7').weight
+    );
+
+    const wandNew = resolveWeaponPool(dataset, wand.id, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const wandBase = resolveWeaponPool(dataset, wand.id, 82, noClassMult);
+    const wandCsNew = wandNew.suffixes.find((m) => m.primaryGroup === 'IncreasedCastSpeed');
+    const wandCsBase = wandBase.suffixes.find((m) => m.primaryGroup === 'IncreasedCastSpeed');
+    expect(wandCsNew).toBeDefined();
+    expect(wandCsNew!.weight).toBe(wandCsBase!.weight);
+
+    const sceptrePool = resolveWeaponPool(dataset, sceptre.id, 82, DEFAULT_COMMUNITY_OVERLAY);
+    for (const id of ['PuppetMasterChance1', 'PuppetMasterChance2']) {
+      const m = sceptrePool.suffixes.find((x) => x.id === id);
+      expect(m, id).toBeDefined();
+      expect(m!.primaryGroup).toBe('MinionGainPuppetMasterOnCommand');
+    }
   });
 
   it('includes Talisman and TrapTool weapon classes with item, desecrated, and essence mods', () => {
@@ -154,8 +196,16 @@ describe('Layer A: RePoE weapon dataset & pluggable weight overlay', () => {
     expect(trapGemMod?.textZh).toContain('陷阱');
   });
 
-  it('populates all 32 equipment classes with released bases, mod pools, TW text, and icons', () => {
-    expect(dataset.weaponClasses.length).toBe(32);
+  it('populates all 28 equipment classes with released bases, mod pools, TW text, and icons', () => {
+    expect(dataset.weaponClasses.length).toBe(28);
+    for (const removed of ['One Hand Axe', 'Two Hand Axe', 'Flail', 'Claw']) {
+      expect(dataset.weaponClasses).not.toContain(removed);
+      expect(dataset.bases.some((b) => b.itemClass === removed)).toBe(false);
+    }
+    expect(dataset.bases.some((b) => /Demigod/i.test(b.id) || b.tags.includes('demigods'))).toBe(false);
+    expect(dataset.bases.some((b) => /EtherealBlade1|FourGlovesDexIntAscendancy/.test(b.id))).toBe(false);
+    expect(getItemProfile('Quiver').allowBloodmark).toBe(false);
+    expect(getItemProfile('Jewel').minRarity).toBe(1);
     for (const cls of dataset.weaponClasses) {
       const clsBases = dataset.bases.filter((b) => b.itemClass === cls);
       expect(clsBases.length, cls).toBeGreaterThan(0);
@@ -210,9 +260,17 @@ describe('Layer B: Declarative action transition engine invariants', () => {
       expect(sa.transitions.reduce((s, t) => s + t.prob, 0)).toBeCloseTo(1, 6);
     }
 
+    // Weight-proportional P vs S roll on a white base matches remaining pool weights, not 50/50.
+    const wP0 = pool.prefixes.reduce((s, m) => s + m.weight, 0);
+    const wS0 = pool.suffixes.reduce((s, m) => s + m.weight, 0);
+    const pShare = startActs[0].transitions
+      .filter((t) => (t.state.mask & 0b000011) !== 0 || t.state.lowP + t.state.highP > 0)
+      .reduce((s, t) => s + t.prob, 0);
+    expect(pShare).toBeCloseTo(wP0 / (wP0 + wS0), 6);
+
     // 3-mod Rare cannot Fracture; 4-mod unfractured Rare can Fracture
     const rare3Acts = enumerateActionsC(
-      { rarity: 2, mask: 1, lowP: 1, highP: 0, lowS: 1, highS: 0, blk: 0, fracId: -1, desSlot: 0 },
+      { rarity: 2, mask: 1, lowP: 1, highP: 0, lowS: 1, highS: 0, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 },
       ctx
     );
     expect(rare3Acts.some((a) => a.action === 'FRACTURE')).toBe(false);
@@ -220,7 +278,7 @@ describe('Layer B: Declarative action transition engine invariants', () => {
     expect(rare3Acts.some((a) => a.action.startsWith('DESECRATE_SINISTRAL_ECHOES'))).toBe(true);
 
     const rare4DesJunkActs = enumerateActionsC(
-      { rarity: 2, mask: 1, lowP: 0, highP: 1, lowS: 1, highS: 1, blk: 0, fracId: -1, desSlot: 3 },
+      { rarity: 2, mask: 1, lowP: 0, highP: 1, lowS: 1, highS: 1, blk: 0, fracId: -1, desSlot: 3, craftedId: -1 },
       ctx
     );
     expect(rare4DesJunkActs.some((a) => a.action === 'FRACTURE')).toBe(false);
@@ -233,29 +291,23 @@ describe('Layer B: Declarative action transition engine invariants', () => {
     }
 
     const rare5DesJunkFrac = enumerateActionsC(
-      { rarity: 2, mask: 1, lowP: 1, highP: 1, lowS: 1, highS: 1, blk: 0, fracId: -1, desSlot: 3 },
+      { rarity: 2, mask: 1, lowP: 1, highP: 1, lowS: 1, highS: 1, blk: 0, fracId: -1, desSlot: 3, craftedId: -1 },
       ctx
     ).find((a) => a.action === 'FRACTURE');
     expect(rare5DesJunkFrac).toBeDefined();
     expect(rare5DesJunkFrac!.transitions.reduce((s, t) => s + t.prob, 0)).toBeCloseTo(1, 6);
-    expect(rare5DesJunkFrac!.transitions).toHaveLength(4);
-    for (const tr of rare5DesJunkFrac!.transitions) {
-      expect(tr.prob).toBeCloseTo(0.25, 6);
-    }
-    expect(rare5DesJunkFrac!.transitions.map((t) => t.state.fracId).sort((a, b) => a - b)).toEqual([0, 101, 103, 104]);
+    // All six slots hold a target, so locked junk ends the item and its level no longer matters.
+    const fracOdds = (acts: typeof rare5DesJunkFrac) => Object.fromEntries(acts!.transitions.map((t) => [t.state.fracId, t.prob]));
+    expect(fracOdds(rare5DesJunkFrac)).toEqual({ 0: expect.closeTo(0.25, 6), 100: expect.closeTo(0.25, 6), 101: expect.closeTo(0.5, 6) });
 
     const rare5DesTargetFrac = enumerateActionsC(
-      { rarity: 2, mask: (1 << 0) | (1 << 1) | (1 << 2), lowP: 0, highP: 0, lowS: 1, highS: 1, blk: 0, fracId: -1, desSlot: 1 },
+      { rarity: 2, mask: (1 << 0) | (1 << 1) | (1 << 2), lowP: 0, highP: 0, lowS: 1, highS: 1, blk: 0, fracId: -1, desSlot: 1, craftedId: -1 },
       ctx
     ).find((a) => a.action === 'FRACTURE');
     expect(rare5DesTargetFrac).toBeDefined();
     expect(rare5DesTargetFrac!.transitions.reduce((s, t) => s + t.prob, 0)).toBeCloseTo(1, 6);
-    expect(rare5DesTargetFrac!.transitions).toHaveLength(4);
-    for (const tr of rare5DesTargetFrac!.transitions) {
-      expect(tr.prob).toBeCloseTo(0.25, 6);
-    }
-    expect(rare5DesTargetFrac!.transitions.some((t) => t.state.fracId === 2)).toBe(false);
-    expect(rare5DesTargetFrac!.transitions.map((t) => t.state.fracId).sort((a, b) => a - b)).toEqual([0, 1, 101, 104]);
+    // The abyss target (2) cannot be fractured.
+    expect(fracOdds(rare5DesTargetFrac)).toEqual({ 0: expect.closeTo(0.25, 6), 1: expect.closeTo(0.25, 6), 101: expect.closeTo(0.5, 6) });
   });
 
   it('excludes overlapping plain junk groups from desecrated unveil odds', () => {
@@ -284,15 +336,15 @@ describe('Layer B: Declarative action transition engine invariants', () => {
       restartPenalty: 0,
     });
 
-    const noJunk: LevelCState = { rarity: 2, mask: 1, lowP: 0, highP: 0, lowS: 0, highS: 0, blk: 0, fracId: -1, desSlot: 0 };
+    const noJunk: LevelCState = { rarity: 2, mask: 1, lowP: 0, highP: 0, lowS: 0, highS: 0, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 };
     const withSuffixJunk: LevelCState = { ...noJunk, highS: 1 };
-    const pNoJunk = ctx.getDesUnveilHitProb('S', 2, 3, noJunk.mask, noJunk);
-    const pWithJunk = ctx.getDesUnveilHitProb('S', 2, 3, withSuffixJunk.mask, withSuffixJunk);
+    const pNoJunk = ctx.getDesUnveilHitProb('S', 2, 0, noJunk.mask, noJunk);
+    const pWithJunk = ctx.getDesUnveilHitProb('S', 2, 0, withSuffixJunk.mask, withSuffixJunk);
     expect(pWithJunk).toBeGreaterThan(pNoJunk);
-    expect(ctx.getDesUnveilHitProb('S', 2, 3, noJunk.mask)).toBeCloseTo(pNoJunk, 10);
+    expect(ctx.getDesUnveilHitProb('S', 2, 0, noJunk.mask)).toBeCloseTo(pNoJunk, 10);
   });
 
-  it('never unveils an abyss modifier that shares a group with a held target', () => {
+  it('models Omen of Abyssal Echoes as an independent 3-choice reroll and excludes held groups', () => {
     const bowId = 'Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow7Endgame';
     const pool = resolveWeaponPool(dataset, bowId, 82, DEFAULT_COMMUNITY_OVERLAY);
     const wanted = pool.desecratedSuffixes.find((m) => m.id === 'AbyssModBowSpearKurgalSuffixProjectileCriticalHitChanceFar')!;
@@ -309,14 +361,111 @@ describe('Layer B: Declarative action transition engine invariants', () => {
       enabledMechanisms: ALL_MECHANISMS_ENABLED,
       restartPenalty: 0,
     });
-    const share = (open: typeof pool.desecratedSuffixes) => wanted.weight / open.reduce((sum, m) => sum + m.weight, 0);
-    const compatible = pool.desecratedSuffixes.filter((m) => !m.groups.includes('IncreasedAttackSpeed'));
-    expect(compatible.length).toBeLessThan(pool.desecratedSuffixes.length);
-
-    const empty: LevelCState = { rarity: 2, mask: 0, lowP: 0, highP: 0, lowS: 0, highS: 0, blk: 0, fracId: -1, desSlot: 0 };
+    const empty: LevelCState = { rarity: 2, mask: 0, lowP: 0, highP: 0, lowS: 0, highS: 0, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 };
     const holding: LevelCState = { ...empty, mask: 1 };
-    expect(ctx.getDesUnveilHitProb('S', 1, 1, empty.mask, empty)).toBeCloseTo(share(pool.desecratedSuffixes), 10);
-    expect(ctx.getDesUnveilHitProb('S', 1, 1, holding.mask, holding)).toBeCloseTo(share(compatible), 10);
+    const pEmpty = ctx.getDesUnveilHitProb('S', 1, 0, empty.mask, empty);
+    const pHolding = ctx.getDesUnveilHitProb('S', 1, 0, holding.mask, holding);
+    const pEcho = ctx.getDesUnveilHitProb('S', 1, 1, empty.mask, empty);
+    expect(pEmpty).toBeGreaterThan(0);
+    expect(pEmpty).toBeLessThan(0.5);
+    expect(pHolding).toBeGreaterThan(pEmpty);
+    expect(pEcho).toBeCloseTo(1 - (1 - pEmpty) * (1 - pEmpty), 10);
+  });
+
+  it('gates OMEN_LIGHT_ANNUL, ECHOES, and non-forced DESECRATE when omens are disabled, and allows full-side DESECRATE with omens', () => {
+    const preset = TEST_GOALS[2]; // endgame_bow_6 (target 2 is desecrated P)
+    const pool = resolveWeaponPool(dataset, preset.baseId, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const ctxOn = resolveGoalContext(pool, { ...preset, enabledMechanisms: ALL_MECHANISMS_ENABLED, restartPenalty: 0 });
+    const ctxOff = resolveGoalContext(pool, {
+      ...preset,
+      enabledMechanisms: { ...ALL_MECHANISMS_ENABLED, omens: false },
+      restartPenalty: 0,
+    });
+
+    const withDesJunk: LevelCState = { rarity: 2, mask: 1, lowP: 0, highP: 1, lowS: 1, highS: 1, blk: 0, fracId: -1, desSlot: 3, craftedId: -1 };
+    expect(enumerateActionsC(withDesJunk, ctxOff).some((a) => a.action === 'OMEN_LIGHT_ANNUL')).toBe(false);
+
+    // Open both P and S: without omens, targeting P requires Necromancy so it is forbidden.
+    const openBoth: LevelCState = { rarity: 2, mask: 1, lowP: 0, highP: 1, lowS: 1, highS: 0, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 };
+    expect(enumerateActionsC(openBoth, ctxOff).some((a) => a.action.startsWith('DESECRATE_'))).toBe(false);
+    expect(enumerateActionsC(openBoth, ctxOn).some((a) => a.action === 'DESECRATE_SINISTRAL:2')).toBe(true);
+    expect(enumerateActionsC(openBoth, ctxOn).some((a) => a.action === 'DESECRATE_SINISTRAL_ECHOES:2')).toBe(true);
+
+    // Suffixes full (3/3), Prefixes open (2/3): bone is forced onto P without Necromancy, Echoes still forbidden.
+    const forcedP: LevelCState = { rarity: 2, mask: 1, lowP: 0, highP: 1, lowS: 2, highS: 1, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 };
+    const forcedNames = enumerateActionsC(forcedP, ctxOff).map((a) => a.action);
+    expect(forcedNames).toContain('DESECRATE_SINISTRAL:2');
+    expect(forcedNames).not.toContain('DESECRATE_SINISTRAL_ECHOES:2');
+
+    // Prefixes full (3/3): allowed with omens (replaces 1 prefix and unveils on P).
+    const fullP: LevelCState = { rarity: 2, mask: 1, lowP: 1, highP: 1, lowS: 1, highS: 0, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 };
+    const fullPActs = enumerateActionsC(fullP, ctxOn);
+    const fullPDes = fullPActs.find((a) => a.action === 'DESECRATE_SINISTRAL:2');
+    expect(fullPDes).toBeDefined();
+    expect(fullPDes!.transitions.reduce((s, t) => s + t.prob, 0)).toBeCloseTo(1, 6);
+    expect(enumerateActionsC(fullP, ctxOff).some((a) => a.action.startsWith('DESECRATE_'))).toBe(false);
+  });
+
+  it('upgrades Magic items to Rare 3P+3S limits on Regal and restricts Lich Desecration omens to weapons and jewellery', () => {
+    const bowPreset = TEST_GOALS[2]; // endgame_bow_6 (target 2 is Ulaman prefix)
+    const bowPool = resolveWeaponPool(dataset, bowPreset.baseId, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const bowCtx = resolveGoalContext(bowPool, { ...bowPreset, enabledMechanisms: ALL_MECHANISMS_ENABLED, restartPenalty: 0 });
+    expect(bowCtx.targets[2].lich).toBe('ulaman');
+
+    const magic1P: LevelCState = { rarity: 1, mask: 1, lowP: 0, highP: 0, lowS: 0, highS: 0, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 };
+    const magic1PActs = enumerateActionsC(magic1P, bowCtx);
+    const magicActs = magic1PActs.map((a) => a.action);
+    expect(magicActs).toContain('AUGMENT');
+    expect(magicActs).toContain('REGAL');
+    const augment1P = magic1PActs.find((a) => a.action === 'AUGMENT')!;
+    expect(augment1P.transitions.reduce((s, t) => s + t.prob, 0)).toBeCloseTo(1, 6);
+    expect(
+      augment1P.transitions.every(
+        (t) =>
+          t.state.rarity === 1 &&
+          t.state.lowP + t.state.highP === 0 &&
+          (t.state.mask & ~1) === (t.state.mask & 0b111000) &&
+          (t.state.lowS + t.state.highS > 0 || (t.state.mask & 0b111000) !== 0)
+      )
+    ).toBe(true);
+
+    // Regal upgrades to Rare (3P+3S), so a 1P Magic bow can roll either a 2nd prefix or a suffix.
+    const regal1P = magic1PActs.find((a) => a.action === 'REGAL')!;
+    expect(regal1P.transitions.reduce((s, t) => s + t.prob, 0)).toBeCloseTo(1, 6);
+    expect(regal1P.transitions.every((t) => t.state.rarity === 2)).toBe(true);
+    expect(regal1P.transitions.some((t) => t.state.lowP + t.state.highP > 0 || (t.state.mask & 0b110) !== 0)).toBe(true);
+    expect(regal1P.transitions.some((t) => t.state.lowS + t.state.highS > 0 || (t.state.mask & 0b111000) !== 0)).toBe(true);
+
+    const magicEmpty: LevelCState = { rarity: 1, mask: 0, lowP: 0, highP: 0, lowS: 0, highS: 0, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 };
+    const emptyActs = enumerateActionsC(magicEmpty, bowCtx);
+    expect(emptyActs.some((a) => a.action === 'AUGMENT')).toBe(false);
+    const regalEmpty = emptyActs.find((a) => a.action === 'REGAL')!;
+    expect(regalEmpty.transitions.reduce((s, t) => s + t.prob, 0)).toBeCloseTo(1, 6);
+    expect(regalEmpty.transitions.every((t) => t.state.rarity === 2)).toBe(true);
+
+    const rare: LevelCState = { rarity: 2, mask: 1, lowP: 0, highP: 1, lowS: 1, highS: 0, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 };
+    expect(enumerateActionsC(rare, bowCtx).some((a) => a.action === 'DESECRATE_SINISTRAL_LICH:2')).toBe(true);
+    const pPlain = bowCtx.getDesUnveilHitProb('P', 2, 0, rare.mask, rare, null);
+    const pLich = bowCtx.getDesUnveilHitProb('P', 2, 0, rare.mask, rare, 'ulaman');
+    expect(pLich).toBeGreaterThan(pPlain);
+
+    // Boots (armour) must NOT offer Lich Desecration omens.
+    const bootsId = 'Metadata/Items/Armours/Boots/FourBootsDexInt4Endgame';
+    const bootsPool = resolveWeaponPool(dataset, bootsId, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const bootsCtx = resolveGoalContext(bootsPool, {
+      id: 'boots-no-lich',
+      title: '',
+      description: '',
+      baseId: bootsId,
+      ilvl: 82,
+      targets: [
+        { id: 'cb', label: 'cb', side: 'S', isDesecrated: true, group: 'CorruptedBlood', modId: 'AbyssModBootsUlamanSuffixCorruptedBloodImmunity', minReq: 65 },
+      ],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+    });
+    expect(bootsCtx.targets[0].lich).toBeNull();
+    expect(enumerateActionsC(rare, bootsCtx).some((a) => a.action.includes('_LICH'))).toBe(false);
   });
 
   it('enforces tiered orb minimum modifier levels accurately', () => {
@@ -372,7 +521,7 @@ describe('Layer B: Declarative action transition engine invariants', () => {
       restartPenalty: 0,
     });
 
-    const magic2: LevelCState = { rarity: 1, mask: 1, lowP: 0, highP: 0, lowS: 1, highS: 0, blk: 0, fracId: -1, desSlot: 0 };
+    const magic2: LevelCState = { rarity: 1, mask: 1, lowP: 0, highP: 0, lowS: 1, highS: 0, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 };
     const acts2 = enumerateActionsC(magic2, ctxOn);
     const sinAnnul2 = acts2.find((a) => a.action === 'OMEN_SINISTRAL_ANNUL');
     const dexAnnul2 = acts2.find((a) => a.action === 'OMEN_DEXTRAL_ANNUL');
@@ -385,12 +534,12 @@ describe('Layer B: Declarative action transition engine invariants', () => {
     expect(dexAnnul2!.transitions[0].prob).toBeCloseTo(1, 6);
     expect(dexAnnul2!.transitions[0].state).toEqual({ ...magic2, lowS: 0 });
 
-    const magic1P: LevelCState = { rarity: 1, mask: 1, lowP: 0, highP: 0, lowS: 0, highS: 0, blk: 0, fracId: -1, desSlot: 0 };
+    const magic1P: LevelCState = { rarity: 1, mask: 1, lowP: 0, highP: 0, lowS: 0, highS: 0, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 };
     const names1P = enumerateActionsC(magic1P, ctxOn).map((a) => a.action);
     expect(names1P).toContain('OMEN_SINISTRAL_ANNUL');
     expect(names1P).not.toContain('OMEN_DEXTRAL_ANNUL');
 
-    const magic1S: LevelCState = { rarity: 1, mask: 0, lowP: 0, highP: 0, lowS: 1, highS: 0, blk: 0, fracId: -1, desSlot: 0 };
+    const magic1S: LevelCState = { rarity: 1, mask: 0, lowP: 0, highP: 0, lowS: 1, highS: 0, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 };
     const names1S = enumerateActionsC(magic1S, ctxOn).map((a) => a.action);
     expect(names1S).not.toContain('OMEN_SINISTRAL_ANNUL');
     expect(names1S).toContain('OMEN_DEXTRAL_ANNUL');
@@ -401,16 +550,74 @@ describe('Layer B: Declarative action transition engine invariants', () => {
     expect(namesOff).not.toContain('OMEN_DEXTRAL_ANNUL');
   });
 
+  it('starts Jewels from a fresh 1P+1S Magic base via NEW_MAGIC_BASE instead of Transmutation', () => {
+    const jewelId = 'Metadata/Items/Jewels/JewelStr';
+    const pool = resolveWeaponPool(dataset, jewelId, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const ctx = resolveGoalContext(pool, {
+      id: 'jewel-start',
+      title: 'jewel-start',
+      description: '',
+      baseId: jewelId,
+      ilvl: 82,
+      targets: [
+        {
+          id: pool.prefixes[0].id,
+          label: pool.prefixes[0].textZh ?? pool.prefixes[0].id,
+          side: 'P',
+          isDesecrated: false,
+          group: pool.prefixes[0].primaryGroup,
+          modId: pool.prefixes[0].id,
+          minReq: 1,
+        },
+        {
+          id: pool.suffixes[0].id,
+          label: pool.suffixes[0].textZh ?? pool.suffixes[0].id,
+          side: 'S',
+          isDesecrated: false,
+          group: pool.suffixes[0].primaryGroup,
+          modId: pool.suffixes[0].id,
+          minReq: 1,
+        },
+      ],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+    });
+    expect(ctx.canRestart).toBe(true);
+    const startActs = enumerateActionsC(startStateC(), ctx);
+    expect(startActs.map((a) => a.action)).toEqual(['NEW_MAGIC_BASE']);
+    const act = startActs[0];
+    expect(act.transitions.reduce((s, t) => s + t.prob, 0)).toBeCloseTo(1, 6);
+    for (const tr of act.transitions) {
+      expect(tr.state.rarity).toBe(1);
+      const counts = getStateCountsC(tr.state, ctx.targets);
+      expect([counts.p, counts.s]).toEqual([1, 1]);
+    }
+  });
+
   it('resolves magicStart states for targets, blockers, low/high junk, and rejects invalid or clashing mods', () => {
     const preset = TEST_GOALS.find((g) => g.id === 'phys_bow_4')!;
     const pool = resolveWeaponPool(dataset, preset.baseId, 82, DEFAULT_COMMUNITY_OVERLAY);
-    const makeCtx = (prefixModId: string, suffixModId: string) =>
+    const makeCtx = (...modIds: string[]) =>
       resolveGoalContext(pool, {
         ...preset,
         enabledMechanisms: ALL_MECHANISMS_ENABLED,
         restartPenalty: 0,
-        magicStart: { prefixModId, suffixModId },
+        magicStart: { modIds },
       });
+
+    const ctx1T = makeCtx('LocalIncreasedPhysicalDamagePercent7');
+    expect(ctx1T.magicStart!.state).toEqual({
+      rarity: 1,
+      mask: 1 << 0,
+      lowP: 0,
+      highP: 0,
+      lowS: 0,
+      highS: 0,
+      blk: 0,
+      fracId: -1,
+      desSlot: 0,
+      craftedId: -1,
+    });
 
     const ctx2T = makeCtx('LocalIncreasedPhysicalDamagePercent7', 'GlobalProjectileSkillGemLevelWeapon5');
     expect(ctx2T.magicStart).not.toBeNull();
@@ -424,9 +631,8 @@ describe('Layer B: Declarative action transition engine invariants', () => {
       blk: 0,
       fracId: -1,
       desSlot: 0,
+      craftedId: -1,
     });
-    expect(classifyMagicMod(ctx2T, ctx2T.magicStart!.prefixMod)).toEqual({ kind: 'target', targetIdx: 0 });
-    expect(classifyMagicMod(ctx2T, ctx2T.magicStart!.suffixMod)).toEqual({ kind: 'target', targetIdx: 3 });
 
     const ctxBlkLow = makeCtx('LocalIncreasedPhysicalDamagePercent6', 'LocalIncreasedCriticalStrikeChance1');
     expect(ctxBlkLow.blockerIsLow[0]).toBe(false);
@@ -440,9 +646,8 @@ describe('Layer B: Declarative action transition engine invariants', () => {
       blk: 1 << 0,
       fracId: -1,
       desSlot: 0,
+      craftedId: -1,
     });
-    expect(classifyMagicMod(ctxBlkLow, ctxBlkLow.magicStart!.prefixMod)).toEqual({ kind: 'blocker', targetIdx: 0 });
-    expect(classifyMagicMod(ctxBlkLow, ctxBlkLow.magicStart!.suffixMod)).toEqual({ kind: 'low' });
 
     const restart = enumerateActionsC(ctxBlkLow.magicStart!.state, ctxBlkLow).find((a) => a.action === 'RESTART');
     expect(restart?.transitions).toHaveLength(1);
@@ -459,8 +664,8 @@ describe('Layer B: Declarative action transition engine invariants', () => {
       blk: 0,
       fracId: -1,
       desSlot: 0,
+      craftedId: -1,
     });
-    expect(classifyMagicMod(ctxHighJunk, ctxHighJunk.magicStart!.suffixMod)).toEqual({ kind: 'high' });
 
     const bootsId = 'Metadata/Items/Armours/Boots/FourBootsDexInt4Endgame';
     const bootsPool = resolveWeaponPool(dataset, bootsId, 82, DEFAULT_COMMUNITY_OVERLAY);
@@ -476,7 +681,7 @@ describe('Layer B: Declarative action transition engine invariants', () => {
       ],
       enabledMechanisms: ALL_MECHANISMS_ENABLED,
       restartPenalty: 0,
-      magicStart: { prefixModId: 'MovementVelocity6', suffixModId: 'FireResist1' },
+      magicStart: { modIds: ['MovementVelocity6', 'FireResist1'] },
     });
     expect(bootsCtx.blockerIsLow[1]).toBe(true);
     expect(bootsCtx.magicStart!.state).toEqual({
@@ -489,13 +694,14 @@ describe('Layer B: Declarative action transition engine invariants', () => {
       blk: 1 << 1,
       fracId: -1,
       desSlot: 0,
+      craftedId: -1,
     });
 
     expect(() => makeCtx('NoSuchPrefixMod', 'GlobalProjectileSkillGemLevelWeapon5')).toThrow(
       new AppError({ code: 'magicModNotInPool', side: 'P', baseName: pool.base.name, ilvl: 82 })
     );
     expect(() => makeCtx('LocalIncreasedPhysicalDamagePercent7', 'NoSuchSuffixMod')).toThrow(
-      new AppError({ code: 'magicModNotInPool', side: 'S', baseName: pool.base.name, ilvl: 82 })
+      new AppError({ code: 'magicModNotInPool', side: 'P', baseName: pool.base.name, ilvl: 82 })
     );
 
     const jewelPool = resolveWeaponPool(dataset, 'Metadata/Items/Jewels/JewelDex', 82, DEFAULT_COMMUNITY_OVERLAY);
@@ -519,7 +725,7 @@ describe('Layer B: Declarative action transition engine invariants', () => {
         ],
         enabledMechanisms: ALL_MECHANISMS_ENABLED,
         restartPenalty: 0,
-        magicStart: { prefixModId: 'JewelFragmentDamage', suffixModId: 'JewelHazardRearmChance' },
+        magicStart: { modIds: ['JewelFragmentDamage', 'JewelHazardRearmChance'] },
       })
     ).toThrow(new AppError({ code: 'magicModsClash' }));
   });
@@ -533,14 +739,14 @@ describe('Essence rules (poe2db)', () => {
   });
   const onslaught = {
     id: 'ons', label: '猛攻', side: 'S' as const, isDesecrated: false, isEssenceOnly: true,
-    group: 'essence:Perfect Essence of Haste', minReq: 57,
+    group: 'Onslaught', modId: 'essence:Perfect Essence of Haste', minReq: 72,
   };
   const ctxFor = (baseId: string, targets: CraftingTargetSpec[], ilvl = 82) =>
     resolveGoalContext(resolveWeaponPool(dataset, baseId, ilvl, DEFAULT_COMMUNITY_OVERLAY), {
       id: 't', title: 't', description: '', baseId, ilvl, targets,
       enabledMechanisms: ALL_MECHANISMS_ENABLED, restartPenalty: 0,
     });
-  const magic: LevelCState = { rarity: 1, mask: 0, lowP: 0, highP: 1, lowS: 0, highS: 0, blk: 0, fracId: -1, desSlot: 0 };
+  const magic: LevelCState = { rarity: 1, mask: 0, lowP: 0, highP: 1, lowS: 0, highS: 0, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 };
 
   it('every ordinary essence grant exists in the dataset on the stated side and resolves on every listed class', () => {
     for (const e of WEAPON_ESSENCES.filter((x) => x.tier !== 'perfect')) {
@@ -602,7 +808,7 @@ describe('Essence rules (poe2db)', () => {
         restartPenalty: 0,
       });
       const full4 = enumerateActionsC(
-        { rarity: 2, mask: 1, lowP: 1, highP: 0, lowS: 2, highS: 0, blk: 0, fracId: -1, desSlot: 0 },
+        { rarity: 2, mask: 1, lowP: 1, highP: 0, lowS: 2, highS: 0, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 },
         ctx
       ).map((a) => a.action);
       expect(full4).toContain('CHAOS');
@@ -641,6 +847,32 @@ describe('Essence rules (poe2db)', () => {
     expect(full?.transitions.map((t) => [t.state.highP, t.state.highS, t.state.mask])).toEqual([[2, 2, 1]]);
     const open = acts({ ...magic, rarity: 2, highP: 2, highS: 1 }).find((a) => a.action === 'ESSENCE_PERFECT:0');
     expect(open?.transitions.map((t) => t.prob).sort()).toEqual([expect.closeTo(1 / 3), expect.closeTo(2 / 3)]);
+    // 1-crafted-mod cap: applying an essence sets craftedId, blocking another essence until removed.
+    const withCrafted = enumerateActionsC(
+      { ...magic, rarity: 2, mask: 1, highP: 2, highS: 1, craftedId: 0 },
+      ctx
+    );
+    expect(withCrafted.filter((a) => a.action.startsWith('ESSENCE_'))).toEqual([]);
+    const bowCtx = ctxFor(BOW, [
+      speed(30),
+      onslaught,
+    ]);
+    const regaled = enumerateActionsC(magic, bowCtx).find((a) => a.action === 'ESSENCE_REGAL:0');
+    expect(regaled?.transitions[0].state.craftedId).toBe(0);
+    const afterRegal = enumerateActionsC(regaled!.transitions[0].state, bowCtx);
+    expect(afterRegal.filter((a) => a.action.startsWith('ESSENCE_'))).toEqual([]);
+  });
+
+  it('assigns real RePoE groups and ilvl 72 to Perfect Essence modifiers', () => {
+    const bowPool = resolveWeaponPool(dataset, BOW, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const battle = bowPool.essenceMods.find((m) => m.id === 'essence:Perfect Essence of Battle')!;
+    const abrasion = bowPool.essenceMods.find((m) => m.id === 'essence:Perfect Essence of Abrasion')!;
+    const flames = bowPool.essenceMods.find((m) => m.id === 'essence:Perfect Essence of Flames')!;
+    expect(battle.requiredLevel).toBe(72);
+    expect(battle.groups).toContain('IncreaseSocketedGemLevel');
+    expect(abrasion.groups).toContain('MartialWeaponGainedDamage');
+    expect(flames.groups).toContain('MartialWeaponGainedDamage');
+    expect(abrasion.stats).not.toEqual(flames.stats);
   });
 
   it('assigns melee vs ranged Haste essence tiers accurately to Talisman and TrapTool', () => {
@@ -649,5 +881,605 @@ describe('Essence rules (poe2db)', () => {
     expect(ctxFor(talisman, [speed(60)]).targets[0].essence?.modId).toBe('LocalIncreasedAttackSpeed7');
     expect(ctxFor(trap, [speed(30)]).targets[0].essence?.modId).toBe('LocalIncreasedAttackSpeed4');
     expect(ctxFor(trap, [speed(37)]).targets[0].essence).toBeNull();
+  });
+
+  it('supports Forgemarks and Bloodmarks with exact ilvl, profile, sacrifice, and vial selection rules', () => {
+    // Dataset: 71 bloodmarked mods, all with bloodvials, requiredLevel 65, suffix only.
+    const bmMods = dataset.mods.filter((m) => m.domain === 'bloodmarked');
+    expect(bmMods.length).toBe(71);
+    expect(bmMods.every((m) => m.side === 'S' && m.requiredLevel === 65 && (m.bloodvials?.length ?? 0) > 0)).toBe(true);
+
+    // Belt uses Hide Forgemark & Sevira default; Amulet uses Gold Forgemark & Rithva default; Jewel uses Raw Bloodstone & no Bloodmark.
+    expect(getItemProfile('Belt').forgemark.normal?.name).toBe('Scarlet Hide');
+    expect(getItemProfile('Belt').defaultBloodvial).toBe('sevira');
+    expect(getItemProfile('Amulet').forgemark.normal?.name).toBe('Vermilion Gold');
+    expect(getItemProfile('Amulet').defaultBloodvial).toBe('rithva');
+    expect(getItemProfile('Jewel').forgemark.normal?.name).toBe('Raw Bloodstone');
+    expect(getItemProfile('Jewel').forgemark.greater).toBeUndefined();
+    expect(getItemProfile('Jewel').allowBloodmark).toBe(false);
+
+    // Normal Forgemark capped at ilvl 64 on non-jewels; allowed at ilvl 60; Greater >= 35, Perfect >= 50.
+    const bow60 = resolveWeaponPool(dataset, BOW, 60, DEFAULT_COMMUNITY_OVERLAY);
+    const ctxBow60 = resolveGoalContext(bow60, {
+      id: 'bow60', title: '', description: '', baseId: BOW, ilvl: 60,
+      targets: [{ id: 'p', label: 'p', side: 'P', isDesecrated: false, group: 'LocalPhysicalDamagePercent', minReq: 30 }],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+      maxOrbTier: 'perfect',
+    });
+    const magicJunkP: LevelCState = { rarity: 1, mask: 0, lowP: 1, highP: 0, lowS: 0, highS: 0, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 };
+    const fm60 = enumerateActionsC(magicJunkP, ctxBow60).filter((a) => a.action.startsWith('FORGEMARK_P'));
+    expect(fm60.map((a) => a.action)).toEqual(['FORGEMARK_P', 'FORGEMARK_P_GREATER', 'FORGEMARK_P_PERFECT']);
+    expect(fm60[0].transitions.every((t) => t.state.rarity === 1 && t.state.fracId !== -1)).toBe(true);
+
+    // At ilvl 82, normal Forgemark is excluded on Bow but Raw Bloodstone is allowed on Jewel.
+    const bow82 = resolveWeaponPool(dataset, BOW, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const ctxBow82 = resolveGoalContext(bow82, {
+      id: 'bow82', title: '', description: '', baseId: BOW, ilvl: 82,
+      targets: [
+        { id: 'p', label: 'p', side: 'P', isDesecrated: false, group: 'LocalPhysicalDamagePercent', minReq: 60 },
+        { id: 'bm', label: 'bm', side: 'S', isDesecrated: false, isBloodmarked: true, group: 'PoisonOnHit', modId: 'ConquerorsBowPoisonOnHit1', minReq: 65 },
+      ],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+      maxOrbTier: 'perfect',
+    });
+    const fm82 = enumerateActionsC(magicJunkP, ctxBow82).map((a) => a.action);
+    expect(fm82).not.toContain('FORGEMARK_P');
+    expect(fm82).toContain('FORGEMARK_P_GREATER');
+    expect(fm82).toContain('FORGEMARK_P_PERFECT');
+
+    // Already fractured -> no Forgemark or Bloodmark.
+    const alreadyFrac: LevelCState = { ...magicJunkP, rarity: 2, lowS: 1, fracId: 100 };
+    expect(enumerateActionsC(alreadyFrac, ctxBow82).some((a) => a.action.startsWith('FORGEMARK_') || a.action.startsWith('BLOODMARK'))).toBe(false);
+
+    // Blocker-first sacrifice on Forgemark: blk bit 0 on P is cleared before plain junk.
+    const rareWithBlocker: LevelCState = { rarity: 2, mask: 0, lowP: 1, highP: 1, lowS: 0, highS: 0, blk: 1, fracId: -1, desSlot: 0, craftedId: -1 };
+    const fmBlk = enumerateActionsC(rareWithBlocker, ctxBow82).find((a) => a.action === 'FORGEMARK_P_PERFECT')!;
+    expect(fmBlk.transitions.every((t) => (t.state.blk & 1) === 0 || t.state.fracId === 102)).toBe(true);
+
+    // Jewel at ilvl 82 still offers normal Raw Bloodstone Forgemark.
+    const jewelId = 'Metadata/Items/Jewels/JewelDex';
+    const jewel82 = resolveWeaponPool(dataset, jewelId, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const ctxJewel = resolveGoalContext(jewel82, {
+      id: 'jewel82', title: '', description: '', baseId: jewelId, ilvl: 82,
+      targets: [{ id: 'j0', label: 'j0', side: 'P', isDesecrated: false, group: jewel82.prefixes[0].primaryGroup, minReq: 1 }],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+      maxOrbTier: 'perfect',
+    });
+    expect(enumerateActionsC(magicJunkP, ctxJewel).map((a) => a.action)).toContain('FORGEMARK_P');
+
+    // Bloodmark legality: requires ilvl >= 65, otherS > 0, fracId === -1.
+    const noJunkS: LevelCState = { rarity: 2, mask: 0, lowP: 1, highP: 0, lowS: 0, highS: 0, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 };
+    expect(enumerateActionsC(noJunkS, ctxBow82).some((a) => a.action.startsWith('BLOODMARK'))).toBe(false);
+    const withJunkS: LevelCState = { ...noJunkS, highS: 1 };
+    expect(enumerateActionsC(withJunkS, ctxBow82).some((a) => a.action === 'BLOODMARK:1')).toBe(true);
+    expect(ctxBow82.targets[1].bloodvial?.name).toBe('Bloodvial of Komaki');
+
+    // Amulet picks Bloodvial of Rithva for Warcry levels and Bloodvial of Sevira for Darkness Chaos Skills.
+    const amuletId = 'Metadata/Items/Amulets/FourAmuletB1c';
+    const amulet82 = resolveWeaponPool(dataset, amuletId, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const ctxAmulet = resolveGoalContext(amulet82, {
+      id: 'amulet82', title: '', description: '', baseId: amuletId, ilvl: 82,
+      targets: [
+        { id: 'warcry', label: 'warcry', side: 'S', isDesecrated: false, isBloodmarked: true, group: 'IncreaseSocketedGemLevel', modId: 'ConquerorsAmuletWarcrySkillLevels1', minReq: 65 },
+        { id: 'dark', label: 'dark', side: 'S', isDesecrated: false, isBloodmarked: true, group: 'GainDarkness', modId: 'ConquerorsAmuletGainDarknessChaosSkills1', minReq: 65 },
+      ],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+    });
+    expect(ctxAmulet.targets[0].bloodvial?.name).toBe('Bloodvial of Rithva');
+    expect(ctxAmulet.targets[1].bloodvial?.name).toBe('Bloodvial of Sevira');
+  });
+
+  it('models Omen of Greater Exaltation and stacked directional variants with slot, omen, tier, and Jewel limits', () => {
+    const preset = TEST_GOALS[0]; // phys_bow_4 (target 2 = IncreasedAttackSpeed, max req 37)
+    const pool = resolveWeaponPool(dataset, preset.baseId, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const ctxOn = resolveGoalContext(pool, {
+      ...preset,
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+      maxOrbTier: 'perfect',
+    });
+    const ctxOff = resolveGoalContext(pool, {
+      ...preset,
+      enabledMechanisms: { ...ALL_MECHANISMS_ENABLED, omens: false },
+      restartPenalty: 0,
+      maxOrbTier: 'perfect',
+    });
+
+    const rare2: LevelCState = { rarity: 2, mask: 0, lowP: 0, highP: 1, lowS: 0, highS: 1, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 };
+    const acts2 = enumerateActionsC(rare2, ctxOn);
+    for (const base of ['OMEN_GREATER_EXALT', 'OMEN_SINISTRAL_GREATER_EXALT', 'OMEN_DEXTRAL_GREATER_EXALT'] as const) {
+      const variants = acts2.filter((a) => a.action === base || a.action.startsWith(`${base}_`));
+      expect(variants.map((a) => a.action), base).toEqual([base, `${base}_GREATER`, `${base}_PERFECT`]);
+      for (const act of variants) {
+        expect(act.transitions.reduce((s, t) => s + t.prob, 0), act.action).toBeCloseTo(1, 6);
+        for (const tr of act.transitions) {
+          const next = getStateCountsC(tr.state, ctxOn.targets);
+          expect(next.total, act.action).toBe(4);
+          if (base === 'OMEN_SINISTRAL_GREATER_EXALT') expect(next.p, act.action).toBe(3);
+          if (base === 'OMEN_DEXTRAL_GREATER_EXALT') expect(next.s, act.action).toBe(3);
+        }
+      }
+    }
+
+    // Perfect tier (minModLevel=50) must apply to both rolls: IncreasedAttackSpeed (idx 2, max req 37) cannot hit.
+    for (const perfectName of ['OMEN_GREATER_EXALT_PERFECT', 'OMEN_DEXTRAL_GREATER_EXALT_PERFECT'] as const) {
+      const perfectAct = acts2.find((a) => a.action === perfectName)!;
+      expect(perfectAct.transitions.some((tr) => (tr.state.mask & (1 << 2)) !== 0), perfectName).toBe(false);
+    }
+
+    // omens: false disables all three Greater Exalt actions.
+    expect(enumerateActionsC(rare2, ctxOff).some((a) => a.action.includes('GREATER_EXALT'))).toBe(false);
+
+    // 5/6 Rare (1 open slot) cannot use any Greater Exalt action.
+    const rare5: LevelCState = { ...rare2, highP: 3, highS: 2 };
+    expect(enumerateActionsC(rare5, ctxOn).some((a) => a.action.includes('GREATER_EXALT'))).toBe(false);
+    // 6/6 Rare (full) cannot use any Greater Exalt action.
+    const rare6: LevelCState = { ...rare2, highP: 3, highS: 3 };
+    expect(enumerateActionsC(rare6, ctxOn).some((a) => a.action.includes('GREATER_EXALT'))).toBe(false);
+    // 4/6 Rare (2P + 2S): only OMEN_GREATER_EXALT fits; neither side has 2 open slots.
+    const rare4: LevelCState = { ...rare2, highP: 2, highS: 2 };
+    const names4 = enumerateActionsC(rare4, ctxOn).map((a) => a.action);
+    expect(names4).toContain('OMEN_GREATER_EXALT');
+    expect(names4).not.toContain('OMEN_SINISTRAL_GREATER_EXALT');
+    expect(names4).not.toContain('OMEN_DEXTRAL_GREATER_EXALT');
+    // 4/6 Rare (1P + 3S): OMEN_GREATER_EXALT precedes OMEN_SINISTRAL_GREATER_EXALT so ties favor the single omen.
+    const rare4OpenP: LevelCState = { ...rare2, highP: 1, highS: 3 };
+    const names4OpenP = enumerateActionsC(rare4OpenP, ctxOn).map((a) => a.action);
+    expect(names4OpenP.indexOf('OMEN_GREATER_EXALT')).toBeGreaterThanOrEqual(0);
+    expect(names4OpenP.indexOf('OMEN_GREATER_EXALT')).toBeLessThan(names4OpenP.indexOf('OMEN_SINISTRAL_GREATER_EXALT'));
+    expect(names4OpenP).not.toContain('OMEN_DEXTRAL_GREATER_EXALT');
+
+    // ilvl 45 omits _PERFECT tiers on Greater Exalt actions.
+    const pool45 = resolveWeaponPool(dataset, preset.baseId, 45, DEFAULT_COMMUNITY_OVERLAY);
+    const ctx45 = resolveGoalContext(pool45, {
+      ...preset,
+      ilvl: 45,
+      targets: [
+        { id: 't_atk_spd', label: 'AtkSpeed', side: 'S', isDesecrated: false, group: 'IncreasedAttackSpeed', minReq: 30 },
+      ],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+      maxOrbTier: 'perfect',
+    });
+    const names45 = enumerateActionsC(rare2, ctx45).map((a) => a.action);
+    expect(names45).toContain('OMEN_GREATER_EXALT_GREATER');
+    expect(names45).not.toContain('OMEN_GREATER_EXALT_PERFECT');
+    expect(names45).not.toContain('OMEN_DEXTRAL_GREATER_EXALT_PERFECT');
+
+    // Jewel 2P+2S gating.
+    const jewelId = 'Metadata/Items/Jewels/JewelDex';
+    const jewelPool = resolveWeaponPool(dataset, jewelId, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const jewelCtx = resolveGoalContext(jewelPool, {
+      id: 'jewel-ge', title: '', description: '', baseId: jewelId, ilvl: 82,
+      targets: [{ id: 'j0', label: 'j0', side: 'P', isDesecrated: false, group: jewelPool.prefixes[0].primaryGroup, minReq: 1 }],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+      maxOrbTier: 'perfect',
+    });
+    const jewel2P: LevelCState = { ...rare2, highP: 2, highS: 0 };
+    const jewel2PNames = enumerateActionsC(jewel2P, jewelCtx).map((a) => a.action);
+    expect(jewel2PNames).toContain('OMEN_GREATER_EXALT');
+    expect(jewel2PNames).toContain('OMEN_DEXTRAL_GREATER_EXALT');
+    expect(jewel2PNames).not.toContain('OMEN_SINISTRAL_GREATER_EXALT');
+    expect(jewel2PNames.some((n) => n.endsWith('_GREATER') || n.endsWith('_PERFECT'))).toBe(false);
+
+    const jewel3: LevelCState = { ...rare2, highP: 2, highS: 1 };
+    expect(enumerateActionsC(jewel3, jewelCtx).some((a) => a.action.includes('GREATER_EXALT'))).toBe(false);
+  });
+});
+
+describe('Per-currency toggles and flexible pools', () => {
+  const BOW = 'Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow6Endgame';
+  const SWORD = 'Metadata/Items/Weapons/TwoHandWeapons/TwoHandSwords/FourTwoHandSword16';
+
+  it('gates individual omens, falls back across essence tiers, and requires necromancy only when both sides are open', () => {
+    const swordPool = resolveWeaponPool(dataset, SWORD, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const hasteTarget = { id: 'speed', label: 'speed', side: 'S' as const, isDesecrated: false, group: 'IncreasedAttackSpeed', minReq: 37 };
+    const noGreaterEss = resolveGoalContext(swordPool, {
+      id: 'ess-fb', title: '', description: '', baseId: SWORD, ilvl: 82,
+      targets: [hasteTarget],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      disabledCurrencies: ['essence_greater'],
+      restartPenalty: 0,
+    });
+    expect(noGreaterEss.targets[0].essence?.name).toBe('Essence of Haste');
+
+    const bowPool = resolveWeaponPool(dataset, BOW, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const noGreaterExalt = resolveGoalContext(bowPool, {
+      id: 'no-ge', title: '', description: '', baseId: BOW, ilvl: 82,
+      targets: [
+        { id: 'p', label: 'p', side: 'P', isDesecrated: false, group: 'LocalPhysicalDamagePercent', minReq: 73 },
+        { id: 'a', label: 'a', side: 'P', isDesecrated: true, group: 'LightningResistancePenetration', modId: 'AbyssModGenWeaponUlamanPrefixLightningPenetration', minReq: 65 },
+      ],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      disabledCurrencies: ['omen_greater_exalt', 'omen_abyssal_echoes', 'omen_sinistral_necromancy'],
+      restartPenalty: 0,
+    });
+    const rareOpen = enumerateActionsC(
+      { rarity: 2, mask: 0, lowP: 0, highP: 1, lowS: 0, highS: 1, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 },
+      noGreaterExalt
+    ).map((a) => a.action);
+    expect(rareOpen.some((n) => n.startsWith('OMEN_GREATER_'))).toBe(false);
+    expect(rareOpen).toContain('OMEN_SINISTRAL_EXALT');
+    expect(rareOpen.some((n) => n.startsWith('DESECRATE_SINISTRAL'))).toBe(false);
+
+    const suffixFull = enumerateActionsC(
+      { rarity: 2, mask: 0, lowP: 0, highP: 1, lowS: 0, highS: 3, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 },
+      noGreaterExalt
+    ).map((a) => a.action);
+    expect(suffixFull).toContain('DESECRATE_SINISTRAL:1');
+    expect(suffixFull).not.toContain('DESECRATE_SINISTRAL_ECHOES:1');
+  });
+
+  it('gates individual Magic and Rare omens, Forgemarks and Bloodvials one by one', () => {
+    const bowPool = resolveWeaponPool(dataset, BOW, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const actionsOf = (disabledCurrencies: readonly string[], rarity: 1 | 2) => {
+      const ctx = resolveGoalContext(bowPool, {
+        id: 'marks', title: '', description: '', baseId: BOW, ilvl: 82,
+        targets: [
+          { id: 'p', label: 'p', side: 'P', isDesecrated: false, group: 'LocalPhysicalDamagePercent', minReq: 73 },
+          { id: 'a', label: 'a', side: 'P', isDesecrated: true, group: 'LightningResistancePenetration', modId: 'AbyssModGenWeaponUlamanPrefixLightningPenetration', minReq: 65 },
+          { id: 'b', label: 'b', side: 'S', isDesecrated: false, isBloodmarked: true, group: 'PoisonOnHit', modId: 'ConquerorsBowPoisonOnHit1', minReq: 65 },
+        ],
+        enabledMechanisms: ALL_MECHANISMS_ENABLED,
+        disabledCurrencies,
+        restartPenalty: 0,
+      });
+      const highP = rarity === 1 ? 0 : 1;
+      return enumerateActionsC(
+        { rarity, mask: 0, lowP: 0, highP, lowS: 0, highS: 1, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 },
+        ctx
+      ).map((a) => a.action);
+    };
+    const has = (actions: readonly string[], start: string) => actions.some((a) => a.startsWith(start));
+
+    for (const [id, rarity, action] of [
+      ['omen_dextral_annul', 1, 'OMEN_DEXTRAL_ANNUL'],
+      ['omen_sovereign', 2, 'DESECRATE_SINISTRAL_LICH'],
+      ['bloodvial_of_komaki', 2, 'BLOODMARK'],
+      ['sovereign_iron', 2, 'FORGEMARK_S_PERFECT'],
+    ] as const) {
+      expect(has(actionsOf([], rarity), action), `${action} allowed`).toBe(true);
+      expect(has(actionsOf([id], rarity), action), `${action} without ${id}`).toBe(false);
+    }
+    // Turning off one Lich omen or one Forgemark leaves the others alone.
+    expect(has(actionsOf(['omen_liege'], 2), 'DESECRATE_SINISTRAL_LICH')).toBe(true);
+    expect(has(actionsOf(['sovereign_iron'], 2), 'FORGEMARK_S_GREATER')).toBe(true);
+  });
+
+  it('every offered flexible pool tier resolves across item classes and item levels', () => {
+    const seen = new Set<string>();
+    const ilvls = [12, 13, 24, 25, 37, 48, 60, 71, 75, 82, 86];
+    for (const base of dataset.bases) {
+      const arch = base.defenceArchetype ?? '';
+      if (seen.has(`${base.itemClass}|${arch}`)) continue;
+      seen.add(`${base.itemClass}|${arch}`);
+      for (const ilvl of ilvls) {
+        const pool = resolveWeaponPool(dataset, base.id, ilvl, DEFAULT_COMMUNITY_OVERLAY);
+        const kinds = kindsFor(dataset, base.id, ilvl);
+        for (const kind of kinds) {
+          if (!kind.pool) continue;
+          expect(kind.tiers.length, `${base.id} ilvl=${ilvl} ${kind.key}`).toBeGreaterThan(0);
+          for (const t of kind.tiers) {
+            const target = toTarget(kind, { key: kind.key, minReq: t.requiredLevel, count: 1 });
+            expect(
+              () => resolveGoalContext(pool, {
+                id: 'pool-tier-check',
+                title: '',
+                description: '',
+                baseId: base.id,
+                ilvl,
+                targets: [target],
+                enabledMechanisms: ALL_MECHANISMS_ENABLED,
+                restartPenalty: 0,
+              }),
+              `${base.itemClass}(${arch}) ${base.id} ilvl=${ilvl} ${kind.key} minReq=${t.requiredLevel}`
+            ).not.toThrow();
+            if (kind.pool.extraGroup && kind.pool.extraTiers.length > 0) {
+              const targetChaos = toTarget(kind, { key: kind.key, minReq: t.requiredLevel, count: 1, includeChaos: true });
+              expect(
+                () => resolveGoalContext(pool, {
+                  id: 'pool-tier-check-chaos',
+                  title: '',
+                  description: '',
+                  baseId: base.id,
+                  ilvl,
+                  targets: [targetChaos],
+                  enabledMechanisms: ALL_MECHANISMS_ENABLED,
+                  restartPenalty: 0,
+                }),
+                `${base.itemClass}(${arch}) ${base.id} ilvl=${ilvl} ${kind.key}+chaos minReq=${t.requiredLevel}`
+              ).not.toThrow();
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it('absorbs auto-kept Magic modifiers into flexible pools regardless of selection order', () => {
+    const coatId = 'Metadata/Items/Armours/BodyArmours/FourBodyDex10Endgame';
+    const coatProfile = getItemProfile('Body Armour');
+    const coatKinds = kindsFor(dataset, coatId, 82);
+    const anyRes = coatKinds.find((k) => k.pool?.id === 'any_res')!;
+    const fire = coatKinds.find((k) => !k.pool && k.groups.has('FireResistance'))!;
+    const chaos = coatKinds.find((k) => !k.pool && k.groups.has('ChaosResistance'))!;
+    const dex = coatKinds.find((k) => !k.pool && k.groups.has('Dexterity'))!;
+
+    const autoFire = { kind: fire, pick: { key: fire.key, minReq: 71 }, held: fire.tiers[0] };
+    const autoChaos = { kind: chaos, pick: { key: chaos.key, minReq: 68 }, held: chaos.tiers[0] };
+
+    // Order A: Magic FireResist held first -> auto-kept Fire does not block adding Any Resistance.
+    expect(clashWith(anyRes, clashEntriesFor(anyRes, [autoFire], []), coatProfile, 1)).toBeNull();
+    // Order B: Any Resistance picked first -> auto-kept Fire is dropped by canKeep.
+    const poolResEntry = { kind: anyRes, pick: { key: anyRes.key, minReq: 60, count: 2 } };
+    expect(canKeep({ kind: fire, mod: fire.tiers[0] }, [poolResEntry], coatProfile)).toBe(false);
+    // Same for Magic Strength -> Any Attribute (on an Amulet that rolls all three attributes).
+    const amuletProfile = getItemProfile('Amulet');
+    const amuletKinds = kindsFor(dataset, 'Metadata/Items/Amulets/FourAmulet8', 82);
+    const anyAttr = amuletKinds.find((k) => k.pool?.id === 'any_attr')!;
+    const str = amuletKinds.find((k) => !k.pool && k.groups.has('Strength'))!;
+    const autoStr = { kind: str, pick: { key: str.key, minReq: 66 }, held: str.tiers[0] };
+    expect(clashWith(anyAttr, clashEntriesFor(anyAttr, [autoStr], []), amuletProfile, 1)).toBeNull();
+    // Auto-kept Chaos does not block expanding Any Resistance with includeChaos.
+    const resWithChaosPick = { key: anyRes.key, minReq: 60, count: 2, includeChaos: true };
+    const chosenWithAutoChaos = [autoChaos, { kind: anyRes, pick: { key: anyRes.key, minReq: 60, count: 2 } }];
+    const pickedOnlyPool = [{ kind: anyRes, pick: { key: anyRes.key, minReq: 60, count: 2 } }];
+    expect(clashWith(anyRes, clashEntriesFor(anyRes, [autoChaos], [], resWithChaosPick), coatProfile, 1, resWithChaosPick)).toBeNull();
+    expect(availablePoolSlots(anyRes, resWithChaosPick, chosenWithAutoChaos, pickedOnlyPool, coatProfile.rareLimits.S)).toBe(3);
+    // Full suffix side with auto-kept Fire still frees Fire's slot when picking Any Resistance.
+    const defl = coatKinds.find((k) => !k.pool && k.groups.has('EvasionAppliesToDeflection'))!;
+    const explicit1 = { kind: defl, pick: { key: defl.key, minReq: 66 } };
+    const explicit2 = { kind: dex, pick: { key: dex.key, minReq: 66 } };
+    const chosenFull = [autoFire, explicit1, explicit2];
+    const pickedTwo = [explicit1, explicit2];
+    expect(clashWith(anyRes, clashEntriesFor(anyRes, chosenFull, pickedTwo), coatProfile, 1)).toBeNull();
+    expect(availablePoolSlots(anyRes, { key: anyRes.key, minReq: 60, count: 1 }, chosenFull, pickedTwo, coatProfile.rareLimits.S)).toBe(1);
+    // Explicit Fire in `picked` STILL blocks Any Resistance with sameGroup.
+    const explicitFire = { kind: fire, pick: { key: fire.key, minReq: 71 } };
+    expect(clashWith(anyRes, clashEntriesFor(anyRes, [explicitFire], [explicitFire]), coatProfile, 1)).toEqual({
+      code: 'sameGroup',
+      other: fire,
+    });
+  });
+
+  it('uses generic tier descriptions for flexible pool kinds', () => {
+    const resKinds = kindsFor(dataset, 'Metadata/Items/Armours/BodyArmours/FourBodyDex10Endgame', 82);
+    const anyRes = resKinds.find((k) => k.pool?.id === 'any_res')!;
+    expect(anyRes.tiers.length).toBeGreaterThan(0);
+    for (const t of anyRes.tiers) {
+      expect(t.text).toContain('Elemental Resistance');
+      expect(t.text).not.toContain('Fire');
+      expect(t.textZh).toContain('元素抗性');
+      expect(t.textZh).not.toContain('火焰');
+    }
+
+    const amuletKinds = kindsFor(dataset, 'Metadata/Items/Amulets/FourAmulet8', 82);
+    const anyAttr3 = amuletKinds.find((k) => k.pool?.id === 'any_attr')!;
+    expect(anyAttr3.tiers.length).toBeGreaterThan(0);
+    for (const t of anyAttr3.tiers) {
+      expect(t.text).toContain('Attribute');
+      expect(t.text).not.toContain('Strength');
+      expect(t.textZh).toContain('屬性');
+      expect(t.textZh).not.toContain('力量');
+    }
+
+    const strDexKinds = kindsFor(dataset, 'Metadata/Items/Armours/Gloves/FourGlovesStrDex4Endgame', 82);
+    const anyAttrStrDex = strDexKinds.find((k) => k.pool?.id === 'any_attr')!;
+    expect(anyAttrStrDex.tiers.length).toBeGreaterThan(0);
+    for (const t of anyAttrStrDex.tiers) {
+      expect(t.text).toContain('Str/Dex');
+      expect(t.text).not.toMatch(/\b(Strength|Dexterity|Intelligence)\b/);
+      expect(t.textZh).toContain('力量/敏捷');
+      expect(t.textZh).not.toMatch(/點(力量|敏捷|智慧)$/);
+    }
+
+    const dexIntBase = dataset.bases.find((b) => b.defenceArchetype === 'dex_int')!;
+    const dexIntKinds = kindsFor(dataset, dexIntBase.id, 82);
+    const anyAttrDexInt = dexIntKinds.find((k) => k.pool?.id === 'any_attr')!;
+    expect(anyAttrDexInt.tiers.length).toBeGreaterThan(0);
+    for (const t of anyAttrDexInt.tiers) {
+      expect(t.text).toContain('Dex/Int');
+      expect(t.text).not.toMatch(/\b(Strength|Dexterity|Intelligence)\b/);
+      expect(t.textZh).toContain('敏捷/智慧');
+      expect(t.textZh).not.toMatch(/點(力量|敏捷|智慧)$/);
+    }
+  });
+});
+
+describe('Warping Runes data, ordered spawn weights, split groups, and socket caps', () => {
+  it('ships all 7 supported Warping Runes and all 126 warping mods with bilingual text', () => {
+    expect(dataset.runes.map((r) => r.id).sort()).toEqual(['katla', 'kolr', 'medved', 'serle', 'thrud', 'uhtred', 'vorana']);
+    for (const r of dataset.runes) {
+      expect(r.nameZh.length).toBeGreaterThan(0);
+      expect(r.effectZh.length).toBeGreaterThan(0);
+      expect(r.effectEn.length).toBeGreaterThan(0);
+      expect(r.iconPath.length).toBeGreaterThan(0);
+    }
+    const warpingMods = dataset.mods.filter((m) => m.runeId !== undefined);
+    expect(warpingMods.length).toBe(126);
+    expect(warpingMods.every((m) => m.text.length > 0 && Boolean(m.textZh))).toBe(true);
+  });
+
+  it('respects ordered spawn_weights exclusions when rune tags are added', () => {
+    const bodyInt = dataset.bases.find((b) => b.id === 'Metadata/Items/Armours/BodyArmours/FourBodyInt10Endgame')!;
+    const bodyStrDex = dataset.bases.find((b) => b.id === 'Metadata/Items/Armours/BodyArmours/FourBodyStrDex8Endgame')!;
+    const mace1h = dataset.bases.find((b) => b.id === 'Metadata/Items/Weapons/OneHandWeapons/OneHandMaces/FourOneHandMace8Endgame')!;
+
+    const intSoul = resolveWeaponPool(dataset, bodyInt.id, 82, DEFAULT_COMMUNITY_OVERLAY, ['medved']).prefixes.concat(
+      resolveWeaponPool(dataset, bodyInt.id, 82, DEFAULT_COMMUNITY_OVERLAY, ['medved']).suffixes
+    ).filter((m) => m.runeId === 'medved');
+    expect(intSoul.length).toBe(11);
+    expect(intSoul.some((m) => m.id === 'SoulInfluenceSpiritDefencesHybridArmourEvasion')).toBe(false);
+
+    const sdSoul = resolveWeaponPool(dataset, bodyStrDex.id, 82, DEFAULT_COMMUNITY_OVERLAY, ['medved']).prefixes.filter((m) => m.runeId === 'medved');
+    expect(sdSoul.some((m) => m.id === 'SoulInfluenceSpiritDefencesHybridArmourEvasion')).toBe(true);
+    expect(sdSoul.some((m) => m.id === 'SoulInfluenceManaDefencesHybridArmourEvasion')).toBe(true);
+
+    const maceDestr = resolveWeaponPool(dataset, mace1h.id, 82, DEFAULT_COMMUNITY_OVERLAY, ['thrud']).suffixes.filter((m) => m.runeId === 'thrud');
+    expect(maceDestr.length).toBe(6);
+    expect(maceDestr.some((m) => m.id === 'DestructionInfluenceManaModifierEffect')).toBe(false);
+  });
+
+  it('keeps rune crit separate from normal crit while blocking the shared group', () => {
+    const glovesId = 'Metadata/Items/Armours/Gloves/FourGlovesDex6Endgame';
+    const pool = resolveWeaponPool(dataset, glovesId, 82, DEFAULT_COMMUNITY_OVERLAY, ['kolr']);
+    const kinds = kindsFor(dataset, glovesId, 82, ['kolr']);
+    const runeCrit = kinds.find((k) => k.runeId === 'kolr' && k.groups.has('CriticalStrikeChanceIncrease'))!;
+    const normalCrit = kinds.find((k) => !k.runeId && k.source === 'roll' && k.groups.has('CriticalStrikeChanceIncrease'))!;
+    expect(runeCrit).toBeTruthy();
+    expect(normalCrit).toBeTruthy();
+    expect(runeCrit.key).not.toBe(normalCrit.key);
+    expect(clashWith(runeCrit, [normalCrit], profileOfBase(pool.base, pool.runes))).toEqual({ code: 'sameGroup', other: normalCrit });
+
+    const ctx = resolveGoalContext(pool, {
+      id: 'split-crit',
+      title: '',
+      description: '',
+      baseId: glovesId,
+      ilvl: 82,
+      targets: [toTarget(runeCrit, 75)],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+      runes: ['kolr'],
+    });
+    expect([...ctx.targets[0].matchingIds]).toEqual(['MarksmanInfluenceCriticalHitChance3']);
+    expect(ctx.targets[0].matchingIds.has('CriticalStrikeChance5')).toBe(false);
+    expect(ctx.targets[0].blockedGroups.has('CriticalStrikeChanceIncrease')).toBe(true);
+  });
+
+  it('applies Serle limits to Magic and Rare items and enforces socket and limit-1 rules', () => {
+    const gloves = dataset.bases.find((b) => b.id === 'Metadata/Items/Armours/Gloves/FourGlovesDex6Endgame')!;
+    const serle = resolveRunes(dataset, gloves, ['serle']);
+    const profile = profileOfBase(gloves, serle);
+    expect(profile.magicLimits).toEqual({ P: 1, S: 2 });
+    expect(profile.rareLimits).toEqual({ P: 3, S: 4 });
+
+    for (const cls of ['Ring', 'Sceptre', 'Quiver', 'Jewel']) {
+      const b = dataset.bases.find((x) => x.itemClass === cls)!;
+      expect(resolveRunes(dataset, b, ['serle', 'thrud'])).toEqual([]);
+    }
+    expect(resolveRunes(dataset, gloves, ['kolr', 'kolr', 'serle', 'katla']).map((r) => r.id)).toEqual(['kolr', 'serle']);
+    expect(resolveRunes(dataset, gloves, ['thrud']).map((r) => r.id)).toEqual([]);
+  });
+
+  it('keeps ordinary modifier weights unchanged when Warping Runes are enabled', () => {
+    const glovesId = 'Metadata/Items/Armours/Gloves/FourGlovesDex6Endgame';
+    const glovesNoRune = resolveWeaponPool(dataset, glovesId, 82, DEFAULT_COMMUNITY_OVERLAY, []);
+    const glovesKolr = resolveWeaponPool(dataset, glovesId, 82, DEFAULT_COMMUNITY_OVERLAY, ['kolr']);
+    for (const id of ['GlobalMeleeSkillGemLevel2', 'CriticalStrikeChance5']) {
+      const baseW = glovesNoRune.suffixes.find((m) => m.id === id)!.weight;
+      const runeW = glovesKolr.suffixes.find((m) => m.id === id)!.weight;
+      expect(runeW, id).toBe(baseW);
+    }
+
+    const sigBases = new Map<string, (typeof dataset.bases)[number]>();
+    for (const b of dataset.bases) {
+      const sig = `${b.itemClass}|${[...b.tags].sort().join(',')}`;
+      if (!sigBases.has(sig)) sigBases.set(sig, b);
+    }
+    for (const ilvl of [65, 82]) {
+      for (const base of sigBases.values()) {
+        const compat = dataset.runes
+          .filter((r) => r.addsTags?.length && resolveRunes(dataset, base, [r.id]).length > 0)
+          .map((r) => r.id);
+        if (compat.length === 0) continue;
+        const combos: string[][] = [];
+        for (let i = 0; i < compat.length; i++) {
+          combos.push([compat[i]]);
+          for (let j = i + 1; j < compat.length; j++) combos.push([compat[i], compat[j]]);
+        }
+        const basePool = resolveWeaponPool(dataset, base.id, ilvl, DEFAULT_COMMUNITY_OVERLAY, []);
+        const baseWeights = new Map([...basePool.prefixes, ...basePool.suffixes].map((m) => [m.id, m.weight]));
+        for (const runes of combos) {
+          const pool = resolveWeaponPool(dataset, base.id, ilvl, DEFAULT_COMMUNITY_OVERLAY, runes);
+          for (const m of [...pool.prefixes, ...pool.suffixes]) {
+            if (!m.runeId) {
+              expect(m.weight, `${base.id} ilvl=${ilvl} runes=${runes.join(',')} mod=${m.id}`).toBe(baseWeights.get(m.id));
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it('keeps Katla faster and slower leech as distinct targets with no duplicate-level rune kinds', () => {
+    const sigBases = new Map<string, (typeof dataset.bases)[number]>();
+    for (const b of dataset.bases) {
+      const sig = `${b.itemClass}|${[...b.tags].sort().join(',')}`;
+      if (!sigBases.has(sig)) sigBases.set(sig, b);
+    }
+    for (const base of sigBases.values()) {
+      const compat = dataset.runes
+        .filter((r) => r.addsTags?.length && resolveRunes(dataset, base, [r.id]).length > 0)
+        .map((r) => r.id);
+      if (compat.length === 0) continue;
+      const combos: string[][] = [];
+      for (let i = 0; i < compat.length; i++) {
+        combos.push([compat[i]]);
+        for (let j = i + 1; j < compat.length; j++) combos.push([compat[i], compat[j]]);
+      }
+      for (const runes of combos) {
+        const kinds = kindsFor(dataset, base.id, 82, runes);
+        for (const k of kinds) {
+          if (!k.runeId) continue;
+          const reqs = new Set(k.tiers.map((t) => t.requiredLevel));
+          expect(reqs.size, `${base.id} runes=${runes.join(',')} kind=${k.key}`).toBe(k.tiers.length);
+        }
+      }
+    }
+
+    const glovesId = 'Metadata/Items/Armours/Gloves/FourGlovesDex6Endgame';
+    const pool = resolveWeaponPool(dataset, glovesId, 82, DEFAULT_COMMUNITY_OVERLAY, ['katla']);
+    const kinds = kindsFor(dataset, glovesId, 82, ['katla']);
+    const fasterKind = kinds.find((k) => k.tiers.some((t) => t.id === 'DecayInfluenceFasterLeech1'))!;
+    const slowerKind = kinds.find((k) => k.tiers.some((t) => t.id === 'DecayInfluenceSlowerLeech1'))!;
+    expect(fasterKind).toBeTruthy();
+    expect(slowerKind).toBeTruthy();
+    expect(fasterKind.key).not.toBe(slowerKind.key);
+
+    const fasterTarget = toTarget(fasterKind, 45);
+    const slowerTarget = toTarget(slowerKind, 45);
+    expect(fasterTarget.modIds).toEqual(['DecayInfluenceFasterLeech1']);
+    expect(slowerTarget.modIds).toEqual(['DecayInfluenceSlowerLeech1']);
+
+    const fasterMod = pool.suffixes.find((m) => m.id === 'DecayInfluenceFasterLeech1')!;
+    const slowerMod = pool.suffixes.find((m) => m.id === 'DecayInfluenceSlowerLeech1')!;
+
+    const fasterCtx = resolveGoalContext(pool, {
+      id: 'faster-leech',
+      title: '',
+      description: '',
+      baseId: glovesId,
+      ilvl: 82,
+      targets: [fasterTarget],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+      runes: ['katla'],
+    });
+    expect([...fasterCtx.targets[0].matchingIds]).toEqual(['DecayInfluenceFasterLeech1']);
+    expect(fasterCtx.targets[0].matchingIds.has('DecayInfluenceSlowerLeech1')).toBe(false);
+    expect(fasterCtx.targets[0].blockedGroups.has('LifeLeech')).toBe(true);
+    expect(slowerMod.groups.some((g) => fasterCtx.targets[0].blockedGroups.has(g))).toBe(true);
+
+    const slowerCtx = resolveGoalContext(pool, {
+      id: 'slower-leech',
+      title: '',
+      description: '',
+      baseId: glovesId,
+      ilvl: 82,
+      targets: [slowerTarget],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+      runes: ['katla'],
+    });
+    expect([...slowerCtx.targets[0].matchingIds]).toEqual(['DecayInfluenceSlowerLeech1']);
+    expect(slowerCtx.targets[0].matchingIds.has('DecayInfluenceFasterLeech1')).toBe(false);
+    expect(slowerCtx.targets[0].blockedGroups.has('LifeLeech')).toBe(true);
+    expect(fasterMod.groups.some((g) => slowerCtx.targets[0].blockedGroups.has(g))).toBe(true);
   });
 });

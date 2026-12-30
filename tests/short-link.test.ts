@@ -37,6 +37,23 @@ describe('short links', () => {
     expect(r.status).toBe(302);
     expect(r.headers.get('location')).toBe(`/?a=1#${PLAN}`);
     expect((await visit('nothing')).status).toBe(404);
+
+    const rarePlan = `${PLAN.split('&blue=')[0]}&rare=LocalIncreasedPhysicalDamagePercent7:f,Strength3:c,-`;
+    expect((await create(rarePlan)).status).toBe(200);
+
+    const finePlan = `${PLAN.replace('off=omens', 'off=essences,+essence_perfect,omen_greater_exalt,chaos')}`;
+    expect((await create(finePlan)).status).toBe(200);
+
+    const poolPlan = 'base=Items/Armours/BodyArmours/FourBodyDex10Endgame&ilvl=82&mods=EvasionGrantsDeflection5,pool:resc:2:FireResist7';
+    expect((await create(poolPlan)).status).toBe(200);
+
+    const runePlan = 'base=Items/Armours/Gloves/FourGlovesDex6Endgame&ilvl=82&mods=pool:resc:4:FireResist6&runes=kolr,serle';
+    expect((await create(runePlan)).status).toBe(200);
+
+    const costPlan = `${runePlan}&mode=cost&baseprice=2.5`;
+    expect((await create(costPlan)).status).toBe(200);
+    expect((await create(`${runePlan}&mode=cost&baseprice=1.5div`)).status).toBe(200);
+    expect((await create(`${runePlan}&mode=cost&baseprice=15c`)).status).toBe(200);
   });
 
   it('never overwrites a code taken by another plan', async () => {

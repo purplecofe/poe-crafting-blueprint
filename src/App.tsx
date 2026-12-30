@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { CURRENCY_ICON_PATHS } from './data/assets';
+import { isRareOnlyBase, maxRuneSocketsOfClass } from './data/baseRules';
 import { isoDateOf, parseWeaponDataset } from './data/loader';
+import { costModelFor, DEFAULT_BASE_PRICE, DIVINE_PER_HOUR, hoursOf, isBasePrice, objectiveOf, PLAN_MODES, type PlanMode } from './data/effort';
+import { formatPrice, fromExalted, toExalted, toExaltedPriceBook } from './data/prices';
 import {
+  BLOODVIALS,
   canStartFromMagic,
   CURRENCY_TIER_ORDER,
   getItemProfile,
@@ -9,12 +12,16 @@ import {
   OPTIONAL_MECHANISMS,
   profileOfBase,
   requiredLevelOf,
+  resolveRunes,
   type AffixSide,
   type CraftingGoal,
+  type CraftingRuneId,
   type CurrencyTier,
   type DefenceArchetype,
   type MacroCategory,
   type MechanismId,
+  type PriceSnapshot,
+  type PriceUnit,
   type ResolvedMod,
   type WeaponBase,
   type WeaponDataset,
@@ -23,15 +30,38 @@ import { DEFAULT_COMMUNITY_OVERLAY } from './data/weightOverlay';
 import { errorDetail, type ErrorDetail } from './errors';
 import { LocaleProvider, useWords, WORDS } from './i18n';
 import { faqPathFor, HTML_LANG, initialLocale, pathFor, saveLocale, type Locale } from './i18n/locale';
+import {
+  abyssBoneToggleId,
+  CURRENCY_GROUP_ORDER,
+  CURRENCY_ITEMS_BY_GROUP,
+  CURRENCY_TOGGLE_BY_ID,
+  disabledEssenceTiersFromOffSet,
+  essenceTierToggleId,
+  markToggleId,
+  normalizeOffSet,
+  type CurrencyToggleItem,
+} from './rules/mechanicsRegistry';
+import type { RefinedCount } from './solver/refine';
 import type { RouteMap } from './solver/routeMap';
 import type { WorkerRequest, WorkerResponse } from './solver/solver.worker';
-import { accepted, canKeep, carryMagic, carryPicks, clashWith, defaultMinReq, findHeld, heldMagic, kindsFor, toTarget, type AffixKind, type MagicPlan, type Pick } from './ui/affixes';
+import {
+  accepted, addRareMod, availablePoolSlots, canKeep, canTarget, carryMagic, carryPicks, clashEntriesFor, clashWith, defaultMinReq, effectiveGroups, findHeldById, findOnRare, fitRare, heldMagic, isHeldOnly, plainRare,
+  kindsFor, poolMatchesMod, slotsOf, sourceTaken, toRareStart, toTarget, usedSlots, withSource, type AffixKind, type Clash, type Held, type MagicPlan, type Pick, type RarePlan,
+} from './ui/affixes';
 import { useCanvas, useNarrow } from './ui/canvas';
 import { Img, Rich } from './ui/cards';
-import { AffixPicker, BaseCard, Branch, HeldMod, MagicAffixPicker, Picked, SideTag, Step, times, type MagicAffixRole } from './ui/nodes';
+import { AffixPicker, BaseCard, Branch, HeldAffixPicker, HeldMod, Picked, SideTag, Step, times, type MagicAffixRole } from './ui/nodes';
 import { StatusScreen } from './ui/status';
 import { importItem } from './ui/itemText';
-import { planFromHash, planToHash, rememberPlan, type PlanNote } from './ui/planLink';
+import { offSetOfPlan, planFromHash, planToHash, rememberPlan, type PlanNote } from './ui/planLink';
+import {
+  fetchPricesFromApi,
+  isSnapshotFresh,
+  loadCachedSnapshot,
+  loadPriceUnit,
+  saveCachedSnapshot,
+  savePriceUnit,
+} from './ui/priceStore';
 import { TopBar } from './ui/topbar';
 
 const MACRO_TABS: readonly MacroCategory[] = ['weapon', 'armour', 'offhand', 'accessory', 'jewel'];
@@ -46,12 +76,6 @@ const DEFENCE_ORDER: readonly DefenceArchetype[] = [
   'str_dex_int',
 ];
 
-/** Desecration is missing because its bone depends on the item. */
-const METHOD_ICONS: Readonly<Record<Exclude<MechanismId, 'desecration'>, string>> = {
-  essences: CURRENCY_ICON_PATHS.essence_haste,
-  omens: CURRENCY_ICON_PATHS.omen_sinistral_exalt,
-  fracture: CURRENCY_ICON_PATHS.fracture,
-};
 const FIRST_SHOWN = 3;
 const PASTE_KEYS = navigator.userAgent.includes('Mac') ? '⌘V' : 'Ctrl+V';
 const HOME = { z: 0.8, fx: 0.7, top: 60 };
@@ -60,14 +84,56 @@ const HOME = { z: 0.8, fx: 0.7, top: 60 };
 const SLOW_LOAD_MS = 20_000;
 /** Stop a solve that runs this long so slow devices do not spin forever. */
 const SOLVE_TIMEOUT_MS = 30_000;
+/** Six targets on a Rare item can take three tries to fit within the state cap. */
+const RARE_TIMEOUT_MS = 90_000;
+/** Keep an idle worker briefly so price edits and mode toggles reuse the built graph. */
+const WORKER_IDLE_MS = 60_000;
+const PRICE_UNITS: readonly PriceUnit[] = ['exalted', 'divine', 'chaos'];
+/** Improving only replaces a route that is already on screen, so it may take longer, but not forever. */
+const IMPROVE_TIMEOUT_MS = 180_000;
 
-type Open = 'class' | 'base' | 'P' | 'S' | 'limits' | null;
+type Open = 'class' | 'base' | 'P' | 'S' | 'limits' | 'mode' | null;
 /** Set in vite.config.ts. */
 declare const __DATA_URL__: string;
 
 /** A route refers to targets by index, so keep the affixes it was solved for while a newer one is computed. */
-type Solved = { readonly map: RouteMap; readonly targets: readonly AffixKind[] };
+type Solved = {
+  readonly map: RouteMap;
+  readonly targets: readonly AffixKind[];
+  readonly refined: Extract<WorkerResponse, { type: 'REFINED' }> | null;
+  readonly skippedWhittling: boolean;
+  /** This is a quick first route and the worker is still looking for a better one. */
+  readonly improving: boolean;
+  /** A better route that arrived while the player was following this one. */
+  readonly better: Solved | null;
+};
+/** The same change to whichever route the worker is still working on. */
+const updateLatest = (s: Solved, change: Partial<Solved>): Solved => (s.better ? { ...s, better: { ...s.better, ...change } } : { ...s, ...change });
+const NOT_REFINED: Solved['refined'] = { type: 'REFINED', own: null, fresh: null, done: true };
+/** Counts closer than this are the same to a player: the solver's own estimate can be off by a few percent. */
+const ABOUT_EQUAL = 0.05;
 type Solve = { status: 'idle' | 'busy' | 'done' } | { status: 'error'; error: ErrorDetail };
+
+/** Keeps what is being typed, such as an empty field, and passes on only prices that make sense. */
+function PriceInput({ id, value, onChange }: { id?: string; value: number; onChange: (n: number) => void }) {
+  const [text, setText] = useState(String(value));
+  return (
+    <input
+      id={id}
+      type="number"
+      min={0}
+      step="any"
+      inputMode="decimal"
+      value={text}
+      onChange={(e) => {
+        setText(e.target.value);
+        const n = Number(e.target.value);
+        if (e.target.value !== '' && isBasePrice(n)) onChange(n);
+      }}
+      onBlur={() => setText(String(value))}
+    />
+  );
+}
 
 function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   data: WeaponDataset;
@@ -85,15 +151,46 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   const [baseId, setBaseId] = useState<string | null>(initial.base?.id ?? null);
   const [allBases, setAllBases] = useState(false);
   const [ilvl, setIlvl] = useState(initial.ilvl);
+  const [runes, setRunes] = useState<readonly CraftingRuneId[]>(initial.runes ?? []);
   const [picks, setPicks] = useState<readonly Pick[]>(initial.picks);
-  const [mechs, setMechs] = useState(initial.mechs);
+  const [offCurrencies, setOffCurrencies] = useState<ReadonlySet<string>>(() => offSetOfPlan(initial));
+  const { mechs, disabled } = useMemo(() => normalizeOffSet(offCurrencies), [offCurrencies]);
+  const disabledEssenceTiers = useMemo(() => disabledEssenceTiersFromOffSet(offCurrencies), [offCurrencies]);
   const [orbTier, setOrbTier] = useState<CurrencyTier>(initial.orbTier);
+  const [planMode, setPlanMode] = useState<PlanMode>(initial.mode ?? 'steps');
+  const mode = objectiveOf(planMode);
+  const [basePrice, setBasePrice] = useState(initial.basePrice ?? DEFAULT_BASE_PRICE);
+  const [basePriceUnit, setBasePriceUnit] = useState<PriceUnit>(initial.basePriceUnit ?? 'exalted');
+  const [priceUnit, setPriceUnit] = useState<PriceUnit>(loadPriceUnit);
+  const [priceSnapshot, setPriceSnapshot] = useState<PriceSnapshot | null>(loadCachedSnapshot);
+  const [priceStatus, setPriceStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>(() =>
+    priceSnapshot ? 'ready' : 'idle'
+  );
+  const autoFetchedRef = useRef(false);
+  const workerRef = useRef<Worker | null>(null);
+  const workerIdleRef = useRef(false);
+  const solveGenRef = useRef(0);
+  const topologyKeyRef = useRef<string | null>(null);
+  const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const deadlineRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const idleTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const targetsRef = useRef<readonly AffixKind[]>([]);
   /** Modifiers already on the player's item; null while there are none, which makes it a white base. */
-  const [magic, setMagic] = useState<MagicPlan | null>(() => heldMagic(initial.magic));
+  const rareOnlyStart = isRareOnlyBase(initial.base?.id ?? '');
+  const [magic, setMagic] = useState<MagicPlan | null>(() => (rareOnlyStart ? null : heldMagic(initial.magic)));
+  /** The player's Rare item; null when starting from anything else. */
+  const [rare, setRare] = useState<RarePlan | null>(() => {
+    // Links do not carry the text of lines that could not be read; a paste still has it.
+    if (initial.rare) return importNote?.code === 'itemImported' && importNote.unread ? { ...initial.rare, unread: importNote.unread } : initial.rare;
+    // Links from before Rare starts could put a Magic item on a base that is always Rare.
+    return rareOnlyStart ? plainRare(initial.magic?.modIds ?? []) : null;
+  });
+  /** Index of the unread line that the next picked modifier explains. */
+  const [resolving, setResolving] = useState<number | null>(null);
   /** Side of the item whose modifier is being picked. */
   const [magicSide, setMagicSide] = useState<AffixSide | null>(null);
   const hero = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState<Open>(!initial.base ? 'class' : initial.picks.length ? null : 'P');
+  const [open, setOpen] = useState<Open>(!initial.base ? 'class' : initial.picks.length || rare?.mods.length || rare?.unread.length ? null : 'P');
   const [note, setNote] = useState<PlanNote | null>(importNote ?? initialNote);
   const [solved, setSolved] = useState<Solved | null>(null);
   const route = solved?.map ?? null;
@@ -101,13 +198,25 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   const [shown, setShown] = useState<Readonly<Record<string, number>>>({});
   /** Situations visited while following along; the last one is where the player is now. */
   const [trail, setTrail] = useState<readonly string[]>([]);
+  const following = useRef(false);
+  following.current = trail.length > 0;
   const narrow = useNarrow();
   const { view, world, wire, draw, focus, reveal, hold, zoom } = useCanvas(narrow);
 
   const base = data.bases.find((b) => b.id === baseId) ?? null;
   const classProfile = itemClass ? getItemProfile(itemClass) : null;
-  const profile = useMemo(() => (base ? profileOfBase(base) : getItemProfile(itemClass ?? 'Bow')), [base, itemClass]);
-  const kinds = useMemo(() => (baseId ? kindsFor(data, baseId, ilvl) : []), [data, baseId, ilvl]);
+  const applicableRunes = useMemo(
+    () => (base ? data.runes.filter((r) => r.itemClasses.includes(base.itemClass)) : []),
+    [data.runes, base]
+  );
+  const maxRuneSockets = base ? maxRuneSocketsOfClass(base.itemClass) : 0;
+  const resolvedRunes = useMemo(() => (base ? resolveRunes(data, base, runes) : []), [data, base, runes]);
+  const runeIds = useMemo(() => resolvedRunes.map((r) => r.id), [resolvedRunes]);
+  const profile = useMemo(
+    () => (base ? profileOfBase(base, resolvedRunes) : getItemProfile(itemClass ?? 'Bow')),
+    [base, resolvedRunes, itemClass]
+  );
+  const kinds = useMemo(() => (baseId ? kindsFor(data, baseId, ilvl, runeIds) : []), [data, baseId, ilvl, runeIds]);
   const picked = useMemo(
     () =>
       picks.flatMap((pick) => {
@@ -117,65 +226,138 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     [picks, kinds]
   );
 
-  const magicP = useMemo(() => findHeld(kinds, 'P', magic?.prefixId), [magic?.prefixId, kinds]);
-  const magicS = useMemo(() => findHeld(kinds, 'S', magic?.suffixId), [magic?.suffixId, kinds]);
+  const heldMods = useMemo<readonly Held[]>(
+    () =>
+      (rare ? rare.mods.map((x) => findOnRare(kinds, x.modId)) : (magic?.modIds ?? []).map((id) => findHeldById(kinds, id))).filter(
+        (h) => h !== null
+      ),
+    [magic, rare, kinds]
+  );
+  const heldBySide = (side: AffixSide) => heldMods.filter((h) => h.kind.side === side);
   /**
    * Every target. A modifier already on the item is one at its own tier, unless the player picked another tier for it.
    * Derived, so it always follows the item. Those on the item come first and stay put when their tier is picked.
+   * On a Rare item nothing is kept unless the player ticks it, which is an ordinary pick.
    */
   const chosen = useMemo(() => {
-    const pickedKinds = picked.map((c) => c.kind);
-    const onItem = [magicP, magicS].flatMap((held) => {
-      if (!held) return [];
+    if (rare) {
+      const all = picked.map((c) => ({ ...c, held: c.kind.pool ? null : heldMods.find((h) => h.kind === c.kind)?.mod ?? null }));
+      return [...all.filter((c) => c.held), ...all.filter((c) => !c.held)];
+    }
+    const onItem = heldMods.flatMap((held) => {
       const own = picked.find((c) => c.kind === held.kind);
       if (own) return [{ ...own, held: held.mod }];
-      return canKeep(held, pickedKinds, profile)
+      return canKeep(held, picked, profile)
         ? [{ kind: held.kind, pick: { key: held.kind.key, minReq: held.mod.requiredLevel }, held: held.mod }]
         : [];
     });
     const rest = picked.filter((c) => !onItem.some((o) => o.kind === c.kind));
     return [...onItem, ...rest.map((c) => ({ ...c, held: null }))];
-  }, [picked, magicP, magicS, profile]);
-  const missing = chosen.filter((c) => !c.held || c.held.requiredLevel < c.pick.minReq);
-  const magicSpec = useMemo(
-    () => (magicP && magicS ? { prefixModId: magicP.mod.id, suffixModId: magicS.mod.id } : null),
-    [magicP, magicS]
+  }, [picked, heldMods, profile, rare]);
+  const poolHeldCount = (kind: AffixKind, pick: Pick) =>
+    kind.pool ? heldMods.filter((h) => poolMatchesMod(kind, pick, h.mod)).length : 0;
+  const missing = chosen.filter((c) =>
+    c.kind.pool ? poolHeldCount(c.kind, c.pick) < slotsOf(c.pick) : !c.held || c.held.requiredLevel < c.pick.minReq
   );
-  const magicIncomplete = magic !== null && !magicSpec;
+  const magicSpec = useMemo(
+    () => (!rare && heldMods.length > 0 ? { modIds: heldMods.map((h) => h.mod.id) } : null),
+    [heldMods, rare]
+  );
+  /** What still has to be filled in before a route from the Rare item means anything. */
+  const rareGap = !rare ? null : rare.unread.length > 0 ? 'unread' : heldMods.length === 0 ? 'empty' : null;
+  const rareSpec = useMemo(() => (rare && !rareGap ? toRareStart(rare.mods) : null), [rare, rareGap]);
   /** Everything wanted is already on the item, so there is no route to look for yet. */
-  const nothingToMake = magicSpec !== null && chosen.length > 0 && missing.length === 0;
+  const nothingToMake = (magicSpec ?? rareSpec) !== null && chosen.length > 0 && missing.length === 0;
 
-  const moveTo = (id: string, lvl: number) => {
-    const nextKinds = kindsFor(data, id, lvl);
-    const nextProfile = profileOfBase(data.bases.find((b) => b.id === id)!);
+  const closePicker = () => {
+    setMagicSide(null);
+    setResolving(null);
+  };
+  /** Drops targets nothing can add once the item no longer has them. */
+  const withoutLost = (list: readonly Pick[], of: readonly AffixKind[], item: RarePlan | null) =>
+    list.filter((p) => {
+      const kind = of.find((k) => k.key === p.key);
+      return !kind || canTarget(kind, item);
+    });
+
+  const moveTo = (id: string, lvl: number, nextRunes: readonly CraftingRuneId[] = runeIds) => {
+    const nextBase = data.bases.find((b) => b.id === id)!;
+    const nextResolved = resolveRunes(data, nextBase, nextRunes);
+    const nextRuneIds = nextResolved.map((r) => r.id);
+    const nextKinds = kindsFor(data, id, lvl, nextRuneIds);
+    const nextProfile = profileOfBase(nextBase, nextResolved);
     const { kept, dropped } = carryPicks(picks, kinds, nextKinds, nextProfile);
-    const { magic: nextMagic, dropped: magicDropped } = carryMagic(magic, kinds, nextKinds, nextProfile);
+    // On a Rare-only base, whatever the player filled in can only be on a Rare item.
+    const toRare = rare ?? (isRareOnlyBase(id) ? plainRare(heldMods.map((h) => h.mod.id)) : null);
+    const fit = toRare && fitRare(toRare.mods, nextKinds, nextProfile);
+    const nextRare = fit && { mods: fit.kept, unread: toRare.unread };
+    const { magic: nextMagic, dropped: magicDropped } = toRare
+      ? { magic: null, dropped: fit!.lost.flatMap((x) => findOnRare(kinds, x.modId)?.kind ?? []) }
+      : carryMagic(magic, kinds, nextKinds, nextProfile);
     const allDropped = [...dropped];
     for (const k of magicDropped) {
       if (!allDropped.some((d) => d.key === k.key)) allDropped.push(k);
     }
     setBaseId(id);
+    // The price was for the base being left.
+    if (id !== baseId) {
+      setBasePrice(DEFAULT_BASE_PRICE);
+      setBasePriceUnit('exalted');
+    }
     setIlvl(lvl);
-    setPicks(kept);
+    setRunes(nextRuneIds);
+    setPicks(withoutLost(kept, nextKinds, nextRare));
     setMagic(heldMagic(nextMagic));
-    setMagicSide(null);
+    // An empty Rare item left over from a Rare-only base was never the player's choice.
+    const untouched = nextRare?.mods.length === 0 && nextRare.unread.length === 0 && base !== null && isRareOnlyBase(base.id);
+    setRare(untouched && !isRareOnlyBase(id) ? null : nextRare);
+    closePicker();
     setNote(allDropped.length ? { code: 'affixesDropped', kinds: allDropped } : null);
+  };
+  const toggleRune = (id: CraftingRuneId) => {
+    if (!base) return;
+    const next = runeIds.includes(id)
+      ? runeIds.filter((r) => r !== id)
+      : runeIds.length < maxRuneSockets
+      ? [...runeIds, id]
+      : runeIds;
+    if (next !== runeIds) moveTo(base.id, ilvl, next);
   };
 
   const magicRoleOf = (mod: ResolvedMod): MagicAffixRole | null => {
     const own = chosen.find((c) => c.held === mod);
     if (own) return missing.includes(own) ? { replaceWith: accepted(own.kind, own.pick.minReq).length } : null;
-    if (chosen.some((c) => mod.groups.some((g) => c.kind.groups.has(g)))) return 'blocker';
-    return 'junk';
+    if (chosen.some((c) => c.kind.pool && poolMatchesMod(c.kind, c.pick, mod))) return null;
+    if (chosen.some((c) => mod.groups.some((g) => effectiveGroups(c.kind, c.pick).has(g)))) return 'blocker';
+    return rare ? null : 'junk';
   };
 
+  const clashText = (clash: Clash | null): string | null => {
+    switch (clash?.code) {
+      case 'sideFull': return m.sideFull(clash.side);
+      case 'sameGroup': return m.sameGroup(clash.other.label[locale]);
+      case 'oneAbyss': return m.oneAbyss;
+      case 'oneEssence': return m.oneEssence;
+      case 'oneBloodmark': return m.oneBloodmark;
+      case undefined: return null;
+    }
+  };
   const blocked = (k: AffixKind): string | null => {
-    const clash = clashWith(k, chosen.map((c) => c.kind), profile);
-    if (clash?.code === 'sideFull') return m.sideFull(clash.side);
-    if (clash?.code === 'sameGroup') return m.sameGroup(clash.other.label[locale]);
-    if (clash?.code === 'oneAbyss') return m.oneAbyss;
-    if (k.source === 'abyss' && !mechs.desecration) return m.methodOff('desecration');
-    if (k.source === 'essence' && !mechs.essences) return m.methodOff('essences');
+    const clash = clashText(clashWith(k, clashEntriesFor(k, chosen, picked), profile, 1));
+    if (clash) return clash;
+    if (k.source === 'abyss') {
+      if (!mechs.desecration) return m.methodOff('desecration');
+      if (offCurrencies.has(abyssBoneToggleId(profile.abyssBone.id))) return m.currencyOff(nameOf(profile.abyssBone));
+    }
+    if (k.source === 'essence') {
+      if (!mechs.essences) return m.methodOff('essences');
+      if (offCurrencies.has(essenceTierToggleId('perfect'))) return m.currencyOff(m.essenceTiers.perfect);
+    }
+    if (k.source === 'bloodmark') {
+      if (!mechs.bloodmark) return m.methodOff('bloodmark');
+      const vials = [...new Set(k.tiers.flatMap((t) => t.bloodvials ?? []))].map((v) => BLOODVIALS[v]);
+      if (vials.every((v) => offCurrencies.has(markToggleId(v)))) return m.currencyOff(vials.map(nameOf).join(' / '));
+    }
     return null;
   };
   const noteText = (n: PlanNote): string => {
@@ -183,13 +365,92 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     if (n.code === 'affixesLost') return m.affixesLost(n.count);
     if (n.code === 'itemImported') return m.itemSkipped(n.skipped);
     if (n.code === 'itemRejected') return m.itemRejected[n.reason];
+    if (n.code === 'itemLocked') return m.itemLocked[n.reason];
     return m.affixesDropped(n.kinds.map((k) => k.label[locale]));
   };
-  const nameIn = (targets: readonly AffixKind[]) => (i: number) => targets[i].label[locale];
+  const modName = (modId: string) => {
+    const held = findOnRare(kinds, modId);
+    return held ? held.kind.label[locale] : modId;
+  };
+  const nameIn =
+    (targets: readonly AffixKind[], poolGroups?: RouteMap['poolGroups']) =>
+    (i: number, variant?: 'sym' | 'extra' | 'extra2') => {
+      const t = targets[i];
+      if (t.pool && variant) {
+        const g = poolGroups?.[i];
+        const names = t.pool.id === 'any_attr' ? m.poolAttrShort : m.poolGroupName;
+        if (g) {
+          if (variant === 'sym') {
+            if (t.pool.id === 'any_res' && g.sym.length === 3) return m.poolEleName;
+            return g.sym.map((x) => names[x] ?? x).join('/');
+          }
+          const one = variant === 'extra' ? g.extra : g.extra2;
+          if (one) return one === 'ChaosResistance' ? m.poolChaosName : (names[one] ?? one);
+        }
+        if (t.pool.id === 'any_res') {
+          if (variant === 'sym') return m.poolEleName;
+          if (variant === 'extra' || variant === 'extra2') return m.poolChaosName;
+        }
+      }
+      return t.label[locale];
+    };
+
+  const effectivePrices = useMemo(
+    () => (priceSnapshot ? toExaltedPriceBook(priceSnapshot) : null),
+    [priceSnapshot]
+  );
+  const rates = priceSnapshot?.rates ?? { exalted: 1, chaos: 1 };
+  const basePriceEx = priceSnapshot ? toExalted(basePrice, basePriceUnit, priceSnapshot.rates) : basePrice;
+  const formatEx = useCallback(
+    (ex: number) => `${formatPrice(fromExalted(ex, priceUnit, rates), m.numberFormat)} ${m.unitShort[priceUnit]}`,
+    [priceUnit, rates, m]
+  );
+  const spend = (cost: number, uses: number) => m.costAndUses(formatEx(cost), times(uses, m));
+  const betterLabel = ({ map, refined }: Solved) =>
+    map.mode === 'cost'
+      ? m.showBetterCost(formatEx(refined?.own?.steps ?? map.expectedCost))
+      : m.showBetter(times(refined?.own?.steps ?? map.expectedSteps, m));
+  const refreshPrices = useCallback(() => {
+    setPriceStatus('loading');
+    fetchPricesFromApi()
+      .then((snap) => {
+        saveCachedSnapshot(snap);
+        setPriceSnapshot(snap);
+        setPriceStatus('ready');
+      })
+      .catch(() => setPriceStatus('error'));
+  }, []);
+  useEffect(() => {
+    if (mode !== 'cost') return;
+    if (isSnapshotFresh(priceSnapshot) || autoFetchedRef.current) return;
+    autoFetchedRef.current = true;
+    refreshPrices();
+  }, [mode, priceSnapshot, refreshPrices]);
+  const updateUnit = (next: PriceUnit) => {
+    setPriceUnit(next);
+    savePriceUnit(next);
+  };
 
   const hash = useMemo(
-    () => planToHash({ base, ilvl, picks, mechs, orbTier, magic }, kinds),
-    [base, ilvl, picks, mechs, orbTier, magic, kinds]
+    () =>
+      planToHash(
+        {
+          base,
+          ilvl,
+          picks,
+          mechs,
+          disabled,
+          orbTier,
+          magic,
+          rare,
+          ...(runeIds.length ? { runes: runeIds } : {}),
+          mode: planMode,
+          basePrice,
+          basePriceUnit,
+        },
+        kinds
+      ),
+    [base, ilvl, picks, mechs, disabled, orbTier, magic, rare, runeIds, planMode, basePrice, basePriceUnit, kinds]
   );
   const linkAt = (path: string) => `${location.origin}${path}${location.search}${hash}`;
   const link = linkAt(pathFor(locale));
@@ -216,75 +477,162 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
       e.preventDefault();
       if ('rejected' in result) return setNote({ code: 'itemRejected', reason: result.rejected });
       history.replaceState(null, '', link);
-      const { plan, skipped } = result;
-      onGo(planToHash(plan, kindsFor(data, plan.base!.id, plan.ilvl)), { code: 'itemImported', count: plan.picks.length, skipped });
+      const { plan: goal, skipped, rare: item, locked } = result;
+      const plan = item ? { ...goal, picks: [], rare: item } : goal;
+      const next = planToHash({ ...plan, mode: planMode }, kindsFor(data, plan.base!.id, plan.ilvl, plan.runes));
+      if (locked) return onGo(next, { code: 'itemLocked', reason: locked });
+      onGo(next, item ? { code: 'itemImported', count: item.mods.length, skipped: [], unread: item.unread } : { code: 'itemImported', count: plan.picks.length, skipped });
     };
     addEventListener('paste', onPaste);
     return () => removeEventListener('paste', onPaste);
-  }, [narrow, data, link, onGo]);
+  }, [narrow, data, link, planMode, onGo]);
 
-  // Re-solve on every change; a newer request replaces the one still running.
+  const stopWorker = useCallback(() => {
+    clearTimeout(deadlineRef.current);
+    clearTimeout(idleTimerRef.current);
+    workerRef.current?.terminate();
+    workerRef.current = null;
+    workerIdleRef.current = false;
+  }, []);
+  useEffect(() => () => {
+    clearTimeout(debounceRef.current);
+    stopWorker();
+  }, [stopWorker]);
+
+  const topologyKey = useMemo(
+    () =>
+      JSON.stringify([
+        base?.id ?? '',
+        ilvl,
+        runeIds,
+        chosen.map((c) => [c.kind.key, c.pick]),
+        mechs,
+        disabled,
+        orbTier,
+        magicSpec,
+        rareSpec,
+      ]),
+    [base, ilvl, runeIds, chosen, mechs, disabled, orbTier, magicSpec, rareSpec]
+  );
+
+  // Re-solve on every change. Price edits and mode switches reuse an idle worker via RESOLVE.
   useEffect(() => {
+    clearTimeout(debounceRef.current);
+    clearTimeout(idleTimerRef.current);
+    const gen = ++solveGenRef.current;
     setTrail([]);
-    if (!base || chosen.length === 0 || magicIncomplete || nothingToMake) {
+    if (!base || chosen.length === 0 || nothingToMake || rareGap) {
+      stopWorker();
+      topologyKeyRef.current = null;
       setSolved(null);
       setSolve({ status: 'idle' });
       return;
     }
+    if (mode === 'cost' && !priceSnapshot) {
+      stopWorker();
+      topologyKeyRef.current = null;
+      setSolved(null);
+      setSolve({ status: 'idle' });
+      return;
+    }
+    if (!workerIdleRef.current || topologyKeyRef.current !== topologyKey) {
+      stopWorker();
+      topologyKeyRef.current = null;
+    }
     setSolve({ status: 'busy' });
-    let worker: Worker | null = null;
-    let deadline: ReturnType<typeof setTimeout> | undefined;
-    const timer = setTimeout(() => {
-      worker = new Worker(new URL('./solver/solver.worker.ts', import.meta.url), { type: 'module' });
-      // A follow-along trail names situations of the old route, so drop it whenever the route changes.
+    debounceRef.current = setTimeout(() => {
+      if (solveGenRef.current !== gen) return;
+      const canReuse =
+        workerRef.current !== null &&
+        workerIdleRef.current &&
+        topologyKeyRef.current === topologyKey;
       const fail = (error: ErrorDetail) => {
-        clearTimeout(deadline);
-        worker?.terminate();
+        if (solveGenRef.current !== gen) return;
+        stopWorker();
+        topologyKeyRef.current = null;
         setTrail([]);
         setSolved(null);
         setSolve({ status: 'error', error });
       };
-      worker.onerror = () => fail({ code: 'workerCrashed' });
+      if (!canReuse) {
+        stopWorker();
+        workerRef.current = new Worker(new URL('./solver/solver.worker.ts', import.meta.url), { type: 'module' });
+      }
+      const worker = workerRef.current!;
+      let hasDraft = false;
       worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
-        // One worker solves one plan. Left running, it would keep the whole graph in memory.
-        clearTimeout(deadline);
-        worker?.terminate();
+        if (solveGenRef.current !== gen) return;
+        clearTimeout(deadlineRef.current);
         if (e.data.type === 'ERROR') fail(e.data.error);
         if (e.data.type === 'SOLVED') {
-          setTrail([]);
-          setSolved({ map: e.data.route, targets: chosen.map((c) => c.kind) });
-          setShown({});
+          const { route: map, skippedWhittling, improving } = e.data;
+          const next: Solved = { map, targets: targetsRef.current, refined: null, skippedWhittling, improving, better: null };
+          if (hasDraft && following.current) {
+            // Do not take away the steps the player is in the middle of.
+            setSolved((s) => s && { ...s, improving: false, better: next });
+          } else {
+            setTrail([]);
+            setSolved(next);
+            setShown({});
+          }
           setSolve({ status: 'done' });
+          // The route is there; if improving it or sharpening its count goes wrong, it simply stays as it is.
+          const settle = () => {
+            if (solveGenRef.current !== gen) return;
+            stopWorker();
+            setSolved((s) => s && updateLatest(s, { improving: false, refined: NOT_REFINED }));
+          };
+          worker.onerror = settle;
+          hasDraft = improving;
+          if (improving) deadlineRef.current = setTimeout(settle, IMPROVE_TIMEOUT_MS);
+        }
+        if (e.data.type === 'DRAFT_KEPT') setSolved((s) => s && updateLatest(s, { improving: false }));
+        if (e.data.type === 'REFINED') {
+          const refined = e.data;
+          setSolved((s) => s && updateLatest(s, { refined }));
+          if (refined.done) {
+            workerIdleRef.current = true;
+            clearTimeout(idleTimerRef.current);
+            idleTimerRef.current = setTimeout(() => stopWorker(), WORKER_IDLE_MS);
+          }
         }
       };
-      deadline = setTimeout(() => fail({ code: 'solveTimedOut', seconds: SOLVE_TIMEOUT_MS / 1000 }), SOLVE_TIMEOUT_MS);
+      worker.onerror = () => fail({ code: 'workerCrashed' });
+      workerIdleRef.current = false;
+      topologyKeyRef.current = topologyKey;
+      targetsRef.current = chosen.map((c) => c.kind);
+      const timeout = rareSpec ? RARE_TIMEOUT_MS : SOLVE_TIMEOUT_MS;
+      clearTimeout(deadlineRef.current);
+      deadlineRef.current = setTimeout(() => fail({ code: 'solveTimedOut', seconds: timeout / 1000 }), timeout);
       const goal: CraftingGoal = {
         id: 'custom',
         title: base.name,
         description: '',
         baseId: base.id,
         ilvl,
-        targets: chosen.map((c) => toTarget(c.kind, c.pick.minReq)),
+        targets: chosen.map((c) => toTarget(c.kind, c.pick)),
         enabledMechanisms: mechs,
+        ...(disabled ? { disabledCurrencies: disabled } : {}),
         restartPenalty: 0,
         maxOrbTier: orbTier,
         ...(magicSpec ? { magicStart: magicSpec } : {}),
+        ...(rareSpec ? { rareStart: rareSpec } : {}),
+        ...(runeIds.length ? { runes: runeIds } : {}),
+        ...(planMode !== 'steps' && priceSnapshot ? { costModel: costModelFor(planMode, priceSnapshot, basePriceEx) } : {}),
       };
-      const request: WorkerRequest = { type: 'SOLVE', dataset: data, goal, overlay: DEFAULT_COMMUNITY_OVERLAY };
+      const request: WorkerRequest = canReuse
+        ? { type: 'RESOLVE', goal }
+        : { type: 'SOLVE', dataset: data, goal, overlay: DEFAULT_COMMUNITY_OVERLAY };
       worker.postMessage(request);
     }, 250);
-    return () => {
-      clearTimeout(timer);
-      clearTimeout(deadline);
-      worker?.terminate();
-    };
-  }, [data, base, ilvl, chosen, mechs, orbTier, magicSpec, magicIncomplete, nothingToMake]);
+  }, [data, base, ilvl, runeIds, chosen, mechs, disabled, orbTier, magicSpec, rareSpec, rareGap, nothingToMake, topologyKey, planMode, mode, priceSnapshot, basePriceEx, stopWorker]);
 
   useLayoutEffect(draw);
   useEffect(() => {
     if (!world.current) return;
     const ro = new ResizeObserver(draw);
     ro.observe(world.current);
+    for (const child of world.current.children) ro.observe(child);
     return () => ro.disconnect();
   }, [draw, world]);
   // Before the first paint, so neither a page load nor a reset, a paste or Back shows the canvas in its corner.
@@ -295,6 +643,18 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     reveal(document.querySelector('.choices .panel'), true);
   }, [focus, reveal, narrow]);
 
+  const better = solved?.better ?? null;
+  const showBetter = useCallback(() => {
+    setTrail([]);
+    setShown({});
+    setSolved((s) => s?.better ?? s);
+  }, []);
+  // Once the player stops following the first route, nothing holds the better one back.
+  useEffect(() => {
+    if (better && trail.length === 0) showBetter();
+  }, [better, trail.length, showBetter]);
+
+  const whittling = nameOf(CURRENCY_TOGGLE_BY_ID.get('omen_whittling')!);
   const active = trail[trail.length - 1] ?? null;
   const goTo = (id: string, from?: string) => setTrail((t) => (t.length === 0 && from ? [from, id] : [...t, id]));
   useEffect(() => {
@@ -335,44 +695,152 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   const macroClasses = data.weaponClasses.filter(
     (c) => getItemProfile(c).macro === macro && data.bases.some((b) => b.itemClass === c)
   );
-  const canUse = (method: MechanismId) => method !== 'essences' || profile.allowEssences;
-  const off = OPTIONAL_MECHANISMS.filter((k) => !mechs[k] && canUse(k));
+  /** Why the item class cannot use a method. */
+  const unusable: Partial<Record<MechanismId, string>> = {
+    ...(!profile.allowEssences && { essences: m.noEssenceOnJewels }),
+    ...(!profile.allowBloodmark && {
+      bloodmark: profile.macro === 'jewel' ? m.noBloodmarkOnJewels : m.noBloodmarkOnItem,
+    }),
+  };
+  const lockFor = (item: CurrencyToggleItem): string | undefined =>
+    item.id === 'transmute' && profile.minRarity === 1
+      ? m.noTransmuteOnJewels
+      : item.group === 'orbs'
+        ? undefined
+        : unusable[item.group];
+  const off = OPTIONAL_MECHANISMS.filter((k) => !mechs[k] && !unusable[k]);
+  const toggleOneCurrency = (id: string) => {
+    const next = new Set(offCurrencies);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setOffCurrencies(next);
+  };
+  const toggleManyCurrencies = (items: readonly CurrencyToggleItem[]) => {
+    const usableItems = items.filter((i) => !lockFor(i));
+    if (usableItems.length === 0) return;
+    const allOn = usableItems.every((i) => !offCurrencies.has(i.id));
+    const next = new Set(offCurrencies);
+    for (const i of usableItems) {
+      if (allOn) next.add(i.id);
+      else next.delete(i.id);
+    }
+    setOffCurrencies(next);
+  };
+  const countOn = (items: readonly CurrencyToggleItem[]) => items.filter((i) => !lockFor(i) && !offCurrencies.has(i.id)).length;
+  const toggleLabel = (item: CurrencyToggleItem) => (item.essenceTier ? m.essenceTiers[item.essenceTier] : nameOf(item));
+  const limitsSummary = (() => {
+    if (offCurrencies.size === 0) return m.everythingAllowed;
+    if (!disabled) return off.length ? m.without(off) : m.everythingAllowed;
+    const names = [...offCurrencies]
+      .map((id) => CURRENCY_TOGGLE_BY_ID.get(id))
+      .filter((item): item is CurrencyToggleItem => !!item && !lockFor(item));
+    if (names.length === 0) return m.everythingAllowed;
+    if (names.length <= 2) return m.withoutItems(names.map(toggleLabel));
+    return m.disabledCount(names.length);
+  })();
+  const renderChip = (item: CurrencyToggleItem, whyLocked?: string) => (
+    <button
+      key={item.id}
+      type="button"
+      className="cur-chip"
+      disabled={!!whyLocked}
+      title={whyLocked ?? toggleLabel(item)}
+      aria-pressed={whyLocked ? false : !offCurrencies.has(item.id)}
+      onClick={() => toggleOneCurrency(item.id)}
+    >
+      <Img path={item.iconPath} />
+      <span>{toggleLabel(item)}</span>
+    </button>
+  );
+  const renderGroupHead = (title: string, items: readonly CurrencyToggleItem[], whyLocked?: string) => {
+    const usableItems = items.filter((i) => !lockFor(i));
+    const on = whyLocked ? 0 : countOn(items);
+    const partial = on > 0 && on < usableItems.length;
+    return (
+      <div className="lim-head">
+        <span className="lim-title">
+          {title}
+          <span className={`lim-count ${partial ? 'partial' : ''}`}>{on}/{items.length}</span>
+          {whyLocked && <small>{whyLocked}</small>}
+        </span>
+        <button
+          type="button"
+          className="lim-all"
+          disabled={!!whyLocked || usableItems.length === 0}
+          onClick={() => toggleManyCurrencies(items)}
+        >
+          {usableItems.length > 0 && on === usableItems.length ? m.turnAllOff : m.turnAllOn}
+        </button>
+      </div>
+    );
+  };
 
   const sideBranch = (side: AffixSide) => {
     const maxSide = profile.rareLimits[side];
     const mine = chosen.filter((c) => c.kind.side === side);
-    const picking = open === side && base && mine.length < maxSide;
+    const used = usedSlots(mine);
+    const hasAutoKept = !rare && mine.some((c) => !picked.some((p) => p.kind === c.kind));
+    const picking = open === side && base && (used < maxSide || hasAutoKept);
     return (
       <Branch
         node={
           <button className="n tile small" aria-expanded={open === side} disabled={!base} onClick={() => toggle(side)}>
             <span className={side === 'P' ? 'pre' : 'suf'}>{m.side[side]}</span>
-            <small>{base ? `${mine.length} / ${maxSide}` : m.pickBaseFirst}</small>
+            <small>{base ? `${used} / ${maxSide}` : m.pickBaseFirst}</small>
           </button>
         }
       >
         {(mine.length > 0 || picking) && (
           <>
-            {mine.map(({ kind, pick, held }) => (
-              <Branch
-                key={kind.key}
-                node={
-                  <Picked
-                    kind={kind}
-                    pick={pick}
-                    itemClass={base!.itemClass}
-                    held={held}
-                    onTier={(minReq) => {
-                      const others = picks.filter((p) => p.key !== kind.key);
-                      // Back at the tier on the item, the target follows the item again.
-                      if (held) setPicks(minReq === held.requiredLevel ? others : [...others, { key: kind.key, minReq }]);
-                      else setPicks(picks.map((p) => (p.key === kind.key ? { ...p, minReq } : p)));
-                    }}
-                    onRemove={() => setPicks(picks.filter((p) => p.key !== kind.key))}
-                  />
-                }
-              />
-            ))}
+            {mine.map(({ kind, pick, held }) => {
+              const explicitChaos = kind.pool?.extraGroup
+                ? picked.find((c) => c.kind !== kind && c.kind.groups.has(kind.pool!.extraGroup!))
+                : undefined;
+              const poolInfo = kind.pool
+                ? {
+                    maxCount: Math.min(
+                      maxSide,
+                      kind.pool.symGroups.length + (pick.includeChaos && kind.pool.extraTiers.length > 0 ? 1 : 0),
+                      availablePoolSlots(kind, pick, chosen, picked, maxSide)
+                    ),
+                    heldCount: poolHeldCount(kind, pick),
+                    chaosBlockedReason: explicitChaos ? m.sameGroup(explicitChaos.kind.label[locale]) : null,
+                  }
+                : undefined;
+              return (
+                <Branch
+                  key={kind.key}
+                  node={
+                    <Picked
+                      kind={kind}
+                      pick={pick}
+                      itemClass={base!.itemClass}
+                      held={held}
+                      follows={held !== null && !rare}
+                      pool={poolInfo}
+                      disabledEssenceTiers={disabledEssenceTiers}
+                      onTier={(minReq) => {
+                        const others = picks.filter((p) => p.key !== kind.key);
+                        // Back at the tier on the item, the target follows the item again.
+                        if (held && !rare) setPicks(minReq === held.requiredLevel ? others : [...others, { key: kind.key, minReq }]);
+                        else setPicks(picks.map((p) => (p.key === kind.key ? { ...p, minReq } : p)));
+                      }}
+                      onPick={(next) => {
+                        const maxC = kind.pool
+                          ? Math.min(
+                              maxSide,
+                              kind.pool.symGroups.length + (next.includeChaos && kind.pool.extraTiers.length > 0 ? 1 : 0),
+                              availablePoolSlots(kind, next, chosen, picked, maxSide)
+                            )
+                          : 1;
+                        setPicks(picks.map((p) => (p.key === kind.key ? { ...next, count: Math.min(next.count ?? 1, maxC) } : p)));
+                      }}
+                      onRemove={() => setPicks(picks.filter((p) => p.key !== kind.key))}
+                    />
+                  }
+                />
+              );
+            })}
             {picking && (
               <Branch
                 node={
@@ -382,8 +850,11 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                     chosen={chosen.map((c) => c.kind)}
                     blocked={blocked}
                     itemClass={base.itemClass}
+                    runes={resolvedRunes}
+                    disabledEssenceTiers={disabledEssenceTiers}
                     onAdd={(k) => {
-                      setPicks([...picks, { key: k.key, minReq: defaultMinReq(k) }]);
+                      const next: Pick = k.pool ? { key: k.key, minReq: defaultMinReq(k), count: 1 } : { key: k.key, minReq: defaultMinReq(k) };
+                      setPicks([...picks, next]);
                       setNote(null);
                     }}
                   />
@@ -396,30 +867,153 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     );
   };
 
-  const status =
-    solve.status === 'busy' ? m.solving : solve.status === 'error' ? m.unsolvable : route ? m.averageUses(times(route.expectedSteps, m)) : '';
+  const refinedOwn: RefinedCount | null = solved?.refined?.own ?? null;
+  const ownSteps = (r: RouteMap) => refinedOwn?.steps ?? (r.mode === 'cost' ? r.expectedCost : r.expectedSteps);
+  const freshSteps = (r: { readonly freshSteps: number }) => solved?.refined?.fresh?.steps ?? r.freshSteps;
+  const freshCost = (r: { readonly freshCost: number }) => solved?.refined?.fresh?.steps ?? r.freshCost;
 
-  // A Magic start needs one of each, so an item that cannot hold or roll both has nothing to fill in.
-  const canStartMagic = canStartFromMagic(profile) && (['P', 'S'] as const).every((side) => kinds.some((k) => k.source === 'roll' && k.side === side));
-  const missingSide: AffixSide | null = !magicIncomplete ? null : magicP ? 'S' : 'P';
+  const status =
+    solve.status === 'busy'
+      ? m.solving
+      : solve.status === 'error'
+        ? m.unsolvable
+        : route
+          ? route.mode === 'cost'
+            ? m.averageCost(formatEx(ownSteps(route)))
+            : m.averageUses(times(ownSteps(route), m))
+          : '';
+
+  // A Magic start needs at least one usable Magic slot whose side can roll modifiers.
+  const canStartMagic =
+    canStartFromMagic(profile) &&
+    (['P', 'S'] as const).some((side) => profile.magicLimits[side] > 0 && kinds.some((k) => k.source === 'roll' && k.side === side));
+  const heldLimits = rare ? profile.rareLimits : profile.magicLimits;
+  const heldKinds = rare ? kinds.filter((k) => !k.pool) : kinds.filter((k) => !k.pool && k.source === 'roll');
+  const heldBlocked = (k: AffixKind) => {
+    const clash = clashWith(k, heldMods.map((h) => h.kind), profile);
+    return rare || clash?.code === 'sameGroup' ? clashText(clash) : null;
+  };
+  const startRare = () => {
+    setRare(plainRare(heldMods.map((h) => h.mod.id)));
+    setMagic(null);
+    closePicker();
+  };
+  const startFresh = () => {
+    setPicks(withoutLost(picks, kinds, null));
+    setRare(null);
+    closePicker();
+  };
+  /** Same modifiers as the Rare item, made from a fresh base. */
+  const remake = () => {
+    const wanted = heldMods.filter((h) => !isHeldOnly(h.kind));
+    setPicks(wanted.map((h) => picks.find((p) => p.key === h.kind.key) ?? { key: h.kind.key, minReq: h.mod.requiredLevel }));
+    setRare(null);
+    setNote(null);
+    closePicker();
+  };
+  const skipUnread = (index: number) => {
+    if (!rare) return;
+    setRare({ ...rare, unread: rare.unread.filter((_, i) => i !== index) });
+    // The lines after it move up, so an open picker would answer for the wrong one.
+    closePicker();
+  };
+  const rareControls = ({ kind, mod }: Held) => {
+    const x = rare?.mods.find((y) => y.modId === mod.id);
+    if (!rare || !x) return undefined;
+    return {
+      kept: chosen.some((c) => c.kind === kind),
+      why: clashText(clashWith(kind, chosen, profile)),
+      source: x.source,
+      taken: (s: typeof x.source) => sourceTaken(rare.mods, kinds, mod.id, s),
+      onKeep: (keep: boolean) => {
+        const others = picks.filter((p) => p.key !== kind.key);
+        setPicks(keep ? [...others, { key: kind.key, minReq: mod.requiredLevel }] : others);
+      },
+      onSource: (s: typeof x.source) => setRare({ ...rare, mods: withSource(rare.mods, kinds, mod.id, s) }),
+    };
+  };
   const closeMagicPicker = () => {
-    setMagicSide(null);
+    closePicker();
     hero.current?.focus({ preventScroll: true });
   };
-  const holdMod = (side: AffixSide, modId: string | null) => {
-    const held = magic ?? { prefixId: null, suffixId: null };
-    setMagic(heldMagic(side === 'P' ? { ...held, prefixId: modId } : { ...held, suffixId: modId }));
+  const addMagicMod = (modId: string) => {
+    const held = rare && findOnRare(kinds, modId);
+    if (held) {
+      return setRare({ mods: addRareMod(rare.mods, kinds, held), unread: rare.unread.filter((_, i) => i !== resolving) });
+    }
+    const ids = magic?.modIds ?? [];
+    setMagic(heldMagic({ modIds: [...ids, modId] }));
   };
+  const replaceMagicMod = (oldModId: string, newModId: string) => {
+    if (rare) {
+      const [from, to] = [findOnRare(kinds, oldModId), findOnRare(kinds, newModId)];
+      // Kept at the tier it has, so it follows a correction of that tier.
+      setPicks(picks.map((p) => (from && to && p.key === from.kind.key && p.minReq === from.mod.requiredLevel ? { ...p, minReq: to.mod.requiredLevel } : p)));
+      return setRare({ ...rare, mods: rare.mods.map((x) => (x.modId === oldModId ? { ...x, modId: newModId } : x)) });
+    }
+    const ids = magic?.modIds ?? [];
+    setMagic(heldMagic({ modIds: ids.map((id) => (id === oldModId ? newModId : id)) }));
+  };
+  const removeMagicMod = (modId: string) => {
+    if (rare) {
+      setPicks(picks.filter((p) => p.key !== findOnRare(kinds, modId)?.kind.key));
+      return setRare({ ...rare, mods: rare.mods.filter((x) => x.modId !== modId) });
+    }
+    const ids = magic?.modIds ?? [];
+    setMagic(heldMagic({ modIds: ids.filter((id) => id !== modId) }));
+  };
+  /** The player's own Magic or Rare item, when the route has one. */
+  const ownStart = route?.rare ?? route?.magic ?? null;
   const startSit = route?.startSituationId ?? route?.steps[0]?.situations[0]?.id ?? null;
 
+  const rareIsClose = (r: RouteMap) => {
+    if (!r.rare || !Number.isFinite(r.rare.freshSteps)) return false;
+    // Money alone can favour one side while time favours the other.
+    if (r.mode === 'cost') return Math.abs(r.rare.keepTotal - r.rare.freshTotal) <= ABOUT_EQUAL * Math.min(r.rare.keepTotal, r.rare.freshTotal);
+    const [keep, fresh] = [r.rare.discardFirst ? r.rare.keepSteps : ownSteps(r), freshSteps(r.rare)];
+    return Math.abs(keep - fresh) <= ABOUT_EQUAL * Math.min(keep, fresh);
+  };
   const solvedSummary = (r: RouteMap): string => {
-    const uses = times(r.expectedSteps, m);
-    if (!r.magic) return m.solved(uses, times(r.bases, m), profile.unitZh);
-    if (r.magic.discardFirst) return m.solvedMagicDiscard(uses, times(r.bases, m), profile.unitZh);
-    const saved = times(Math.max(0, r.magic.whiteSteps - r.expectedSteps), m);
+    const runeNote =
+      r.runes?.length && r.bases > 1e-6
+        ? r.mode === 'cost'
+          ? m.costNoteRune
+          : m.runeSummary(r.runes.map(nameOf), times(r.bases, m))
+        : '';
+    if (r.mode === 'cost') {
+      const cost = spend(ownSteps(r), r.expectedSteps);
+      if (r.rare) {
+        const fresh = spend(freshCost(r.rare), r.rare.freshSteps);
+        const keep = Number.isFinite(r.rare.keepSteps) ? spend(r.rare.keepCost, r.rare.keepSteps) : null;
+        if (keep && r.rare.discardFirst && rareIsClose(r)) return m.solvedCostRareClose(fresh, keep, times(r.bases, m), profile.unitZh, r.baseRarity) + runeNote;
+        if (r.rare.discardFirst) return m.solvedCostRareDiscard(fresh, keep, times(r.bases, m), profile.unitZh, r.baseRarity) + runeNote;
+        if (!Number.isFinite(r.rare.freshSteps)) return m.solvedCostRareOnly(cost);
+        return m.solvedCostRare(cost, fresh, r.bases > 1e-6 ? times(r.bases, m) : null, profile.unitZh, r.baseRarity) + runeNote;
+      }
+      if (!r.magic) return m.solvedCost(cost, times(r.bases, m), profile.unitZh, r.baseRarity) + runeNote;
+      if (r.magic.discardFirst) return m.solvedCostMagicDiscard(cost, times(r.bases, m), profile.unitZh, r.baseRarity) + runeNote;
+      if (r.magic.freshSteps === Infinity) return m.solvedCostMagicOnly(cost);
+      const fresh = spend(freshCost(r.magic), r.magic.freshSteps);
+      return r.bases > 1e-6
+        ? m.solvedCostMagicWithFresh(cost, fresh, times(r.bases, m), profile.unitZh, r.baseRarity) + runeNote
+        : m.solvedCostMagicNoFresh(cost, fresh, r.baseRarity);
+    }
+    const uses = times(ownSteps(r), m);
+    if (r.rare) {
+      const fresh = times(freshSteps(r.rare), m);
+      const keep = Number.isFinite(r.rare.keepSteps) ? times(r.rare.keepSteps, m) : null;
+      if (keep && r.rare.discardFirst && rareIsClose(r)) return m.solvedRareClose(fresh, keep, times(r.bases, m), profile.unitZh, r.baseRarity) + runeNote;
+      if (r.rare.discardFirst) return m.solvedRareDiscard(fresh, keep, times(r.bases, m), profile.unitZh, r.baseRarity) + runeNote;
+      if (!Number.isFinite(r.rare.freshSteps)) return m.solvedRareOnly(uses);
+      return m.solvedRare(uses, fresh, r.bases > 1e-6 ? times(r.bases, m) : null, profile.unitZh, r.baseRarity) + runeNote;
+    }
+    if (!r.magic) return m.solved(uses, times(r.bases, m), profile.unitZh, r.baseRarity) + runeNote;
+    if (r.magic.discardFirst) return m.solvedMagicDiscard(uses, times(r.bases, m), profile.unitZh, r.baseRarity) + runeNote;
+    if (r.magic.freshSteps === Infinity) return m.solvedMagicOnly(uses);
+    const saved = times(Math.max(0, freshSteps(r.magic) - ownSteps(r)), m);
     return r.bases > 1e-6
-      ? m.solvedMagicWithWhite(uses, saved, times(r.bases, m), profile.unitZh)
-      : m.solvedMagicNoWhite(uses, saved);
+      ? m.solvedMagicWithFresh(uses, saved, times(r.bases, m), profile.unitZh, r.baseRarity) + runeNote
+      : m.solvedMagicNoFresh(uses, saved, r.baseRarity);
   };
 
   const syncDate = isoDateOf(data.generatedAt);
@@ -567,7 +1161,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
             <Branch
               node={
                 <button className="n tile small" aria-expanded={open === 'limits'} onClick={() => toggle('limits')}>
-                  {m.limits}<small>{off.length ? m.without(off) : m.everythingAllowed}</small>
+                  {m.limits}<small>{limitsSummary}</small>
                 </button>
               }
             >
@@ -575,41 +1169,118 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                 <Branch
                   node={
                     <div className="n panel limits">
-                      <div>
-                        {OPTIONAL_MECHANISMS.map((method) => {
-                          const disabled = !canUse(method);
-                          const shownIcon = method === 'desecration' ? profile.abyssBone.iconPath : METHOD_ICONS[method];
-                          return (
-                            <button
-                              key={method}
-                              disabled={disabled}
-                              title={disabled ? m.noEssenceOnJewels : undefined}
-                              aria-pressed={disabled ? false : mechs[method]}
-                              onClick={() => setMechs({ ...mechs, [method]: !mechs[method] })}
-                            >
-                              <Img path={shownIcon} />
-                              {m.methods[method]}
-                              {disabled && <small>{m.noEssenceOnJewels}</small>}
-                            </button>
-                          );
-                        })}
+                      {CURRENCY_GROUP_ORDER.map((group) => {
+                        const items = CURRENCY_ITEMS_BY_GROUP[group];
+                        const whyLocked = group === 'orbs' ? undefined : unusable[group];
+                        return (
+                          <div key={group} className="lim-sec">
+                            {renderGroupHead(m.currencyGroups[group], items, whyLocked)}
+                            <div className="cur-grid">
+                              {items.map((item) => renderChip(item, lockFor(item)))}
+                            </div>
+                          </div>
+                        );
+                      })}
+                      <div className="limits-foot">
+                        <div className="tools">
+                          {m.highestOrb}
+                          {CURRENCY_TIER_ORDER.map((t) => (
+                            <button key={t} className="chip" aria-pressed={orbTier === t} onClick={() => setOrbTier(t)}>{m.orbTiers[t]}</button>
+                          ))}
+                        </div>
+                        <label className="tools">
+                          {m.itemLevel} <b>{ilvl}</b>
+                          <input
+                            type="range"
+                            min={1}
+                            max={MAX_ITEM_LEVEL}
+                            value={ilvl}
+                            onChange={(e) => (baseId ? moveTo(baseId, +e.target.value) : setIlvl(+e.target.value))}
+                          />
+                        </label>
                       </div>
-                      <div className="tools">
-                        {m.highestOrb}
-                        {CURRENCY_TIER_ORDER.map((t) => (
-                          <button key={t} className="chip" aria-pressed={orbTier === t} onClick={() => setOrbTier(t)}>{m.orbTiers[t]}</button>
+                    </div>
+                  }
+                />
+              )}
+            </Branch>
+            <Branch
+              node={
+                <button className="n tile small" aria-expanded={open === 'mode'} onClick={() => toggle('mode')}>
+                  {m.modes[planMode]}
+                  <small>
+                    {mode === 'cost'
+                      ? priceSnapshot
+                        ? `${m.unitShort[priceUnit]} · ${priceSnapshot.league}`
+                        : priceStatus === 'loading'
+                          ? m.priceLoading
+                          : m.unitShort[priceUnit]
+                      : m.modeAndPrices}
+                  </small>
+                </button>
+              }
+            >
+              {open === 'mode' && (
+                <Branch
+                  node={
+                    <div className="n panel mode-panel">
+                      <div className="tools" role="group" aria-label={m.modeAndPrices}>
+                        {PLAN_MODES.map((next) => (
+                          <button key={next} type="button" className="chip" aria-pressed={planMode === next} onClick={() => setPlanMode(next)}>
+                            {m.modes[next]}
+                          </button>
                         ))}
                       </div>
-                      <label className="tools">
-                        {m.itemLevel} <b>{ilvl}</b>
-                        <input
-                          type="range"
-                          min={1}
-                          max={MAX_ITEM_LEVEL}
-                          value={ilvl}
-                          onChange={(e) => (baseId ? moveTo(baseId, +e.target.value) : setIlvl(+e.target.value))}
-                        />
-                      </label>
+                      <small>{planMode === 'steps' ? m.modeNoteSteps : m.modeNote(planMode, DIVINE_PER_HOUR[planMode])}</small>
+                      {mode === 'cost' && (
+                        <>
+                          <div className="tools" role="group" aria-label={m.displayUnit}>
+                            <span>{m.displayUnit}</span>
+                            {PRICE_UNITS.map((u) => (
+                              <button key={u} type="button" className="chip" aria-pressed={priceUnit === u} onClick={() => updateUnit(u)}>
+                                {m.unitLabels[u]} ({m.unitShort[u]})
+                              </button>
+                            ))}
+                          </div>
+                          {base && !isRareOnlyBase(base.id) && (
+                            <div className="base-price">
+                              <label htmlFor="base-price-input">
+                                {m.basePrice(profile.minRarity === 1 ? m.blueBase : m.whiteBase)}
+                              </label>
+                              <PriceInput key={base.id} id="base-price-input" value={basePrice} onChange={setBasePrice} />
+                              <select
+                                aria-label={m.basePriceUnit}
+                                value={basePriceUnit}
+                                onChange={(e) => setBasePriceUnit(e.target.value as PriceUnit)}
+                              >
+                                {PRICE_UNITS.map((u) => (
+                                  <option key={u} value={u}>
+                                    {m.unitLabels[u]} ({m.unitShort[u]})
+                                  </option>
+                                ))}
+                              </select>
+                              <small>{m.basePriceNote}</small>
+                            </div>
+                          )}
+                          <div className="price-bar">
+                            <small>
+                              {priceSnapshot
+                                ? m.priceRateNote(
+                                    priceSnapshot.league,
+                                    formatPrice(priceSnapshot.rates.exalted, m.numberFormat),
+                                    formatPrice(priceSnapshot.rates.chaos, m.numberFormat)
+                                  )
+                                : m.priceSource}
+                            </small>
+                            <div className="tools">
+                              <button type="button" className="lim-all" disabled={priceStatus === 'loading'} onClick={refreshPrices}>
+                                {priceStatus === 'loading' ? m.priceLoading : m.refreshPrices}
+                              </button>
+                            </div>
+                          </div>
+                          {priceStatus === 'error' && <p className="bad price-err">{m.priceError}</p>}
+                        </>
+                      )}
                     </div>
                   }
                 />
@@ -625,63 +1296,146 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
               <span className="alt">{m.legend.alt}</span>
               <span className="brick">{m.legend.brick}</span>
             </div>
-            <div className={`n hero ${base ? 'item' : ''} ${magic ? 'magic' : ''}`} id="hero" ref={hero} tabIndex={-1}>
+            <div className={`n hero ${base ? 'item' : ''} ${rare ? 'rare-item' : magic ? 'magic' : ''}`} id="hero" ref={hero} tabIndex={-1}>
               {base ? (
                 <>
                   <header>
                     <h1>{nameOf(base)}</h1>
-                    <span>{m.itemState(magic ? m.rarity[1] : m.startWhite, ilvl)}</span>
+                    <span>{m.itemState(rare ? m.rarity[2] : magic ? m.rarity[1] : profile.minRarity === 1 ? m.startMagicBase : m.startWhite, ilvl)}</span>
                   </header>
                   <div className="now">
                     <Img path={base.iconPath} className="weapon" />
-                    {canStartMagic && (
-                      <div>
+                    <div>
+                      {isRareOnlyBase(base.id) ? (
+                        <small>{m.rareOnlyBase}</small>
+                      ) : (
+                        <div className="tools" role="group" aria-label={m.startFrom}>
+                          <button className="chip" aria-pressed={!rare} onClick={() => rare && startFresh()}>{m.startFresh(profile.minRarity)}</button>
+                          <button className="chip" aria-pressed={!!rare} onClick={() => rare || startRare()}>{m.rarity[2]}</button>
+                          {!rare && <small>{m.haveRare}</small>}
+                        </div>
+                      )}
+                      {applicableRunes.length > 0 && maxRuneSockets > 0 && (
+                        <div className="rune-sec">
+                          <h2>
+                            {m.runes}
+                            <small>{m.runeSockets(runeIds.length, maxRuneSockets)}</small>
+                          </h2>
+                          <div className="tools" role="group" aria-label={m.runes}>
+                            {applicableRunes.map((r) => {
+                              const activeRune = runeIds.includes(r.id);
+                              const full = !activeRune && runeIds.length >= maxRuneSockets;
+                              const effect = locale === 'zh' ? r.effectZh : r.effectEn;
+                              return (
+                                <button
+                                  key={r.id}
+                                  type="button"
+                                  className="cur-chip rune-chip"
+                                  aria-pressed={activeRune}
+                                  disabled={full}
+                                  title={full ? m.runeSocketsFull(maxRuneSockets) : `${nameOf(r)} (${effect})`}
+                                  onClick={() => toggleRune(r.id)}
+                                >
+                                  <Img path={r.iconPath} />
+                                  <span>{nameOf(r)}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    {(rare || canStartMagic) && (
+                      <>
                         <h2>{m.heldMods}</h2>
+                        {rare?.unread.map((line, i) => (
+                          <div key={i} className="unread">
+                            <button className="x" onClick={() => skipUnread(i)} aria-label={m.notAModifier} title={m.notAModifier}>✕</button>
+                            <span>{m.unread(line)}</span>
+                            <div className="tools">
+                              {(['P', 'S'] as const).map((side) => (
+                                <button
+                                  key={side}
+                                  className="chip"
+                                  disabled={heldBySide(side).length >= heldLimits[side]}
+                                  aria-expanded={resolving === i && magicSide === side}
+                                  onClick={() => {
+                                    setResolving(i);
+                                    setMagicSide(side);
+                                  }}
+                                >
+                                  {m.pickAs(side)}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
                         {(['P', 'S'] as const).map((side) => {
-                          const held = side === 'P' ? magicP : magicS;
-                          return held ? (
-                            <HeldMod
-                              key={side}
-                              side={side}
-                              kind={held.kind}
-                              mod={held.mod}
-                              role={magicRoleOf(held.mod)}
-                              onTier={(modId) => holdMod(side, modId)}
-                              onRemove={() => {
-                                holdMod(side, null);
-                                closeMagicPicker();
-                              }}
-                            />
-                          ) : (
-                            <button
-                              key={side}
-                              className="slot"
-                              aria-expanded={magicSide === side}
-                              onClick={() => setMagicSide(magicSide === side ? null : side)}
-                            >
-                              <SideTag side={side} />
-                              {m.heldNone}
-                            </button>
+                          const sideHeld = heldBySide(side);
+                          const openSlots = Math.max(0, heldLimits[side] - sideHeld.length);
+                          return (
+                            <div key={side}>
+                              {sideHeld.map((held) => (
+                                <HeldMod
+                                  key={held.mod.id}
+                                  side={side}
+                                  kind={held.kind}
+                                  mod={held.mod}
+                                  role={magicRoleOf(held.mod)}
+                                  rare={rareControls(held)}
+                                  onTier={(modId) => replaceMagicMod(held.mod.id, modId)}
+                                  onRemove={() => {
+                                    removeMagicMod(held.mod.id);
+                                    closeMagicPicker();
+                                  }}
+                                />
+                              ))}
+                              {Array.from({ length: openSlots }, (_, idx) => (
+                                <button
+                                  key={`${side}-slot-${idx}`}
+                                  className="slot"
+                                  aria-expanded={magicSide === side && resolving === null}
+                                  onClick={() => {
+                                    setResolving(null);
+                                    setMagicSide(magicSide === side && resolving === null ? null : side);
+                                  }}
+                                >
+                                  <SideTag side={side} />
+                                  {m.heldNone}
+                                </button>
+                              ))}
+                            </div>
                           );
                         })}
-                        {!magic && <small>{m.heldHint}</small>}
-                      </div>
+                        {rare && <small>{m.heldHintRare}</small>}
+                        {!magic && !rare && <small>{profile.minRarity === 1 ? m.heldHintMagicBase : m.heldHint}</small>}
+                        {rare && !isRareOnlyBase(base.id) && heldMods.length > 0 && (
+                          <button className="chip" onClick={remake}>{m.makeFromFresh(profile.minRarity)}</button>
+                        )}
+                      </>
                     )}
+                    </div>
                   </div>
                   {magicSide && (
-                    <MagicAffixPicker
+                    <HeldAffixPicker
                       key={magicSide}
-                      kinds={kinds}
+                      kinds={heldKinds}
                       side={magicSide}
+                      title={rare ? m.askHeldRare(magicSide) : m.askHeldMod(magicSide)}
                       targets={chosen.map((c) => c.kind)}
-                      otherMagicKind={(magicSide === 'P' ? magicS : magicP)?.kind ?? null}
+                      blocked={heldBlocked}
                       onPick={(k) => {
-                        holdMod(magicSide, k.tiers[0].id);
+                        const modId = k.tiers[0].id;
+                        addMagicMod(modId);
                         // A target still at the default tier was not a choice of tier, so let it follow the item.
-                        setPicks(picks.filter((p) => p.key !== k.key || p.minReq !== defaultMinReq(k)));
+                        if (!rare) setPicks(picks.filter((p) => p.key !== k.key || p.minReq !== defaultMinReq(k)));
                         setNote(null);
-                        if (magicSide === 'P' ? magicS : magicP) closeMagicPicker();
-                        else setMagicSide(magicSide === 'P' ? 'S' : 'P');
+                        if (resolving !== null) return closeMagicPicker();
+                        const sideCountAfter = heldBySide(magicSide).length + 1;
+                        const otherSide: AffixSide = magicSide === 'P' ? 'S' : 'P';
+                        const otherOpen = heldBySide(otherSide).length < heldLimits[otherSide];
+                        if (sideCountAfter < heldLimits[magicSide]) return;
+                        if (otherOpen) setMagicSide(otherSide);
+                        else closeMagicPicker();
                       }}
                       onClose={closeMagicPicker}
                     />
@@ -697,24 +1451,52 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                 </>
               )}
               <div className="want">
-                {base && chosen.length === 0 && <p>{m.askAffixes}</p>}
+                {base && rareGap === 'unread' && <p className="bad">{m.askUnread(rare!.unread.length)}</p>}
+                {base && rareGap === 'empty' && <p>{m.askRareMods}</p>}
+                {base && !rareGap && chosen.length === 0 && <p>{rare ? m.askKeep : m.askAffixes}</p>}
                 {missing.length > 0 && (
                   <>
                     <h2>{chosen.length > missing.length ? m.addMods : m.wantMods}</h2>
                     <ul>
-                      {missing.map(({ kind }) => (
-                        <li key={kind.key}><SideTag side={kind.side} />{kind.label[locale]}</li>
+                      {missing.map(({ kind, pick }) => (
+                        <li key={kind.key}>
+                          <SideTag side={kind.side} />
+                          {kind.label[locale]}{kind.pool ? ` ×${slotsOf(pick)}` : ''}
+                        </li>
                       ))}
                     </ul>
                   </>
                 )}
-                <p role="status" className={solve.status === 'error' ? 'bad' : ''}>
-                  {chosen.length > 0 && missingSide && m.askMagicMod(missingSide)}
+                <p role="status" className={solve.status === 'error' || (mode === 'cost' && !effectivePrices && priceStatus === 'error') ? 'bad' : ''}>
                   {nothingToMake && m.askMoreMods}
+                  {!nothingToMake && !rareGap && base && chosen.length > 0 && mode === 'cost' && !effectivePrices && (
+                    <>
+                      {priceStatus === 'error' ? m.priceError : priceStatus === 'loading' ? m.priceLoading : m.priceNeedData}
+                      {priceStatus === 'error' && (
+                        <> <button type="button" className="chip" onClick={refreshPrices}>{m.refreshPrices}</button></>
+                      )}
+                    </>
+                  )}
                   {solve.status === 'busy' && m.solving}
                   {solve.status === 'error' && m.error(solve.error, nameIn(chosen.map((c) => c.kind)))}
                   {solve.status === 'done' && route && <Rich text={solvedSummary(route)} />}
                 </p>
+                {solve.status === 'done' && route && (
+                  <>
+                    {solved?.improving
+                      ? <p>{m.improving(solved.skippedWhittling ? whittling : null)}</p>
+                      : solved?.skippedWhittling && !better && <p>{(route.mode === 'cost' ? m.skippedOmenCost : m.skippedOmen)(whittling)}</p>}
+                    {rareIsClose(route) && !route.rare!.discardFirst && <p>{route.mode === 'cost' ? m.aboutEqualCost : m.aboutEqual}</p>}
+                    <p className="refined" role="status">
+                      {!solved?.refined?.done && !solved?.improving && !better && (route.mode === 'cost' ? m.refiningCost : m.refining)}
+                      {solved?.refined?.done && refinedOwn &&
+                        (route.mode === 'cost' ? m.refinedCost : m.refined)(
+                          m.numberFormat.format(refinedOwn.trials),
+                          (100 * Math.max(0.0005, refinedOwn.error)).toFixed(refinedOwn.error > 0.001 ? 1 : 2)
+                        )}
+                    </p>
+                  </>
+                )}
                 {note?.code === 'itemImported' && (
                   <p role="status" className="ok">
                     {m.itemImported(note.count)}
@@ -728,17 +1510,44 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
               <div className={`shop ${solve.status === 'busy' ? 'stale' : ''}`}>
                 <h2>{m.shopping}</h2>
                 <div>
-                  {route.magic && !route.magic.discardFirst && (
-                    <p><Img path={base.iconPath} />{m.magicBase}<b>1</b></p>
+                  {ownStart && !ownStart.discardFirst && (
+                    <p><Img path={base.iconPath} />{route.rare ? m.rareBase : m.magicBase}<b>1</b></p>
                   )}
-                  {(!route.magic || route.magic.discardFirst || route.bases >= 0.05) && (
-                    <p><Img path={base.iconPath} />{m.whiteBase}<b>{times(route.bases, m)}</b></p>
+                  {(!ownStart || ownStart.discardFirst || route.bases >= 0.05) && (
+                    <p><Img path={base.iconPath} />{route.baseRarity === 1 ? m.blueBase : m.whiteBase}
+                      <span className="shop-row-right">
+                        {route.mode === 'cost' && <small>{formatEx(route.bases * basePriceEx)}</small>}
+                        <b>{times(route.bases, m)}</b>
+                      </span>
+                    </p>
                   )}
-                  {route.shopping.filter((x) => x.count >= 0.05).map((x) => (
-                    <p key={x.name}><Img path={x.iconPath} />{nameOf(x)}<b>{times(x.count, m)}</b></p>
-                  ))}
+                  {route.shopping.filter((x) => x.count >= 0.05).map((x) => {
+                    const price = route.mode === 'cost' && effectivePrices ? effectivePrices[x.name] : undefined;
+                    return (
+                      <p key={x.name}>
+                        <Img path={x.iconPath} />
+                        {nameOf(x)}
+                        <span className="shop-row-right">
+                          {price !== undefined && <small>{formatEx(x.count * price)}</small>}
+                          <b>{times(x.count, m)}</b>
+                        </span>
+                      </p>
+                    );
+                  })}
                 </div>
-                <small>{m.disclaimer}</small>
+                {route.mode === 'cost' && (
+                  <>
+                    <p className="shop-total">
+                      <span>{m.shoppingTotal}</span>
+                      <b>{formatEx(ownSteps(route))}</b>
+                    </p>
+                    <p className="shop-total">
+                      <span>{m.estimatedTime}</span>
+                      <b>{m.duration(hoursOf(route.expectedSteps, route.bases))}</b>
+                    </p>
+                  </>
+                )}
+                <small>{route.mode === 'cost' ? m.costDisclaimer(priceSnapshot?.league ?? '') : m.disclaimer}</small>
               </div>
             )}
           </div>
@@ -748,12 +1557,15 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
               <Step
                 key={s.id}
                 step={s}
-                name={nameIn(solved.targets)}
+                name={nameIn(solved.targets, solved.map.poolGroups)}
+                modName={modName}
                 first={i === 0}
                 steps={solved.map.steps}
                 restartTo={solved.map.restartSituationId}
+                baseRarity={solved.map.baseRarity}
                 shown={shown[s.id] ?? FIRST_SHOWN}
                 active={active}
+                formatRemaining={solved.map.mode === 'cost' ? formatEx : undefined}
                 onMore={() => setShown({ ...shown, [s.id]: (shown[s.id] ?? FIRST_SHOWN) + 6 })}
                 onGo={goTo}
               />
@@ -770,6 +1582,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
             <span role="status">{m.usesDone(trail.length - 1)}</span>
             <button onClick={() => setTrail(trail.slice(0, -1))}>{m.stepBack}</button>
             <button onClick={() => setTrail([])}>{m.stopFollowing}</button>
+            {better && <button className="go" onClick={showBetter}>{betterLabel(better)}</button>}
           </>
         ) : (
           <>
@@ -782,7 +1595,15 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
             {import.meta.env.DEV && solved && solve.status === 'done' && [30, 300].map((limit) => (
               <button
                 key={limit}
-                onClick={() => void import('../prototypes/creator-mode/copyRoute').then((c) => c.copyRoute(solved.map, { m, nameOf }, nameIn(solved.targets), base ? nameOf(base) : '', limit))}
+                onClick={() => void import('../prototypes/creator-mode/copyRoute').then((c) => c.copyRoute(
+                  solved.map,
+                  { m, nameOf },
+                  nameIn(solved.targets, solved.map.poolGroups),
+                  base ? nameOf(base) : '',
+                  limit,
+                  modName,
+                  solved.map.mode === 'cost' ? formatEx : undefined
+                ))}
               >
                 {`Copy top ${limit} to board (prototype)`}
               </button>

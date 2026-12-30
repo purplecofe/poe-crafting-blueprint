@@ -34,7 +34,7 @@ export interface Board {
 }
 
 export const PART_TYPES: readonly PartType[] = ['step', 'item', 'currency', 'outcome', 'note', 'frame'];
-export const LINE_KINDS: readonly ItemLine['kind'][] = ['hit', 'locked', 'blocker', 'junk', 'lockedJunk', 'abyssJunk', 'empty'];
+export const LINE_KINDS: readonly ItemLine['kind'][] = ['hit', 'locked', 'blocker', 'lockedBlocker', 'junk', 'lockedJunk', 'ownJunk', 'lockedOwnJunk', 'abyssJunk', 'empty'];
 export const TONES: readonly RouteOutcome['tone'][] = ['good', 'neutral', 'loss', 'brick'];
 
 export const newPart = (type: PartType): Part => {

@@ -5,16 +5,27 @@ import {
   CURRENCY_TIER_ORDER,
   MAX_ITEM_LEVEL,
   modsShareGroup,
-  OPTIONAL_MECHANISMS,
   profileOfBase,
+  resolveRunes,
+  type CraftingRuneId,
   type CurrencyTier,
   type MechanismId,
+  type PriceUnit,
   type WeaponBase,
   type WeaponDataset,
 } from '../data/types';
+import { DEFAULT_BASE_PRICE, isBasePrice, type PlanMode } from '../data/effort';
 import { DEFAULT_COMMUNITY_OVERLAY } from '../data/weightOverlay';
-import { accepted, buildKinds, clashWith, findHeld, type AffixKind, type MagicPlan, type Pick } from './affixes';
-import type { ItemRejection } from './itemText';
+import {
+  CURRENCY_GROUP_ORDER,
+  CURRENCY_ITEMS_BY_GROUP,
+  CURRENCY_TOGGLE_BY_ID,
+  normalizeOffSet,
+  offSetFromGoal,
+  type CurrencyGroupId,
+} from '../rules/mechanicsRegistry';
+import { accepted, buildKinds, canTarget, clashWith, findHeldById, fitRare, type AffixKind, type MagicPlan, type ModSource, type Pick, type RarePlan } from './affixes';
+import type { ItemLock, ItemRejection } from './itemText';
 
 /** Everything the player chose; enough to solve the same route again. */
 export interface Plan {
@@ -22,9 +33,24 @@ export interface Plan {
   readonly ilvl: number;
   readonly picks: readonly Pick[];
   readonly mechs: Readonly<Record<MechanismId, boolean>>;
+  /** Individual currency toggle IDs turned off inside an otherwise active group. */
+  readonly disabled?: readonly string[];
   readonly orbTier: CurrencyTier;
   readonly magic: MagicPlan | null;
+  /** Set while the plan starts from a Rare item; `magic` is null then. */
+  readonly rare?: RarePlan | null;
+  /** Active Warping Runes socketed into the base item. */
+  readonly runes?: readonly CraftingRuneId[];
+  /** Optimization objective ('steps' omitted in links to keep existing links unchanged). */
+  readonly mode?: PlanMode;
+  /** Price for one fresh base in `basePriceUnit` (defaults to Exalted Orbs), when it is not the default. Only used with prices. */
+  readonly basePrice?: number;
+  /** Currency unit for `basePrice`; omitted when `'exalted'`. */
+  readonly basePriceUnit?: PriceUnit;
 }
+
+export const offSetOfPlan = (plan: { readonly mechs: Plan['mechs']; readonly disabled?: Plan['disabled'] }) =>
+  offSetFromGoal(plan.mechs, plan.disabled);
 
 export const DEFAULT_PLAN: Plan = {
   base: null,
@@ -35,7 +61,14 @@ export const DEFAULT_PLAN: Plan = {
   magic: null,
 };
 
+/** `cost` was the only priced mode at first, so it stays the code of the one that replaced it. */
+const MODE_CODE = { thrifty: 'thrifty', balanced: 'cost', fast: 'fast' } as const;
+const BASE_PRICE_SUFFIX: Readonly<Record<PriceUnit, string>> = { exalted: '', divine: 'div', chaos: 'c' };
+const BASE_PRICE_UNIT: Readonly<Record<string, PriceUnit>> = { '': 'exalted', ex: 'exalted', div: 'divine', c: 'chaos' };
 const ID_PREFIX = 'Metadata/';
+/** One letter after the modifier id; none for `plain`. An unread modifier is a bare `-`. */
+const SOURCE_CODE: Readonly<Record<ModSource, string>> = { plain: '', fractured: ':f', desecrated: ':d', crafted: ':c' };
+const UNREAD = '-';
 const isOrbTier = (s: string | null): s is CurrencyTier => CURRENCY_TIER_ORDER.some((t) => t === s);
 
 /**
@@ -47,18 +80,56 @@ export function planToHash(plan: Plan, kinds: readonly AffixKind[]): string {
   const q = new URLSearchParams({ base: plan.base.id.replace(ID_PREFIX, ''), ilvl: String(plan.ilvl) });
   const mods = plan.picks.flatMap((p) => {
     const kind = kinds.find((k) => k.key === p.key);
-    return kind ? accepted(kind, p.minReq).slice(-1).map((m) => m.id) : [];
+    if (!kind) return [];
+    const low = accepted(kind, p.minReq).slice(-1).map((m) => m.id);
+    if (!low.length) return [];
+    if (kind.pool) {
+      const code = kind.pool.id === 'any_res' ? (p.includeChaos ? 'resc' : 'res') : 'attr';
+      return [`pool:${code}:${p.count ?? 1}:${low[0]}`];
+    }
+    return low;
   });
   if (mods.length) q.set('mods', mods.join(','));
-  const off = OPTIONAL_MECHANISMS.filter((m) => !plan.mechs[m]);
-  if (off.length) q.set('off', off.join(','));
-  if (plan.orbTier !== DEFAULT_PLAN.orbTier) q.set('orb', plan.orbTier);
-  if (plan.magic !== null) {
-    const pId = findHeld(kinds, 'P', plan.magic.prefixId)?.mod.id ?? '';
-    const sId = findHeld(kinds, 'S', plan.magic.suffixId)?.mod.id ?? '';
-    q.set('blue', `${pId},${sId}`);
+  const offSet = offSetOfPlan(plan);
+  const offTokens: string[] = [];
+  for (const g of ['essences', 'omens', 'desecration', 'forgemark', 'bloodmark', 'orbs'] as const) {
+    const items = CURRENCY_ITEMS_BY_GROUP[g];
+    const offItems = items.filter((i) => offSet.has(i.id));
+    if (offItems.length === 0) continue;
+    const onItems = items.filter((i) => !offSet.has(i.id));
+    if (offItems.length === items.length) {
+      offTokens.push(g);
+    } else if (items.length >= 4 && offItems.length > onItems.length + 1) {
+      offTokens.push(g, ...onItems.map((i) => `+${i.id}`));
+    } else {
+      offTokens.push(...offItems.map((i) => i.id));
+    }
   }
-  return `#${q.toString().replace(/%2F/g, '/').replace(/%2C/g, ',').replace(/%3A/g, ':')}`;
+  if (offTokens.length) q.set('off', offTokens.join(','));
+  if (plan.orbTier !== DEFAULT_PLAN.orbTier) q.set('orb', plan.orbTier);
+  if (plan.magic !== null && plan.magic.modIds.length > 0) {
+    const held = plan.magic.modIds
+      .map((id) => findHeldById(kinds, id))
+      .filter((h): h is NonNullable<typeof h> => h !== null);
+    const ordered = [
+      ...held.filter((h) => h.kind.side === 'P'),
+      ...held.filter((h) => h.kind.side === 'S'),
+    ];
+    if (ordered.length > 0) q.set('blue', ordered.map((h) => h.mod.id).join(','));
+  }
+  if (plan.rare) {
+    q.set('rare', [...plan.rare.mods.map((x) => x.modId + SOURCE_CODE[x.source]), ...plan.rare.unread.map(() => UNREAD)].join(','));
+  }
+  if (plan.runes?.length) q.set('runes', plan.runes.join(','));
+  if (plan.mode && plan.mode !== 'steps') {
+    q.set('mode', MODE_CODE[plan.mode]);
+    const unit = plan.basePriceUnit ?? 'exalted';
+    const price = plan.basePrice ?? DEFAULT_BASE_PRICE;
+    if (price !== DEFAULT_BASE_PRICE || unit !== 'exalted') {
+      q.set('baseprice', `${price}${BASE_PRICE_SUFFIX[unit]}`);
+    }
+  }
+  return `#${q.toString().replace(/%2F/g, '/').replace(/%2C/g, ',').replace(/%3A/g, ':').replace(/%2B/g, '+')}`;
 }
 
 const RETURN_KEY = 'plan';
@@ -83,8 +154,9 @@ export type PlanNote =
   | { readonly code: 'baseGone' }
   | { readonly code: 'affixesLost'; readonly count: number }
   | { readonly code: 'affixesDropped'; readonly kinds: readonly AffixKind[] }
-  | { readonly code: 'itemImported'; readonly count: number; readonly skipped: readonly string[] }
-  | { readonly code: 'itemRejected'; readonly reason: ItemRejection };
+  | { readonly code: 'itemImported'; readonly count: number; readonly skipped: readonly string[]; readonly unread?: readonly string[] }
+  | { readonly code: 'itemRejected'; readonly reason: ItemRejection }
+  | { readonly code: 'itemLocked'; readonly reason: ItemLock };
 
 /** Links are hand-editable and outlive data syncs, so anything that no longer fits is dropped with a note. */
 export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; note: PlanNote | null } {
@@ -96,42 +168,119 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
 
   const level = Number(q.get('ilvl') ?? DEFAULT_PLAN.ilvl);
   const ilvl = Number.isInteger(level) && level >= 1 && level <= MAX_ITEM_LEVEL ? level : DEFAULT_PLAN.ilvl;
-  const pool = resolveWeaponPool(data, base.id, ilvl, DEFAULT_COMMUNITY_OVERLAY);
+  const rawRunes = q.get('runes')?.split(',').filter(Boolean);
+  const resolvedRunes = resolveRunes(data, base, rawRunes);
+  const runeIds = resolvedRunes.map((r) => r.id);
+  const pool = resolveWeaponPool(data, base.id, ilvl, DEFAULT_COMMUNITY_OVERLAY, runeIds);
   const kinds = buildKinds(pool);
-  const profile = profileOfBase(base);
+  const profile = profileOfBase(base, resolvedRunes);
+  let rare: RarePlan | null = null;
+  let rareLost = 0;
+  const rawRare = q.get('rare')?.split(',').filter(Boolean);
+  if (rawRare) {
+    const mods = rawRare.filter((s) => s !== UNREAD).map((s) => {
+      const source = (Object.keys(SOURCE_CODE) as ModSource[]).find((k) => SOURCE_CODE[k] && s.endsWith(SOURCE_CODE[k])) ?? 'plain';
+      return { modId: s.slice(0, s.length - SOURCE_CODE[source].length), source };
+    });
+    const { kept, lost } = fitRare(mods, kinds, profile);
+    rare = { mods: kept, unread: rawRare.filter((s) => s === UNREAD).map(() => '') };
+    rareLost = lost.length;
+  }
+
   const ids = q.get('mods')?.split(',').filter(Boolean) ?? [];
-  const chosen: AffixKind[] = [];
+  const chosenEntries: { kind: AffixKind; pick: Pick }[] = [];
   const picks: Pick[] = [];
   for (const id of ids) {
-    const kind = kinds.find((k) => k.tiers.some((m) => m.id === id));
-    if (!kind || clashWith(kind, chosen, profile)) continue;
-    chosen.push(kind);
-    picks.push({ key: kind.key, minReq: kind.tiers.find((m) => m.id === id)!.requiredLevel });
+    const pm = /^pool:(res|resc|attr):([1-4]):(\w+)$/.exec(id);
+    if (pm) {
+      const [, code, rawCount, modId] = pm;
+      const poolId = code === 'attr' ? 'any_attr' : 'any_res';
+      const count = Number(rawCount);
+      const kind = kinds.find((k) => k.pool?.id === poolId && k.tiers.some((m) => m.id === modId));
+      if (!kind?.pool) continue;
+      const includeChaos = code === 'resc' && Boolean(kind.pool.extraGroup && kind.pool.extraTiers.length > 0);
+      if (code === 'resc' && !includeChaos) continue;
+      const maxCount = Math.min(profile.rareLimits.S, kind.pool.symGroups.length + (includeChaos ? 1 : 0));
+      if (count < 1 || count > maxCount) continue;
+      const pick: Pick = {
+        key: kind.key,
+        minReq: kind.tiers.find((m) => m.id === modId)!.requiredLevel,
+        count,
+        ...(includeChaos ? { includeChaos: true } : {}),
+      };
+      if (clashWith(kind, chosenEntries, profile, count, pick)) continue;
+      chosenEntries.push({ kind, pick });
+      picks.push(pick);
+      continue;
+    }
+    const kind = kinds.find((k) => !k.pool && k.tiers.some((m) => m.id === id));
+    if (!kind || clashWith(kind, chosenEntries, profile)) continue;
+    if (!canTarget(kind, rare)) continue;
+    const pick: Pick = { key: kind.key, minReq: kind.tiers.find((m) => m.id === id)!.requiredLevel };
+    chosenEntries.push({ kind, pick });
+    picks.push(pick);
   }
 
   let magic: MagicPlan | null = null;
   let magicLost = 0;
   const rawBlue = q.get('blue');
-  if (rawBlue !== null) {
-    const [rawP = '', rawS = ''] = rawBlue.split(',');
+  if (rawBlue !== null && !rare) {
+    const rawIds = rawBlue.split(',').filter(Boolean);
     const canHold = canStartFromMagic(profile);
-    const pMod = rawP && canHold ? pool.prefixes.find((m) => m.id === rawP) : undefined;
-    let sMod = rawS && canHold ? pool.suffixes.find((m) => m.id === rawS) : undefined;
-    magicLost = (rawP && !pMod ? 1 : 0) + (rawS && !sMod ? 1 : 0);
-    if (pMod && sMod && modsShareGroup(pMod, sMod)) {
-      sMod = undefined;
-      magicLost++;
+    const room = { ...profile.magicLimits };
+    const keptMods: typeof pool.prefixes[number][] = [];
+    for (const rawId of rawIds) {
+      const mod = canHold ? (pool.prefixes.find((m) => m.id === rawId) ?? pool.suffixes.find((m) => m.id === rawId)) : undefined;
+      if (!mod || room[mod.side] <= 0 || keptMods.some((existing) => modsShareGroup(existing, mod))) {
+        magicLost++;
+        continue;
+      }
+      room[mod.side]--;
+      keptMods.push(mod);
     }
-    magic = { prefixId: pMod?.id ?? null, suffixId: sMod?.id ?? null };
+    magic = keptMods.length > 0 ? { modIds: keptMods.map((m) => m.id) } : null;
   }
 
-  const off = new Set(q.get('off')?.split(','));
-  const mechs = { ...ALL_MECHANISMS_ENABLED };
-  for (const m of OPTIONAL_MECHANISMS) mechs[m] = !off.has(m);
+  const offSet = new Set<string>();
+  const rawOff = /(?:^|[#&])off=([^&]*)/.exec(hash)?.[1];
+  for (const tok of rawOff ? decodeURIComponent(rawOff).split(',').filter(Boolean) : []) {
+    if ((CURRENCY_GROUP_ORDER as readonly string[]).includes(tok)) {
+      for (const item of CURRENCY_ITEMS_BY_GROUP[tok as CurrencyGroupId]) offSet.add(item.id);
+    } else if (tok.startsWith('+')) {
+      offSet.delete(tok.slice(1));
+    } else if (CURRENCY_TOGGLE_BY_ID.has(tok)) {
+      offSet.add(tok);
+    }
+  }
+  const { mechs, disabled } = normalizeOffSet(offSet);
   const orb = q.get('orb');
-  const lost = ids.length - picks.length + magicLost;
+  const mode = (Object.keys(MODE_CODE) as (keyof typeof MODE_CODE)[]).find((k) => MODE_CODE[k] === q.get('mode'));
+  const rawPrice = q.get('baseprice');
+  const priceMatch = mode && rawPrice ? /^(\d+(?:\.\d+)?)(ex|div|c)?$/i.exec(rawPrice) : null;
+  const parsedPrice = priceMatch ? Number(priceMatch[1]) : NaN;
+  const parsedUnit = priceMatch ? BASE_PRICE_UNIT[(priceMatch[2] ?? '').toLowerCase()] : undefined;
+  const hasCustomPrice =
+    parsedUnit !== undefined &&
+    isBasePrice(parsedPrice) &&
+    (parsedPrice !== DEFAULT_BASE_PRICE || parsedUnit !== 'exalted');
+  const basePrice = hasCustomPrice ? parsedPrice : undefined;
+  const basePriceUnit = hasCustomPrice && parsedUnit !== 'exalted' ? parsedUnit : undefined;
+  const lost = ids.length - picks.length + magicLost + rareLost;
   return {
-    plan: { base, ilvl, picks, mechs, orbTier: isOrbTier(orb) ? orb : DEFAULT_PLAN.orbTier, magic },
+    plan: {
+      base,
+      ilvl,
+      picks,
+      mechs,
+      ...(disabled ? { disabled } : {}),
+      orbTier: isOrbTier(orb) ? orb : DEFAULT_PLAN.orbTier,
+      magic,
+      ...(rare ? { rare } : {}),
+      ...(runeIds.length ? { runes: runeIds } : {}),
+      ...(mode ? { mode } : {}),
+      ...(basePrice !== undefined ? { basePrice } : {}),
+      ...(basePriceUnit !== undefined ? { basePriceUnit } : {}),
+    },
     note: lost ? { code: 'affixesLost', count: lost } : null,
   };
 }

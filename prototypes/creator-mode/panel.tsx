@@ -5,7 +5,7 @@ import type { ItemLine } from '../../src/ui/cards';
 import { LINE_KINDS, TONES, type BoardEdge, type Part } from './board';
 import { materialOf } from './parts';
 
-const LINE_NAMES: Readonly<Record<ItemLine['kind'], string>> = { hit: '想要的詞', locked: '想要的詞（已鎖）', blocker: '卡位的詞', junk: '雜詞', lockedJunk: '雜詞（已鎖）', abyssJunk: '深淵雜詞', empty: '空位' };
+const LINE_NAMES: Readonly<Record<ItemLine['kind'], string>> = { hit: '想要的詞', locked: '想要的詞（已鎖）', blocker: '卡位的詞', lockedBlocker: '卡位的詞（已鎖）', junk: '雜詞', lockedJunk: '雜詞（已鎖）', ownJunk: '原本的雜詞', lockedOwnJunk: '原本的雜詞（已鎖）', abyssJunk: '深淵雜詞', empty: '空位' };
 const TONE_NAMES = { good: '好', neutral: '普通', loss: '變差', brick: '報廢' } as const;
 
 function Text({ label, value, long, onChange }: { label: string; value: string; long?: boolean; onChange: (v: string) => void }) {

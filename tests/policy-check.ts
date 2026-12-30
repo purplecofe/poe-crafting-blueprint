@@ -16,7 +16,7 @@ export interface PolicyEvaluation {
 }
 
 /** Blocks up to this size are eliminated exactly; larger ones are swept until nothing changes. */
-const MAX_DENSE = 1600;
+const MAX_DENSE = 2200;
 const MAX_SWEEPS = 60_000;
 
 export function evaluate(graph: MdpGraph, policy: Int32Array): PolicyEvaluation {

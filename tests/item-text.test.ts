@@ -17,12 +17,12 @@ const FIXTURES: {
   samples: Record<string, string>;
 } = JSON.parse(fs.readFileSync('tests/item-text-fixtures.json', 'utf8'));
 
-const kindsOf = (base: WeaponBase, ilvl: number) => kindsFor(data, base.id, ilvl);
+const kindsOf = (base: WeaponBase, ilvl: number, runeIds?: readonly string[]) => kindsFor(data, base.id, ilvl, runeIds);
 
 function imported(text: string) {
   const result = importItem(data, text);
   if (!result || 'rejected' in result) throw new Error(`not imported: ${JSON.stringify(result)}`);
-  const kinds = kindsOf(result.plan.base!, result.plan.ilvl);
+  const kinds = kindsOf(result.plan.base!, result.plan.ilvl, result.plan.runes);
   const picked = result.plan.picks.map((p) => {
     const kind = kinds.find((k) => k.key === p.key)!;
     return { kind, mod: kind.tiers.find((m) => m.requiredLevel === p.minReq)! };
@@ -35,7 +35,7 @@ const described = (picked: ReturnType<typeof imported>['picked']) => picked.map(
 
 function expectSolvable(plan: Plan, kinds: readonly AffixKind[]) {
   expect(planFromHash(data, planToHash(plan, kinds))).toEqual({ plan, note: null });
-  const pool = resolveWeaponPool(data, plan.base!.id, plan.ilvl, DEFAULT_COMMUNITY_OVERLAY);
+  const pool = resolveWeaponPool(data, plan.base!.id, plan.ilvl, DEFAULT_COMMUNITY_OVERLAY, plan.runes);
   if (!plan.picks.length) return;
   const targets = plan.picks.slice(0, 2).map((p) => toTarget(kinds.find((k) => k.key === p.key)!, p.minReq));
   const goal = { id: 'x', title: '', description: '', baseId: plan.base!.id, ilvl: plan.ilvl, targets, enabledMechanisms: ALL_MECHANISMS_ENABLED, restartPenalty: 0, maxOrbTier: plan.orbTier };
@@ -45,8 +45,7 @@ function expectSolvable(plan: Plan, kinds: readonly AffixKind[]) {
 describe('pasted item import', () => {
   it('matches every catalogued affix of real trade items and skips the rest', () => {
     const skipped: Record<number, string[]> = {
-      0: ['Grants Skill: Decompose (fractured)'],
-      3: ['Immune to Chill (fractured)', '60% increased effect of Socketed Augment Items (crafted)'],
+      3: ['60% increased effect of Socketed Augment Items (crafted)'],
     };
     FIXTURES.poe2.forEach(({ text, mods }, i) => {
       const result = imported(text);
@@ -129,13 +128,13 @@ describe('pasted item import', () => {
 
     const shared = data.bases.filter((b) => data.bases.some((o) => o !== b && o.name === b.name));
     const firstOfClass = data.weaponClasses.flatMap((c) => data.bases.filter((b) => b.itemClass === c).slice(0, 1));
-    expect(new Set(firstOfClass.map((b) => b.itemClass)).size).toBe(32);
-    expect(new Set(shared.map((b) => b.name)).size).toBe(9);
+    expect(new Set(firstOfClass.map((b) => b.itemClass)).size).toBe(28);
+    expect(new Set(shared.map((b) => b.name)).size).toBe(8);
 
     [...firstOfClass, ...shared].forEach((base, i) => {
       const zh = i % 2 === 1;
       const ilvl = 82;
-      const kinds = kindsOf(base, ilvl).filter((k) => k.source === 'roll');
+      const kinds = kindsOf(base, ilvl).filter((k) => k.source === 'roll' && !k.pool);
       const profile = profileOfBase(base);
       const shield = ['TowerShield', 'Targe', 'CrestShield'].includes(base.itemClass);
       const meta = data.weaponClassMeta[base.itemClass];
@@ -189,5 +188,85 @@ describe('pasted item import', () => {
         expectSolvable(result.plan, result.kinds);
       }
     });
+  });
+
+  it('recognises Warping Runes and their modifiers in EN and TW (Ctrl+C and Ctrl+Alt+C)', () => {
+    const enKolrSerleCtrlC = [
+      'Item Class: Gloves',
+      'Rarity: Rare',
+      'Test Grip',
+      'Polished Bracers',
+      '--------',
+      'Evasion Rating: 150',
+      '--------',
+      'Sockets: S S',
+      '--------',
+      'Item Level: 82',
+      '--------',
+      'Can roll Marksman modifiers (rune)',
+      'Bonded: 20% increased Projectile Damage (rune)',
+      '+1 Suffix Modifier allowed (rune)',
+      '--------',
+      '+65 to maximum Life',
+      '+2 to Level of all Projectile Skills',
+      '+40% to Fire Resistance',
+      '+40% to Cold Resistance',
+      '+40% to Lightning Resistance',
+    ].join('\n');
+    const enRes = imported(enKolrSerleCtrlC);
+    expect(enRes.plan.runes).toEqual(['kolr', 'serle']);
+    expect(enRes.skipped).toEqual([]);
+    expect(enRes.picked.some((p) => p.mod.id === 'MarksmanInfluenceProjectileSkills2')).toBe(true);
+    expect(enRes.rare?.mods).toHaveLength(5);
+    expectSolvable(enRes.plan, enRes.kinds);
+
+    const zhDualAlt = [
+      '物品種類: 手套',
+      '稀有度: 稀有',
+      'Test Grip',
+      '亮澤護腕',
+      '--------',
+      '閃避值: 150',
+      '--------',
+      '插槽: S S',
+      '--------',
+      '物品等級: 82',
+      '--------',
+      '可以骰出射手詞綴 (rune)',
+      '命定: 增加20%投射物傷害 (rune)',
+      '所有裝備: 允許+1條後綴 (rune)',
+      '--------',
+      '{ 後綴 "狩獵之"(階層：1) }',
+      '增加 30(28-34)% 暴擊率',
+      '{ 後綴 "艾菲吉之"(階層：1) }',
+      '閃電抗性 +42(41-45)%',
+      '{ 後綴 "火焰抗性"(階層：1) }',
+      '火焰抗性 +42(41-45)%',
+      '{ 後綴 "冰冷抗性"(階層：1) }',
+      '冰冷抗性 +42(41-45)%',
+    ].join('\n');
+    const zhRes = imported(zhDualAlt);
+    expect(zhRes.plan.runes).toEqual(['kolr', 'serle']);
+    expect(zhRes.skipped).toEqual([]);
+    expect(zhRes.picked.some((p) => p.mod.id === 'MarksmanInfluenceCriticalHitChance3')).toBe(true);
+    expectSolvable(zhRes.plan, zhRes.kinds);
+
+    // A regular rune that happens to share a Bonded stat must not activate a Warping Rune.
+    const bondedOnly = [
+      'Item Class: Boots',
+      'Rarity: Rare',
+      'Spirit Span',
+      'Charmed Shoes',
+      '--------',
+      'Sockets: S',
+      '--------',
+      'Item Level: 82',
+      '--------',
+      '5% increased Movement Speed (rune)',
+      'Bonded: 10% increased Cooldown Recovery Rate (rune)',
+      '--------',
+      '35% increased Movement Speed',
+    ].join('\n');
+    expect(imported(bondedOnly).plan.runes).toBeUndefined();
   });
 });

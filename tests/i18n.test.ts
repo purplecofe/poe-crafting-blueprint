@@ -3,13 +3,14 @@ import path from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { WEAPON_ESSENCES } from '../src/data/essences';
-import { ABYSS_BONES, getItemProfile, type LevelCState, type MacroCategory } from '../src/data/types';
+import { ABYSS_BONES, BLOODVIALS, FORGEMARK_FAMILIES, getItemProfile, type LevelCState, type MacroCategory } from '../src/data/types';
 import { errorDetail, type ErrorDetail } from '../src/errors';
 import { WORDS } from '../src/i18n';
 import { faqPathFor, pathFor, pickLocale, type Locale } from '../src/i18n/locale';
+import { CURRENCY_TOGGLES } from '../src/rules/mechanicsRegistry';
 import type { ResolvedGoalContext } from '../src/rules/transitionEngine';
 import { STEP_IDS, actionMaterials, extractRouteMap, type OutcomeText, type RouteMaterial, type RouteSlot } from '../src/solver/routeMap';
-import { clashWith, defaultMinReq, kindsFor, matchesSearch, toTarget, type AffixKind } from '../src/ui/affixes';
+import { clashWith, defaultMinReq, kindsFor, lineCount, matchesSearch, toTarget, type AffixKind } from '../src/ui/affixes';
 import { dataset, solveGoal } from './fixtures';
 
 const CJK = /[\p{Script=Han}\u3000-\u303f]/u;
@@ -25,7 +26,7 @@ const kindsOf = (baseId: string) => kindsFor(dataset, baseId, 82);
 const goals = (['weapon', 'armour', 'offhand', 'accessory', 'jewel'] satisfies MacroCategory[]).map((macro) => {
   const base = basesByClass.find((b) => getItemProfile(b.itemClass).macro === macro)!;
   const chosen: AffixKind[] = [];
-  for (const source of ['roll', 'abyss', 'essence'] as const) {
+  for (const source of ['roll', 'abyss', 'essence', 'bloodmark'] as const) {
     const next = kindsOf(base.id).find((k) => k.source === source && !clashWith(k, chosen, getItemProfile(base.itemClass)));
     if (next) chosen.push(next);
   }
@@ -51,9 +52,9 @@ describe('both languages describe the same route', () => {
             ...m.steps[s.id],
             ...s.situations.flatMap((x) => [
               m.use(x.materials.map(nameOf)),
-              ...[...x.board.prefixes, ...x.board.suffixes].map((q) => m.slot(q, name)),
+              ...[...x.board.prefixes, ...x.board.suffixes].map((q) => m.slot(q, name, String)),
               ...(x.hint ? [m.lowJunk(x.hint)] : []),
-              ...x.outcomes.flatMap((o) => [m.outcome(o.text, name), ...(o.note ? [m.lowJunk(o.note)] : [])]),
+              ...x.outcomes.flatMap((o) => [m.outcome(o.text, name), ...(o.note ? [m.lowJunk(o.note)] : []), ...(o.desecrated ? [m.desecratedLeft[o.desecrated]] : [])]),
             ]),
           ]),
         ];
@@ -73,8 +74,31 @@ describe('both languages describe the same route', () => {
   it('names materials as the game data does', () => {
     const official = new Map(Object.values(dataset.currencies).flat().map((c) => [c.name, c.nameZh]));
     expect(materials.size).toBeGreaterThan(5);
-    for (const x of [...materials.values(), ...Object.values(ABYSS_BONES), ...WEAPON_ESSENCES]) {
+    expect(new Set(CURRENCY_TOGGLES.map((t) => t.id)).size).toBe(CURRENCY_TOGGLES.length);
+    const { ctx } = solveGoal({
+      id: '', title: '', description: '', baseId: goals[0].base.id, ilvl: 82,
+      targets: goals[0].chosen.map((k) => toTarget(k, defaultMinReq(k))),
+    });
+    const st = { rarity: 2 as const, mask: 0, lowP: 0, highP: 0, lowS: 0, highS: 0, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 };
+    const greaterMats = [
+      ...actionMaterials('OMEN_GREATER_EXALT', st, ctx),
+      ...actionMaterials('OMEN_SINISTRAL_GREATER_EXALT', st, ctx),
+      ...actionMaterials('OMEN_DEXTRAL_GREATER_EXALT', st, ctx),
+    ];
+    for (const x of [
+      ...materials.values(),
+      ...greaterMats,
+      ...Object.values(ABYSS_BONES),
+      ...WEAPON_ESSENCES,
+      ...Object.values(FORGEMARK_FAMILIES).flatMap((f) => Object.values(f).filter((s) => s !== undefined)),
+      ...Object.values(BLOODVIALS),
+      ...CURRENCY_TOGGLES.filter((t) => !t.essenceTier),
+    ]) {
       expect(official.get(x.name), x.name).toBe(x.nameZh);
+    }
+    for (const t of CURRENCY_TOGGLES.filter((t) => t.essenceTier)) {
+      expect(t.name).toBe(WORDS.en.m.essenceTiers[t.essenceTier!]);
+      expect(t.nameZh).toBe(WORDS.zh.m.essenceTiers[t.essenceTier!]);
     }
   });
 
@@ -84,19 +108,31 @@ describe('both languages describe the same route', () => {
       { type: 'lockedBlocker' },
       { type: 'lockedTarget', target: 0 },
       { type: 'gainedAndLost', gained: [0, 1], lost: [2] },
-      ...(['roll', 'essence', 'abyss'] as const).flatMap((via) =>
+      { type: 'gainedAndBlocked', gained: [0], blocked: [1] },
+      { type: 'gained', via: 'roll', gained: [0, 1], replaced: null },
+      ...sides.map((junk) => ({ type: 'gained' as const, via: 'roll' as const, gained: [0], replaced: null, junk })),
+      ...(['roll', 'essence', 'abyss', 'forgemark', 'bloodmark'] as const).flatMap((via) =>
         [null, ...sides].map((replaced) => ({ type: 'gained' as const, via, gained: [0], replaced }))
       ),
-      { type: 'lostToBlocker', lost: [0] },
-      { type: 'blocked', targets: [0] },
-      { type: 'unblocked', targets: [0] },
+      { type: 'lostToBlocker', lost: [0], blocked: [1] },
+      { type: 'blocked', targets: [0], replaced: null },
+      { type: 'blocked', targets: [0], replaced: 'P', freed: [1] },
+      { type: 'blocked', targets: [0, 1], replaced: null },
+      ...sides.map((side) => ({ type: 'blocked' as const, targets: [0], replaced: side, junk: side })),
+      ...[null, ...sides].map((added) => ({ type: 'unblocked' as const, targets: [0], added })),
       ...[null, ...sides].map((added) => ({ type: 'lost' as const, lost: [0], added })),
       { type: 'abyssMissed', blocks: null },
       { type: 'abyssMissed', blocks: 0 },
+      { type: 'abyssMissed', blocks: 0, lost: [1] },
+      { type: 'abyssMissed', blocks: null, freed: [1] },
       ...[null, ...sides].map((side) => ({ type: 'removedJunk' as const, side })),
       { type: 'swappedJunk', removed: 'P', added: 'S' },
+      { type: 'addedTwoJunk', p: 2, s: 0 },
+      { type: 'addedTwoJunk', p: 0, s: 2 },
+      { type: 'addedTwoJunk', p: 1, s: 1 },
       ...sides.flatMap((side) => [{ type: 'addedJunk' as const, side }, { type: 'lockedJunk' as const, side }]),
       { type: 'stillJunk' },
+      { type: 'becameMagicEmpty' },
     ];
     const slots: RouteSlot[] = [
       { kind: 'hit', target: 0 },
@@ -113,6 +149,8 @@ describe('both languages describe the same route', () => {
       { code: 'magicModNotInPool', side: 'P', baseName: 'x', ilvl: 1 },
       { code: 'magicModNotInPool', side: 'S', baseName: 'x', ilvl: 1 },
       { code: 'magicModsClash' },
+      { code: 'rareModNotOnBase', mod: 0, baseName: 'Bow', ilvl: 1 }, { code: 'rareModsOverfull', used: { P: 4, S: 1 }, maxP: 3, maxS: 3 },
+      { code: 'rareSourcesClash' }, { code: 'noSafeRoute' },
       { code: 'tooManyStates', max: 1 }, { code: 'unreachable' }, { code: 'badProbabilities', sum: 2 }, { code: 'notSolvedYet' }, { code: 'solveTimedOut', seconds: 30 }, { code: 'workerCrashed' },
     ];
     for (const locale of LOCALES) {
@@ -120,7 +158,7 @@ describe('both languages describe the same route', () => {
       const name = (i: number) => `T${i}`;
       const said = [
         ...outcomes.map((o) => m.outcome(o, name)),
-        ...slots.map((s) => m.slot(s, name)),
+        ...slots.map((s) => m.slot(s, name, (id) => `[${id}]`)),
         ...errors.map((e) => m.error(e, name)),
       ];
       expect(new Set(said).size, 'two situations read the same').toBe(said.length);
@@ -230,30 +268,89 @@ describe('choosing a language', () => {
   it('lists every currency a route can use in the FAQ', () => {
     // Two open sides and a target on each, so desecration needs both Necromancy omens.
     const ctx = {
-      targets: [{ side: 'P' }, { side: 'S' }], maxP: 3, maxS: 3, profile: getItemProfile('Bow'),
+      targets: [
+        { side: 'P', lich: 'ulaman' },
+        { side: 'S', lich: 'amanamu' },
+        { side: 'P', lich: 'kurgal' },
+      ],
+      maxP: 3,
+      maxS: 3,
+      profile: getItemProfile('Bow'),
     } as unknown as ResolvedGoalContext;
     const st = { mask: 0, lowP: 0, highP: 0, lowS: 0, highS: 0 } as LevelCState;
     const used = STEP_IDS
-      .flatMap((id) => [0, 1].flatMap((t) => actionMaterials(`${id}:${t}`, st, ctx)))
+      .flatMap((id) => [0, 1, 2].flatMap((t) => actionMaterials(`${id}:${t}`, st, ctx)))
       .filter((x) => x.name !== 'Essence');
     const essences = WEAPON_ESSENCES.map((e) => ({
       name: e.name.replace(/^.*Essence of /, ''),
       nameZh: e.nameZh.replace(/^(低階|高階|完美)|精髓$/g, ''),
     }));
+    const forgemarks = Object.values(FORGEMARK_FAMILIES).flatMap((f) =>
+      Object.values(f).filter((s) => s !== undefined)
+    );
     const [zh, en] = LOCALES.map((l) => JSON.stringify(WORDS[l].m.faq.start.items.currencies.a));
-    for (const x of [...used, ...essences, ...Object.values(ABYSS_BONES)]) {
+    for (const x of [...used, ...essences, ...Object.values(ABYSS_BONES), ...forgemarks, ...Object.values(BLOODVIALS)]) {
       expect(zh).toContain(x.nameZh);
       expect(en).toContain(x.name);
     }
   });
 
-  it('formats data version labels cleanly in both locales', () => {
-    expect(WORDS.zh.m.dataVersion('1.0.0.5.3')).toBe('PoE2 1.0.0.5.3');
-    expect(WORDS.en.m.dataVersion('1.0.0.5.3')).toBe('PoE2 1.0.0.5.3');
-    expect(WORDS.zh.m.dataSyncedOn('2026-12-22')).toMatch(CJK);
-    expect(WORDS.zh.m.dataSyncedOn('2026-12-22')).toContain('2026-12-22');
-    expect(WORDS.en.m.dataSyncedOn('2026-12-22')).not.toMatch(CJK);
-    expect(WORDS.en.m.dataSyncedOn('2026-12-22')).toContain('2026-12-22');
+  it('names both blocked attributes for sym1_extra abyss junk on asymmetric Str/Dex gloves', () => {
+    const baseId = 'Metadata/Items/Armours/Gloves/FourGlovesStrDex4Endgame';
+    const kinds = kindsFor(dataset, baseId, 82);
+    const life = kinds.find((k) => !k.pool && k.groups.has('IncreasedLife'))!;
+    const attr = kinds.find((k) => k.pool?.id === 'any_attr')!;
+    const { graph, sol } = solveGoal({
+      id: 'gloves-sym1-extra',
+      title: '',
+      description: '',
+      baseId,
+      ilvl: 82,
+      targets: [
+        toTarget(life, 54),
+        toTarget(attr, { key: attr.key, minReq: 66, count: 1 }),
+        {
+          id: 'ailment',
+          label: 'Ailment',
+          side: 'S',
+          isDesecrated: true,
+          group: 'AilmentEffect',
+          modId: 'AbyssModGlovesUlamanSuffixAilmentMagnitude',
+          minReq: 65,
+        },
+      ],
+    });
+    const map = extractRouteMap(graph, sol);
+    expect(map.poolGroups?.[1]).toEqual({ sym: ['Strength'], extra: 'Dexterity', extra2: null });
+    const jamSlots = map.steps
+      .flatMap((s) => s.situations)
+      .flatMap((x) => x.board.suffixes)
+      .filter((s) => s.kind === 'abyssJunk' && s.poolJam);
+    expect(jamSlots.length).toBeGreaterThan(0);
+    const name = (locale: Locale) => (i: number, variant?: 'sym' | 'extra' | 'extra2') => {
+      if (i !== 1 || !variant) return i === 1 ? attr.label[locale] : life.label[locale];
+      const names = WORDS[locale].m.poolAttrShort;
+      if (variant === 'extra') return names.Dexterity;
+      if (variant === 'extra2') return '';
+      return names.Strength;
+    };
+    const zhTexts = jamSlots.map((s) => WORDS.zh.m.slot(s, name('zh'), String));
+    const enTexts = jamSlots.map((s) => WORDS.en.m.slot(s, name('en'), String));
+    expect(zhTexts.some((t) => t.includes('力量') && t.includes('敏捷'))).toBe(true);
+    expect(zhTexts.some((t) => t.includes('2 條力量'))).toBe(false);
+    expect(enTexts.some((t) => t.includes('Str') && t.includes('Dex'))).toBe(true);
+    expect(enTexts.some((t) => t.includes('2 Str'))).toBe(false);
+    const sym1ExtraOutcome = {
+      type: 'abyssMissed' as const,
+      blocks: null,
+      poolJam: { target: 1, kind: 'sym1_extra' as const },
+    };
+    const zhOut = WORDS.zh.m.outcome(sym1ExtraOutcome, name('zh'));
+    const enOut = WORDS.en.m.outcome(sym1ExtraOutcome, name('en'));
+    expect(zhOut).toContain('力量');
+    expect(zhOut).toContain('敏捷');
+    expect(enOut).toContain('Str');
+    expect(enOut).toContain('Dex');
   });
 });
 
@@ -277,4 +374,15 @@ it('leaves no Chinese wording outside the catalog and the game data', () => {
     visit(source);
   }
   expect(found).toEqual([]);
+});
+
+it('counts the lines the game prints for one modifier', () => {
+  const base = dataset.bases.find((b) => b.name === 'Vagabond Armour')!;
+  const lines = Object.fromEntries(kindsOf(base.id).filter((k) => k.source === 'roll' && k.side === 'P').map((k) => [k.label.en, lineCount(k)]));
+  expect(lines).toMatchObject({
+    '+# to Armour, +# to Evasion Rating': 2,
+    '#% increased Armour and Evasion': 1,
+    '#% increased Armour and Evasion, +# to Armour, +# to Evasion Rating': 3,
+  });
+  expect(lines).not.toHaveProperty('+# to Armour');
 });

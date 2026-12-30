@@ -1,5 +1,5 @@
 import type { Words } from '../../src/i18n';
-import type { TargetName } from '../../src/i18n/zh';
+import type { ModName, TargetName } from '../../src/i18n/zh';
 import type { RouteMap, RouteSituation, RouteSlot } from '../../src/solver/routeMap';
 import { times } from '../../src/ui/nodes';
 import type { Board, BoardEdge, BoardNode, Part } from './board';
@@ -28,7 +28,7 @@ function heightOf(p: Part, icons = 0): number {
  * Copies a solved route onto a board. From then on it is ordinary parts: nothing leads back to the solver.
  * Takes the `limit` situations met most often, and says how many it left out.
  */
-export function boardFromRoute(route: RouteMap, { m, nameOf }: Pick<Words, 'm' | 'nameOf'>, name: TargetName, title: string, limit: number): { board: Board; left: number } {
+export function boardFromRoute(route: RouteMap, { m, nameOf }: Pick<Words, 'm' | 'nameOf'>, name: TargetName, title: string, limit: number, modName: ModName = (id) => id, formatRemaining?: (v: number) => string): { board: Board; left: number } {
   const all = route.steps.flatMap((s) => s.situations);
   const kept = new Set<RouteSituation>([...all].sort((a, b) => Number(b.id === route.startSituationId) - Number(a.id === route.startSituationId) || b.visits - a.visits).slice(0, limit));
   const itemOf = new Map([...kept].map((s, i) => [s.id, `item${i}`]));
@@ -36,7 +36,7 @@ export function boardFromRoute(route: RouteMap, { m, nameOf }: Pick<Words, 'm' |
   const edges: BoardEdge[] = [];
   const put = (id: string, x: number, y: number, part: Part) => (nodes.push({ id, x: Math.round(x), y: Math.round(y), part }), id);
   const wire = (from: string, to: string, jump = false) => edges.push({ id: `${from}>${to}`, from, to, label: '', jump });
-  const slots = (xs: readonly RouteSlot[]) => xs.map((x) => ({ kind: x.kind, text: m.slot(x, name) }));
+  const slots = (xs: readonly RouteSlot[]) => xs.map((x) => ({ kind: x.kind, text: m.slot(x, name, modName) }));
 
   let top = 0;
   route.steps.forEach((step, stepIndex) => {
@@ -52,13 +52,23 @@ export function boardFromRoute(route: RouteMap, { m, nameOf }: Pick<Words, 'm' |
       const id = itemOf.get(s.id)!;
       const item: Part = { type: 'item', rarity: s.rarity, prefixes: slots(s.board.prefixes), suffixes: slots(s.board.suffixes), hint: s.hint ? m.lowJunk(s.hint) : '' };
       // The materials show themselves; the text is only for what they cannot say.
-      const use: Part = { type: 'currency', materials: s.materials.map((x) => x.name), text: s.stepId === 'ESSENCE_REGAL' ? m.essenceCaveat : '' };
-      const useHeight = 26 + lines(m.use(s.materials.map(nameOf)), 230, 17) * 26 + lines(use.text, 230, 14) * 21;
+      const use: Part = { type: 'currency', materials: s.materials.map((x) => x.name), text: s.materials.length === 0 ? m.useNewMagicBase : s.stepId === 'ESSENCE_REGAL' ? m.essenceCaveat : '' };
+      const useHeight = 26 + (s.materials.length > 0 ? lines(m.use(s.materials.map(nameOf)), 230, 17) * 26 + lines(use.text, 230, 14) * 21 : lines(use.text, 230, 17) * 26);
       const outcomes = s.outcomes.map((o) => {
         const next = o.kind === 'next' ? route.steps.find((x) => x.id === o.nextStepId) : undefined;
-        const go = { goal: m.done, restart: m.nextBase, repeat: m.again, next: next ? m.then(m.steps[next.id][0], times(o.remaining, m)) : '' }[o.kind];
+        const go = {
+          goal: m.done,
+          restart: route.baseRarity === 1 ? m.nextMagicBase : m.nextBase,
+          repeat: m.again,
+          next: next
+            ? formatRemaining
+              ? m.thenCost(m.steps[next.id][0], formatRemaining(o.remaining))
+              : m.then(m.steps[next.id][0], times(o.remaining, m))
+            : '',
+        }[o.kind];
         const to = { goal: null, restart: route.restartSituationId, repeat: s.id, next: o.nextSituationId }[o.kind];
-        return { part: { type: 'outcome', tone: o.tone, chance: Math.min(1, o.prob), text: m.outcome(o.text, name), note: o.note ? m.lowJunk(o.note) : '', next: go } satisfies Part, to: to === null ? undefined : itemOf.get(to) };
+        const note = [o.desecrated && m.desecratedLeft[o.desecrated], o.note && m.lowJunk(o.note), o.removed && m.removedOwn(o.removed.map(modName))].filter(Boolean).join('；');
+        return { part: { type: 'outcome', tone: o.tone, chance: Math.min(1, o.prob), text: m.outcome(o.text, name), note, next: go } satisfies Part, to: to === null ? undefined : itemOf.get(to) };
       });
       const stack = outcomes.reduce((h, o) => h + heightOf(o.part) + 10, -10);
       const height = Math.max(stack, heightOf(item), useHeight);
