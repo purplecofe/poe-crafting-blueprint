@@ -12,19 +12,24 @@ export function isPriceSnapshot(value: unknown): value is PriceSnapshot {
   if (!value || typeof value !== 'object') return false;
   const v = value as Record<string, unknown>;
   const r = v.rates as Record<string, unknown> | undefined;
-  return (
-    typeof v.league === 'string' &&
-    typeof v.updatedAt === 'string' &&
-    !!r &&
-    typeof r.exalted === 'number' &&
-    Number.isFinite(r.exalted) &&
-    r.exalted > 0 &&
-    typeof r.chaos === 'number' &&
-    Number.isFinite(r.chaos) &&
-    r.chaos > 0 &&
-    !!v.pricesDiv &&
-    typeof v.pricesDiv === 'object'
-  );
+  if (
+    typeof v.league !== 'string' ||
+    typeof v.updatedAt !== 'string' ||
+    !r ||
+    typeof r.exalted !== 'number' ||
+    !Number.isFinite(r.exalted) ||
+    r.exalted <= 0 ||
+    typeof r.chaos !== 'number' ||
+    !Number.isFinite(r.chaos) ||
+    r.chaos <= 0 ||
+    !v.pricesDiv ||
+    typeof v.pricesDiv !== 'object' ||
+    Array.isArray(v.pricesDiv)
+  ) {
+    return false;
+  }
+  const values = Object.values(v.pricesDiv as Record<string, unknown>);
+  return values.length > 0 && values.some((p) => typeof p === 'number' && Number.isFinite(p) && p > 0);
 }
 
 /** Parse one poe.ninja PoE2 exchange overview payload into Divine-denominated prices. */

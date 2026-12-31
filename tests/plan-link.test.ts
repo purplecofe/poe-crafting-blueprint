@@ -44,30 +44,35 @@ describe('plan links', () => {
     expect(hash).not.toContain('mode=');
     expect(planFromHash(data, hash)).toEqual({ plan, note: null });
 
-    // Links from when `cost` was the only priced mode open in the one that replaced it.
-    for (const [mode, code] of [['thrifty', 'thrifty'], ['balanced', 'cost'], ['fast', 'fast']] as const) {
+    // Non-default modes are encoded; balanced (the default) is omitted, and legacy `mode=cost` still decodes as balanced.
+    for (const mode of ['thrifty', 'fast'] as const) {
       const costPlan: Plan = { ...plan, mode, basePrice: 2.5 };
       const costHash = planToHash(costPlan, kinds);
-      expect(costHash).toContain(`mode=${code}&baseprice=2.5`);
+      expect(costHash).toContain(`mode=${mode}&baseprice=2.5`);
       expect(planFromHash(data, costHash)).toEqual({ plan: costPlan, note: null });
     }
-    expect(planToHash({ ...plan, mode: 'balanced', basePrice: 1 }, kinds)).not.toContain('baseprice');
-    expect(planToHash({ ...plan, mode: 'steps', basePrice: 2.5 }, kinds)).toBe(hash);
+    const balancedCostHash = planToHash({ ...plan, mode: 'balanced', basePrice: 2.5 }, kinds);
+    expect(balancedCostHash).not.toContain('mode=');
+    expect(balancedCostHash).toContain('baseprice=2.5');
+    expect(planFromHash(data, balancedCostHash)).toEqual({ plan: { ...plan, basePrice: 2.5 }, note: null });
+    expect(planToHash({ ...plan, mode: 'balanced', basePrice: 1 }, kinds)).toBe(hash);
+    expect(planToHash({ ...plan, mode: 'steps', basePrice: 2.5 }, kinds)).toBe(`${hash}&mode=steps`);
     for (const bad of ['-1', 'x', '', 'Infinity', '5foo', 'div']) {
-      expect(planFromHash(data, `${hash}&mode=cost&baseprice=${bad}`).plan).toEqual({ ...plan, mode: 'balanced' });
+      expect(planFromHash(data, `${hash}&mode=cost&baseprice=${bad}`).plan).toEqual(plan);
     }
     for (const [basePrice, basePriceUnit, token] of [
       [1, 'divine', '1div'],
       [2.5, 'divine', '2.5div'],
       [15, 'chaos', '15c'],
     ] as const) {
-      const unitPlan: Plan = { ...plan, mode: 'balanced', basePrice, basePriceUnit };
-      const unitHash = planToHash(unitPlan, kinds);
-      expect(unitHash).toContain(`mode=cost&baseprice=${token}`);
+      const unitPlan: Plan = { ...plan, basePrice, basePriceUnit };
+      const unitHash = planToHash({ ...unitPlan, mode: 'balanced' }, kinds);
+      expect(unitHash).not.toContain('mode=');
+      expect(unitHash).toContain(`baseprice=${token}`);
       expect(planFromHash(data, unitHash)).toEqual({ plan: unitPlan, note: null });
     }
-    expect(planFromHash(data, `${hash}&mode=cost&baseprice=10ex`).plan).toEqual({ ...plan, mode: 'balanced', basePrice: 10 });
-    expect(planFromHash(data, `${hash}&mode=cost&baseprice=1ex`).plan).toEqual({ ...plan, mode: 'balanced' });
+    expect(planFromHash(data, `${hash}&mode=cost&baseprice=10ex`).plan).toEqual({ ...plan, basePrice: 10 });
+    expect(planFromHash(data, `${hash}&mode=cost&baseprice=1ex`).plan).toEqual(plan);
   });
 
   it('round-trips individual disabled currencies and compact inverted essence groups', () => {
@@ -364,5 +369,44 @@ describe('plan links', () => {
     const slowerHash = planToHash(slowerPlan, kinds);
     expect(slowerHash).toContain('mods=DecayInfluenceSlowerLeech1');
     expect(planFromHash(data, slowerHash)).toEqual({ plan: slowerPlan, note: null });
+  });
+
+  it('omits mode for default balanced, encodes steps/thrifty/fast, and accepts legacy mode=cost', () => {
+    const bow = data.bases.find((b) => b.id === `Metadata/Items/${BOW}`)!;
+    const kinds = kindsFor(data, bow.id, 82);
+    const phys = kinds.find((k) => !k.pool && k.groups.has('LocalPhysicalDamagePercent'))!;
+    const basePlan: Plan = { ...DEFAULT_PLAN, base: bow, picks: [{ key: phys.key, minReq: phys.tiers[1].requiredLevel }] };
+
+    // Default (balanced): omits mode, preserves custom basePrice.
+    const defaultHash = planToHash(basePlan, kinds);
+    expect(defaultHash).not.toContain('mode=');
+    expect(planFromHash(data, defaultHash)).toEqual({ plan: basePlan, note: null });
+
+    const balancedPriced: Plan = { ...basePlan, basePrice: 2.5, basePriceUnit: 'divine' };
+    const balancedPricedHash = planToHash({ ...balancedPriced, mode: 'balanced' }, kinds);
+    expect(balancedPricedHash).not.toContain('mode=');
+    expect(balancedPricedHash).toContain('baseprice=2.5div');
+    expect(planFromHash(data, balancedPricedHash)).toEqual({ plan: balancedPriced, note: null });
+
+    // Explicit steps mode round-trips and drops baseprice.
+    const stepsPlan: Plan = { ...basePlan, mode: 'steps' };
+    const stepsHash = planToHash({ ...stepsPlan, basePrice: 10 }, kinds);
+    expect(stepsHash).toContain('mode=steps');
+    expect(stepsHash).not.toContain('baseprice=');
+    expect(planFromHash(data, stepsHash)).toEqual({ plan: stepsPlan, note: null });
+    expect(planFromHash(data, `${stepsHash}&baseprice=10div`)).toEqual({ plan: stepsPlan, note: null });
+
+    // Thrifty and fast round-trip cleanly with baseprice.
+    for (const mode of ['thrifty', 'fast'] as const) {
+      const pricedPlan: Plan = { ...basePlan, mode, basePrice: 15, basePriceUnit: 'chaos' };
+      const hash = planToHash(pricedPlan, kinds);
+      expect(hash).toContain(`mode=${mode}`);
+      expect(hash).toContain('baseprice=15c');
+      expect(planFromHash(data, hash)).toEqual({ plan: pricedPlan, note: null });
+    }
+
+    // Legacy mode=cost still decodes as default balanced with baseprice intact.
+    const legacy = planFromHash(data, `${defaultHash}&mode=cost&baseprice=3.5`);
+    expect(legacy).toEqual({ plan: { ...basePlan, basePrice: 3.5 }, note: null });
   });
 });

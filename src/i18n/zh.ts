@@ -414,8 +414,13 @@ export const zh = {
 
   limits: '做法',
   modeAndPrices: '模式與價格',
+  modePriceBlindShort: '不計市價',
   modes: { steps: '最少手數', thrifty: '省錢', balanced: '平衡', fast: '省時' } satisfies Readonly<Record<PlanMode, string>>,
   modeNoteSteps: '只求手數最少，不看價格。',
+  stepsPriceBlindHint: '目前為「最少手數」模式：只最小化操作次數，不計通貨市價。',
+  priceFallbackNotice: '暫時無法載入 poe.ninja 市價，已自動改用「最少手數」模式（只求手數最少，不計通貨市價）。',
+  switchToBalanced: '改用平衡模式',
+  retryPrices: '重試市價',
   modeNote: (mode: PricedMode, divine: number) =>
     `${{ thrifty: '多花時間和底材，換比較低的花費', balanced: '在花費和時間之間取平衡', fast: '多花通貨，少換底材、少點幾手' }[mode]}。算法是把一小時當作 ${divine} 神聖石。`,
   basePrice: (base: string) => `一件${base}價格`,
@@ -575,7 +580,7 @@ export const zh = {
     start: {
       title: '開始使用',
       items: {
-        how: faq('怎麼開始？', '選裝備種類、底子和想要的詞綴，就會算出平均手數最少的做法。'),
+        how: faq('怎麼開始？', '選裝備種類、底子和想要的詞綴，就會依目前模式（預設「平衡」，兼顧市價與時間）算出建議做法；也可以切換成「省錢」「省時」或「最少手數」。'),
         paste: faq(
           '可以直接貼上遊戲裡的裝備嗎？',
           '可以。在遊戲裡對裝備按 Ctrl+C，回到做裝的頁面按 Ctrl+V，就會讀出底子、物品等級和詞綴。白裝和藍裝會把詞綴當成你要做的目標；黃裝會當成手上這件，從它開始算。',
@@ -624,7 +629,7 @@ export const zh = {
               },
               forgemarks: {
                 kind: '熔爐標記',
-                items: '腥紅鐵錠、緋紅鐵錠、君王鐵錠、鮮紅皮革、無救皮革、不死皮革、朱紅金錠、燦燿金錠、永恆金錠、粗劣血石',
+                items: '腥紅鐵錠、緋紅鐵錠、君王鐵錠、鮮紅皮革、無救皮革、不死皮革、朱紅金錠、燦燿金錠、永恆金錠、粗劣血石（僅限稀有珠寶）',
               },
               bloodmarks: {
                 kind: '鮮血標記',
@@ -676,7 +681,7 @@ export const zh = {
       rows: {
         forgemarks: {
           what: '熔爐標記（低等線材與多標記疊加）',
-          why: '已支援單顆熔爐標記重鑄並鎖定詞綴。低於 35 等的桑古亞線材升級，以及重鑄前一次疊加多個標記，暫時還沒納入模型。',
+          why: '已支援單顆熔爐標記重鑄並鎖定詞綴（粗劣血石僅限稀有珠寶）。低於 35 等的桑古亞線材升級，以及重鑄前一次疊加多個標記，暫時還沒納入模型。',
           instead: '單顆標記會直接排進路線，多標記疊加請自行判斷。',
         },
         modifierRunes: {

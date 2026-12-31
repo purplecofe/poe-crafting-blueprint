@@ -42,10 +42,18 @@ export function savePriceUnit(unit: PriceUnit): void {
   } catch {}
 }
 
+const PRICE_FETCH_TIMEOUT_MS = 8_000;
+
 export async function fetchPricesFromApi(): Promise<PriceSnapshot> {
-  const res = await fetch('/api/prices');
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const data: unknown = await res.json();
-  if (!isPriceSnapshot(data)) throw new Error('Invalid price payload');
-  return data;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), PRICE_FETCH_TIMEOUT_MS);
+  try {
+    const res = await fetch('/api/prices', { signal: ctrl.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data: unknown = await res.json();
+    if (!isPriceSnapshot(data)) throw new Error('Invalid price payload');
+    return data;
+  } finally {
+    clearTimeout(timer);
+  }
 }

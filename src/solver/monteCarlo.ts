@@ -453,6 +453,7 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
   const actArg = new Int8Array(graph.numStates);
   const actExtra = new Uint8Array(graph.numStates);
   const actMinLvl = new Int8Array(graph.numStates);
+  const actForgemarkRareOnly = new Uint8Array(graph.numStates);
   for (let s = 0; s < graph.numStates; s++) {
     const st = graph.states[s];
     const deadKind = deadKindOf[usePools ? encodeFracBig(st.fracId) : encodeFrac(st.fracId)];
@@ -504,6 +505,8 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
     actArg[s] = enc.arg;
     actExtra[s] = enc.extra;
     actMinLvl[s] = enc.minLvl;
+    const parsedAct = parseAction(policyNames[s]);
+    actForgemarkRareOnly[s] = parsedAct.family === 'forgemark' && ctx.profile.forgemark[parsedAct.tier]?.rareOnly ? 1 : 0;
   }
 
   const groupCnt = new Int32Array(groupToId.size);
@@ -1367,6 +1370,9 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
 
       if ((code === 16 || code === 17 || code === 23) && craftedSlot >= 0) {
         throw new Error('Perfect essence on an item that already has a crafted modifier');
+      }
+      if ((code === 30 || code === 31) && rarity !== 2 && slot >= 0 && actForgemarkRareOnly[slot] === 1) {
+        throw new Error('Rare-only Forgemark on a non-Rare item');
       }
       if (V && slot < 0) throw new Error('Simulated item is not in the graph');
       const before = V ? V[slot] : 0;

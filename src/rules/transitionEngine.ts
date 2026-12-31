@@ -2506,7 +2506,12 @@ export function enumerateActionsC(
       if (sacrifices.length === 0) continue;
       pushTieredAction(baseKey, (minLvl, tier) => {
         const spec = profile.forgemark[tier];
-        if (!spec || !on(markToggleId(spec)) || (spec.maxIlvl !== undefined && goal.ilvl > spec.maxIlvl)) return [];
+        if (
+          !spec ||
+          (itemRarity === 1 && spec.rareOnly) ||
+          !on(markToggleId(spec)) ||
+          (spec.maxIlvl !== undefined && goal.ilvl > spec.maxIlvl)
+        ) return [];
         return chain(sacrifices, (sac) => rollSide(sac.state, side, itemRarity, minLvl, sac.thinned).map((r) => {
           const gained = r.state.mask & ~sac.state.mask;
           if (gained !== 0) {

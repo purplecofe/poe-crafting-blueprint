@@ -232,6 +232,9 @@ input::placeholder { color: #aaa8a2; opacity: 1; }
 .price-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .price-bar small { font-variant-numeric: tabular-nums; }
 .price-err { font-size: 14px; font-weight: 400; }
+.mode-hint { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; padding: 9px 12px; border-radius: 10px; background: #232018; border: 1px solid #6b5424; font-size: 14px; line-height: 1.45; color: #f5d88a; }
+.mode-hint.fallback { background: #2a1a18; border-color: #8a3a32; color: #ffb3aa; }
+.mode-hint .chip { min-height: 30px; padding: 3px 10px; font-size: 13px; color: #f3f1ec; }
 @media (hover: hover) and (pointer: fine) {
   .lim-all:not(:disabled):hover { background: #34353b; }
   .cur-chip:not(:disabled):hover { background: #174667; }

@@ -1,4 +1,5 @@
 import { CURRENCY_ICON_PATHS as ICON, getEssenceIconPath } from '../data/assets';
+import { hoursOf, isReforgeAction } from '../data/effort';
 import { WEAPON_ESSENCES } from '../data/essences';
 import { cheapestSymPoolEssence, poolSymEssenceWeights } from '../data/prices';
 import { desPoolHitOf, desPoolJunkOf, fracPoolOf, getPoolCounts, type DesPoolJamKind } from '../data/pools';
@@ -203,6 +204,14 @@ export interface RouteMap {
   /** Pool member grouping as resolved by the solver, keyed by target index. */
   readonly poolGroups?: Readonly<Record<number, { readonly sym: readonly string[]; readonly extra: string | null; readonly extra2: string | null }>>;
 }
+
+/** Expected Reforging Bench uses (Forgemark + Bloodmark) across the route. */
+export const reforgeUsesOf = (route: RouteMap): number =>
+  route.steps.reduce((sum, s) => sum + (isReforgeAction(s.stepId) ? s.uses : 0), 0);
+
+/** Estimated crafting hours matching the solver's time model (`effort.ts`). */
+export const hoursOfRoute = (route: RouteMap): number =>
+  hoursOf(route.expectedSteps, route.bases, reforgeUsesOf(route));
 
 const ANNUL: RouteMaterial = { name: 'Orb of Annulment', nameZh: '無效石', iconPath: ICON.annul };
 const omen = (name: string, nameZh: string, iconPath: string): RouteMaterial => ({
@@ -710,6 +719,7 @@ const CORE_FILL = 0.1;
 function occupancyFrom(graph: MdpGraph, sol: SolverSolution, rootId: number) {
   const index = new Map<number, number>([[rootId, 0]]);
   const order = [rootId];
+  const hops = [0];
   const succ: Map<number, number>[] = [];
   const pred: Map<number, number>[] = [new Map()];
   for (let i = 0; i < order.length; i++) {
@@ -725,6 +735,7 @@ function occupancyFrom(graph: MdpGraph, sol: SolverSolution, rootId: number) {
         j = order.length;
         index.set(act.targets[k], j);
         order.push(act.targets[k]);
+        hops.push(hops[i] + 1);
         pred.push(new Map());
       }
       row.set(j, (row.get(j) ?? 0) + act.probs[k]);
@@ -737,15 +748,17 @@ function occupancyFrom(graph: MdpGraph, sol: SolverSolution, rootId: number) {
   const [v, w] = quick ? [order.map((s) => Math.max(quick.visits[s], TINY)), order.map((s) => quick.time[s])] : eliminate(succ, pred);
   const visits = new Float64Array(graph.numStates);
   const time = new Float64Array(graph.numStates);
+  const dist = new Float64Array(graph.numStates).fill(Infinity);
   let finished = 0;
   let restarted = 0;
   order.forEach((s, j) => {
     visits[s] = v[j];
     time[s] = w[j];
+    dist[s] = hops[j];
     if (graph.isGoal[s]) finished += v[j];
     else if (graph.actionsByState[s][sol.policy[s]].isRestart) restarted += v[j];
   });
-  return { visits, time, finished, restarted };
+  return { visits, time, dist, finished, restarted };
 }
 
 /**
@@ -872,6 +885,7 @@ export function extractRouteMap(
   let start: MagicRouteInfo | null = null;
   let occB: ReturnType<typeof occupancyFrom> | null = null;
   let occW: ReturnType<typeof occupancyFrom> | null = null;
+  let occSingle: ReturnType<typeof occupancyFrom> | null = null;
   let whiteBases = 0;
   let timeOffset = 0;
   let discardFirst = false;
@@ -893,13 +907,13 @@ export function extractRouteMap(
     bases = whiteBases;
     start = { freshSteps: sol.stepV[0], freshCost: isCost ? sol.costV[0] : 0, freshTotal: totalV[0], discardFirst };
   } else {
-    const occ = occupancyFrom(graph, sol, 0);
+    occSingle = occupancyFrom(graph, sol, 0);
     const ownItem = (ctx.rareStart ?? ctx.magicStart) !== null;
-    bases = ownItem ? 0 : 1 / occ.finished;
-    const items = 1 / occ.finished;
+    bases = ownItem ? 0 : 1 / occSingle.finished;
+    const items = 1 / occSingle.finished;
     for (let s = 0; s < graph.numStates; s++) {
-      totalVisits[s] = occ.visits[s] * items;
-      totalTime[s] = occ.time[s] * items;
+      totalVisits[s] = occSingle.visits[s] * items;
+      totalTime[s] = occSingle.time[s] * items;
     }
     start = ownItem ? { freshSteps: Infinity, freshCost: Infinity, freshTotal: Infinity, discardFirst: false } : null;
   }
@@ -1010,6 +1024,12 @@ export function extractRouteMap(
       stepId: StepId;
       isStartOnly: boolean;
       ownVisits: number;
+      whiteVisits: number;
+      minRarity: number;
+      minOwnDist: number;
+      minOwnVisits: number;
+      minWhiteDist: number;
+      minWhiteVisits: number;
       situations: RouteSituation[];
       uses: number;
       time: number;
@@ -1123,6 +1143,12 @@ export function extractRouteMap(
       stepId: d.stepId,
       isStartOnly: d.isStartOnly,
       ownVisits: 0,
+      whiteVisits: 0,
+      minRarity: 2,
+      minOwnDist: Infinity,
+      minOwnVisits: 0,
+      minWhiteDist: Infinity,
+      minWhiteVisits: 0,
       situations: [],
       uses: 0,
       time: 0,
@@ -1130,6 +1156,38 @@ export function extractRouteMap(
     step.uses += weight;
     step.time += d.entries.reduce((a, e) => a + e.time, 0);
     step.ownVisits += d.entries.reduce((a, e) => a + e.ownVisits, 0);
+    step.whiteVisits += d.entries.reduce((a, e) => a + e.whiteVisits, 0);
+    if (st.rarity < step.minRarity) step.minRarity = st.rarity;
+    for (const e of d.entries) {
+      if (occSingle) {
+        const hop = occSingle.dist[e.state];
+        if (hop < step.minWhiteDist) {
+          step.minWhiteDist = hop;
+          step.minWhiteVisits = e.visits;
+        } else if (hop === step.minWhiteDist) {
+          step.minWhiteVisits += e.visits;
+        }
+      } else {
+        if (e.ownVisits > 0 && occB) {
+          const hop = occB.dist[e.state];
+          if (hop < step.minOwnDist) {
+            step.minOwnDist = hop;
+            step.minOwnVisits = e.ownVisits;
+          } else if (hop === step.minOwnDist) {
+            step.minOwnVisits += e.ownVisits;
+          }
+        }
+        if (e.whiteVisits > 0 && occW) {
+          const hop = occW.dist[e.state];
+          if (hop < step.minWhiteDist) {
+            step.minWhiteDist = hop;
+            step.minWhiteVisits = e.whiteVisits;
+          } else if (hop === step.minWhiteDist) {
+            step.minWhiteVisits += e.whiteVisits;
+          }
+        }
+      }
+    }
     step.situations.push({
       id: d.id,
       stepId: d.stepId,
@@ -1164,8 +1222,34 @@ export function extractRouteMap(
   const startSituationId = splitStartSitId ?? normalSituationOf.get(startId) ?? normalSituationOf.get(0) ?? null;
   const restartSituationId = normalSituationOf.get(0) ?? null;
   const startRouteStepId = startSituationId ? drafts.get(startSituationId)!.routeStepId : null;
-  const stepOrder = (id: string, s: { uses: number; time: number }) =>
-    id === startRouteStepId ? -Infinity : s.time / s.uses;
+  const RARE_STEP_USES = 0.5;
+  type StepAcc = NonNullable<ReturnType<typeof steps.get>>;
+  const stepRank = (id: string, s: StepAcc) => {
+    if (id === startRouteStepId) {
+      return { dist: -Infinity, rare: 0, rarity: -1, earliest: Infinity, meanTime: -Infinity };
+    }
+    const useOwnPhase = !occSingle && !discardFirst && s.ownVisits > 0 && s.ownVisits >= s.whiteVisits;
+    const dist = useOwnPhase ? s.minOwnDist : timeOffset + s.minWhiteDist;
+    const earliest = useOwnPhase ? s.minOwnVisits : s.minWhiteVisits;
+    return {
+      dist,
+      rare: s.uses < RARE_STEP_USES ? 1 : 0,
+      rarity: s.minRarity,
+      earliest,
+      meanTime: s.time / s.uses,
+    };
+  };
+  const compareSteps = ([idA, a]: [string, StepAcc], [idB, b]: [string, StepAcc]) => {
+    const rA = stepRank(idA, a);
+    const rB = stepRank(idB, b);
+    return (
+      rA.dist - rB.dist ||
+      rA.rare - rB.rare ||
+      rA.rarity - rB.rarity ||
+      rB.earliest - rA.earliest ||
+      rA.meanTime - rB.meanTime
+    );
+  };
 
   const runes: (RouteMaterial & { count: number })[] = [];
   if (ctx.pool.runes.length > 0 && bases > 1e-6) {
@@ -1180,7 +1264,7 @@ export function extractRouteMap(
   return {
     mode: sol.mode,
     steps: [...steps.entries()]
-      .sort(([idA, a], [idB, b]) => stepOrder(idA, a) - stepOrder(idB, b))
+      .sort(compareSteps)
       .map(([id, s]) => {
         const situations = s.situations.sort((a, b) => {
           if (a.id === startSituationId) return -1;

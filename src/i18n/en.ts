@@ -380,8 +380,13 @@ export const en: Messages = {
 
   limits: 'Methods',
   modeAndPrices: 'Mode & prices',
+  modePriceBlindShort: 'Ignores prices',
   modes: { steps: 'Fewest uses', thrifty: 'Thrifty', balanced: 'Balanced', fast: 'Fast' },
   modeNoteSteps: 'Aims for the fewest currency uses and ignores prices.',
+  stepsPriceBlindHint: 'Fewest uses mode: minimizes currency uses and ignores market prices.',
+  priceFallbackNotice: 'Could not load poe.ninja prices, so the route temporarily switched to "Fewest uses" mode (minimizes uses and ignores currency prices).',
+  switchToBalanced: 'Use Balanced',
+  retryPrices: 'Retry prices',
   modeNote: (mode, divine) =>
     `${{ thrifty: 'Spends more time and bases to pay less', balanced: 'Balances money against time', fast: 'Pays more for fewer bases and uses' }[mode]}. An hour counts as ${divine} Divine Orbs.`,
   basePrice: (base) => `${base} price`,
@@ -542,7 +547,7 @@ export const en: Messages = {
     start: {
       title: 'Getting started',
       items: {
-        how: faq('How do I start?', 'Pick an item type, a base and the modifiers you want to get the route with the fewest average currency uses.'),
+        how: faq('How do I start?', 'Pick an item type, a base and the modifiers you want to get a route for the active mode (Balanced by default, weighing live prices against time; you can also switch to Thrifty, Fast, or Fewest uses).'),
         paste: faq(
           'Can I paste an item from the game?',
           'Yes. Press Ctrl+C on the item in game, then Ctrl+V on the planner page. It reads the base, item level and modifiers. The modifiers of a Normal or Magic item become your target; a Rare item becomes the one you start from.',
@@ -591,7 +596,7 @@ export const en: Messages = {
               },
               forgemarks: {
                 kind: 'Forgemarks',
-                items: 'Crimson Iron, Sanguine Iron, Sovereign Iron, Scarlet Hide, Incurable Hide, Undying Hide, Vermilion Gold, Auric Gold, Eternal Gold, Raw Bloodstone',
+                items: 'Crimson Iron, Sanguine Iron, Sovereign Iron, Scarlet Hide, Incurable Hide, Undying Hide, Vermilion Gold, Auric Gold, Eternal Gold, Raw Bloodstone (Rare jewels only)',
               },
               bloodmarks: {
                 kind: 'Bloodmarks',
@@ -643,7 +648,7 @@ export const en: Messages = {
       rows: {
         forgemarks: {
           what: 'Forgemarks (low-level threads and mark stacking)',
-          why: 'Single-mark reforging is supported. Sanguar Thread upgrades for item level 35 and below, and stacking multiple Forgemarks before one reforge, are not modeled yet.',
+          why: 'Single-mark reforging is supported (Raw Bloodstone works on Rare jewels only). Sanguar Thread upgrades for item level 35 and below, and stacking multiple Forgemarks before one reforge, are not modeled yet.',
           instead: 'Routes include single Forgemarks directly. Judge multi-mark stacking for yourself.',
         },
         modifierRunes: {

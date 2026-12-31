@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { costModelFor, DEFAULT_BASE_PRICE, hoursOf, type PlanMode } from '../src/data/effort';
+import { costModelFor, DEFAULT_BASE_PRICE, type PlanMode } from '../src/data/effort';
 import { resolveWeaponPool } from '../src/data/loader';
 import { ALL_MECHANISMS_ENABLED, type CostModel, type CraftingTargetSpec, type PriceSnapshot } from '../src/data/types';
 import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
@@ -8,6 +8,7 @@ import { resolveGoalContext } from '../src/rules/transitionEngine';
 import { buildMdpGraph } from '../src/solver/mdpGraph';
 import { runConcreteMonteCarlo } from '../src/solver/monteCarlo';
 import { refineSteps } from '../src/solver/refine';
+import { hoursOfRoute } from '../src/solver/routeMap';
 import { routeOf, solvePolicy } from '../src/solver/solveRoute';
 import { dataset, SHIFTED_LIMIT_GOALS, TEST_GOALS, TIMELOST_RUBY, TIMELOST_RUBY_TARGETS, type GoalFixture } from './fixtures';
 
@@ -34,7 +35,7 @@ function solveWith(fixture: GoalFixture, costModel?: CostModel) {
   const sol = solvePolicy(graph);
   const route = routeOf(graph, sol);
   expect(sol.converged, fixture.id).toBe(true);
-  return { graph, sol, route, hours: hoursOf(route.expectedSteps, route.bases) };
+  return { graph, sol, route, hours: hoursOfRoute(route) };
 }
 const solved = new Map<string, ReturnType<typeof solveWith>>();
 function inMode(fixture: GoalFixture, mode: PlanMode, basePrice = DEFAULT_BASE_PRICE) {
