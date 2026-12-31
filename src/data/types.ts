@@ -62,6 +62,8 @@ export interface ForgemarkSpec {
   readonly iconPath: string;
   /** Normal Forgemarks (except Raw Bloodstone) only work up to this item level. */
   readonly maxIlvl?: number;
+  /** Raw Bloodstone can only be applied to a Rare jewel. */
+  readonly rareOnly?: boolean;
 }
 
 export type ForgemarkFamilySpec = Readonly<Partial<Record<CurrencyTier, ForgemarkSpec>>>;
@@ -126,6 +128,7 @@ export const FORGEMARK_FAMILIES: Readonly<Record<'iron' | 'hide' | 'gold' | 'blo
       name: 'Raw Bloodstone',
       nameZh: '粗劣血石',
       iconPath: 'Art/2DItems/Currency/ConquerorsofWraeclast/RawBloodstone.webp',
+      rareOnly: true,
     },
   },
 };

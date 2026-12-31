@@ -1,10 +1,13 @@
+import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { costModelFor, DEFAULT_BASE_PRICE } from '../src/data/effort';
 import { resolveWeaponPool } from '../src/data/loader';
 import {
   ALL_MECHANISMS_ENABLED,
   type CraftingGoal,
   type CraftingTargetSpec,
   type MagicStartSpec,
+  type PriceSnapshot,
 } from '../src/data/types';
 import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
 import { WORDS } from '../src/i18n';
@@ -12,6 +15,7 @@ import { resolveGoalContext, type ResolvedGoalContext } from '../src/rules/trans
 import { buildMdpGraph } from '../src/solver/mdpGraph';
 import { runConcreteMonteCarlo } from '../src/solver/monteCarlo';
 import { actionMaterials, extractRouteMap, type LowJunk, type RouteMap } from '../src/solver/routeMap';
+import { routeOf, solvePolicy } from '../src/solver/solveRoute';
 import { dataset, JUNK_HEAVY_GOALS, SHIFTED_LIMIT_GOALS, solveGoal, TEST_GOALS, TIMELOST_RUBY, TIMELOST_RUBY_TARGETS, type GoalFixture } from './fixtures';
 
 const t = (group: string, side: 'P' | 'S', minReq: number): CraftingTargetSpec => ({
@@ -764,4 +768,54 @@ describe('Flexible resistance and attribute pool route maps', () => {
       expect(inShop?.count).toBeCloseTo(map.bases, 6);
     }
   });
+
+  it('orders frequent early Magic steps ahead of rare or late-stage Forgemark steps', () => {
+    const snapshot: PriceSnapshot = JSON.parse(fs.readFileSync('bench/cost-balance/prices.json', 'utf8'));
+
+    // Balanced boots_3: rare FORGEMARK_S (~0.1 uses) must not sort ahead of high-frequency early AUGMENT.
+    const bootsGoal: CraftingGoal = {
+      id: 'boots_3_balanced_order',
+      title: '',
+      description: '',
+      baseId: 'Metadata/Items/Armours/Boots/FourBootsStr6Endgame',
+      ilvl: 82,
+      targets: [t('MovementVelocity', 'P', 82), t('FireResistance', 'S', 60), t('ChaosResistance', 'S', 30)],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+      costModel: costModelFor('balanced', snapshot, DEFAULT_BASE_PRICE),
+    };
+    const bootsPool = resolveWeaponPool(dataset, bootsGoal.baseId, bootsGoal.ilvl, DEFAULT_COMMUNITY_OVERLAY);
+    const bootsGraph = buildMdpGraph(resolveGoalContext(bootsPool, bootsGoal));
+    const bootsSol = solvePolicy(bootsGraph);
+    const bootsMap = routeOf(bootsGraph, bootsSol);
+    expect(ambiguousLowJunk(bootsMap)).toEqual([]);
+    expect(bootsMap.steps[0].stepId).toBe('NEW_BASE_TRANSMUTE');
+    const bootsAugIdx = bootsMap.steps.findIndex((s) => s.stepId === 'AUGMENT');
+    const bootsFmIdx = bootsMap.steps.findIndex((s) => s.stepId === 'FORGEMARK_P' || s.stepId === 'FORGEMARK_S');
+    expect(bootsAugIdx).toBe(1);
+    if (bootsFmIdx !== -1) expect(bootsFmIdx).toBeGreaterThan(bootsAugIdx);
+
+    // Rare-only Raw Bloodstone on Jewel: Forgemark must always appear after early Magic REGAL.
+    const jewelGoal: CraftingGoal = {
+      id: 'jewel_3_balanced_order',
+      title: '',
+      description: '',
+      baseId: TIMELOST_RUBY,
+      ilvl: 82,
+      targets: TIMELOST_RUBY_TARGETS,
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+      costModel: costModelFor('balanced', snapshot, DEFAULT_BASE_PRICE),
+    };
+    const jewelPool = resolveWeaponPool(dataset, jewelGoal.baseId, jewelGoal.ilvl, DEFAULT_COMMUNITY_OVERLAY);
+    const jewelGraph = buildMdpGraph(resolveGoalContext(jewelPool, jewelGoal));
+    const jewelSol = solvePolicy(jewelGraph);
+    const jewelMap = routeOf(jewelGraph, jewelSol);
+    expect(ambiguousLowJunk(jewelMap)).toEqual([]);
+    expect(jewelMap.steps[0].stepId).toBe('NEW_MAGIC_BASE');
+    const jewelRegalIdx = jewelMap.steps.findIndex((s) => s.stepId === 'REGAL');
+    const jewelFmIdx = jewelMap.steps.findIndex((s) => s.stepId === 'FORGEMARK_P' || s.stepId === 'FORGEMARK_S');
+    expect(jewelRegalIdx).toBeGreaterThan(0);
+    if (jewelFmIdx !== -1) expect(jewelFmIdx).toBeGreaterThan(jewelRegalIdx);
+  }, 60_000);
 });

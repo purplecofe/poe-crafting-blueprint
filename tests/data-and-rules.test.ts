@@ -1,12 +1,16 @@
+import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { costModelFor, DEFAULT_BASE_PRICE, PLAN_MODES } from '../src/data/effort';
 import { isoDateOf, parseWeaponDataset, resolveWeaponPool } from '../src/data/loader';
 import { AppError } from '../src/errors';
 import { dataset, TEST_GOALS } from './fixtures';
 import { WEAPON_ESSENCES } from '../src/data/essences';
-import { ALL_MECHANISMS_ENABLED, getItemProfile, profileOfBase, resolveRunes, type CraftingTargetSpec, type LevelCState } from '../src/data/types';
+import { ALL_MECHANISMS_ENABLED, getItemProfile, profileOfBase, resolveRunes, type CraftingGoal, type CraftingTargetSpec, type LevelCState, type PriceSnapshot } from '../src/data/types';
 import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
 import { describeAction, findEssenceForMods } from '../src/rules/mechanicsRegistry';
 import { enumerateActionsC, getStateCountsC, resolveGoalContext, startStateC } from '../src/rules/transitionEngine';
+import { buildMdpGraph } from '../src/solver/mdpGraph';
+import { routeOf, solvePolicy } from '../src/solver/solveRoute';
 import { availablePoolSlots, canKeep, clashEntriesFor, clashWith, kindsFor, toTarget } from '../src/ui/affixes';
 
 describe('Layer A: RePoE weapon dataset & pluggable weight overlay', () => {
@@ -938,7 +942,7 @@ describe('Essence rules (poe2db)', () => {
     const fmBlk = enumerateActionsC(rareWithBlocker, ctxBow82).find((a) => a.action === 'FORGEMARK_P_PERFECT')!;
     expect(fmBlk.transitions.every((t) => (t.state.blk & 1) === 0 || t.state.fracId === 102)).toBe(true);
 
-    // Jewel at ilvl 82 still offers normal Raw Bloodstone Forgemark.
+    // Jewel at ilvl 82: Raw Bloodstone is Rare-jewel only (GGPK directions).
     const jewelId = 'Metadata/Items/Jewels/JewelDex';
     const jewel82 = resolveWeaponPool(dataset, jewelId, 82, DEFAULT_COMMUNITY_OVERLAY);
     const ctxJewel = resolveGoalContext(jewel82, {
@@ -948,7 +952,47 @@ describe('Essence rules (poe2db)', () => {
       restartPenalty: 0,
       maxOrbTier: 'perfect',
     });
-    expect(enumerateActionsC(magicJunkP, ctxJewel).map((a) => a.action)).toContain('FORGEMARK_P');
+    const magicJewelActions = enumerateActionsC({ ...magicJunkP, highS: 1 }, ctxJewel).map((a) => a.action);
+    expect(magicJewelActions).not.toContain('FORGEMARK_P');
+    expect(magicJewelActions).not.toContain('FORGEMARK_S');
+    const rareJewelActions = enumerateActionsC({ ...magicJunkP, rarity: 2, highS: 1 }, ctxJewel).map((a) => a.action);
+    expect(rareJewelActions).toContain('FORGEMARK_P');
+    expect(rareJewelActions).toContain('FORGEMARK_S');
+
+    // Regression: jewel_ruby_3 never outputs NEW_MAGIC_BASE -> FORGEMARK_P (or any Magic-state Forgemark) across all 4 modes.
+    const snapshot: PriceSnapshot = JSON.parse(fs.readFileSync('bench/cost-balance/prices.json', 'utf8'));
+    const rubyId = 'Metadata/Items/Jewels/JewelStr';
+    const rubyPool = resolveWeaponPool(dataset, rubyId, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const rubyTargets: CraftingTargetSpec[] = [
+      { id: 'p0', label: 'p0', side: 'P', isDesecrated: false, group: rubyPool.prefixes[0].primaryGroup, minReq: 1 },
+      { id: 'p1', label: 'p1', side: 'P', isDesecrated: false, group: rubyPool.prefixes[1].primaryGroup, minReq: 1 },
+      { id: 's0', label: 's0', side: 'S', isDesecrated: false, group: rubyPool.suffixes[0].primaryGroup, minReq: 1 },
+    ];
+    for (const mode of PLAN_MODES) {
+      const rubyGoal: CraftingGoal = {
+        id: `jewel_ruby_3_${mode}`,
+        title: '',
+        description: '',
+        baseId: rubyId,
+        ilvl: 82,
+        targets: rubyTargets,
+        enabledMechanisms: ALL_MECHANISMS_ENABLED,
+        restartPenalty: 0,
+        maxOrbTier: 'perfect',
+        ...(mode === 'steps' ? {} : { costModel: costModelFor(mode, snapshot, DEFAULT_BASE_PRICE) }),
+      };
+      const g = buildMdpGraph(resolveGoalContext(rubyPool, rubyGoal));
+      const sol = solvePolicy(g);
+      const map = routeOf(g, sol);
+      expect(map.steps[0].stepId, mode).toBe('NEW_MAGIC_BASE');
+      expect(map.steps[1]?.stepId, mode).not.toBe('FORGEMARK_P');
+      expect(map.steps[1]?.stepId, mode).not.toBe('FORGEMARK_S');
+      for (const s of map.steps) {
+        if (s.stepId === 'FORGEMARK_P' || s.stepId === 'FORGEMARK_S') {
+          expect(s.situations.every((sit) => sit.rarity === 2), `${mode} ${s.stepId}`).toBe(true);
+        }
+      }
+    }
 
     // Bloodmark legality: requires ilvl >= 65, otherS > 0, fracId === -1.
     const noJunkS: LevelCState = { rarity: 2, mask: 0, lowP: 1, highP: 0, lowS: 0, highS: 0, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 };

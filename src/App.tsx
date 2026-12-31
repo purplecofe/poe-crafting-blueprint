@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { isRareOnlyBase, maxRuneSocketsOfClass } from './data/baseRules';
 import { isoDateOf, parseWeaponDataset } from './data/loader';
-import { costModelFor, DEFAULT_BASE_PRICE, DIVINE_PER_HOUR, isBasePrice, objectiveOf, PLAN_MODES, type PlanMode } from './data/effort';
+import { costModelFor, DEFAULT_BASE_PRICE, DEFAULT_PLAN_MODE, DIVINE_PER_HOUR, isBasePrice, objectiveOf, PLAN_MODES, type PlanMode, type PricedMode } from './data/effort';
 import { formatPrice, fromExalted, toExalted, toExaltedPriceBook } from './data/prices';
 import {
   BLOODVIALS,
@@ -156,7 +156,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   const { mechs, disabled } = useMemo(() => normalizeOffSet(offCurrencies), [offCurrencies]);
   const disabledEssenceTiers = useMemo(() => disabledEssenceTiersFromOffSet(offCurrencies), [offCurrencies]);
   const [orbTier, setOrbTier] = useState<CurrencyTier>(initial.orbTier);
-  const [planMode, setPlanMode] = useState<PlanMode>(initial.mode ?? 'steps');
+  const [planMode, setPlanMode] = useState<PlanMode>(initial.mode ?? DEFAULT_PLAN_MODE);
   const mode = objectiveOf(planMode);
   const [basePrice, setBasePrice] = useState(initial.basePrice ?? DEFAULT_BASE_PRICE);
   const [basePriceUnit, setBasePriceUnit] = useState<PriceUnit>(initial.basePriceUnit ?? 'exalted');
@@ -165,6 +165,14 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   const [priceStatus, setPriceStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>(() =>
     priceSnapshot ? 'ready' : 'idle'
   );
+  const [priceFallbackFrom, setPriceFallbackFrom] = useState<PricedMode | null>(null);
+  const priceSnapshotRef = useRef(priceSnapshot);
+  priceSnapshotRef.current = priceSnapshot;
+  const planModeRef = useRef(planMode);
+  planModeRef.current = planMode;
+  const priceFallbackFromRef = useRef(priceFallbackFrom);
+  priceFallbackFromRef.current = priceFallbackFrom;
+  const priceReqIdRef = useRef(0);
   const autoFetchedRef = useRef(false);
   const workerRef = useRef<Worker | null>(null);
   const workerIdleRef = useRef(false);
@@ -409,15 +417,35 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     map.mode === 'cost'
       ? m.showBetterCost(formatEx(refined?.own?.steps ?? map.expectedCost))
       : m.showBetter(times(refined?.own?.steps ?? map.expectedSteps, m));
-  const refreshPrices = useCallback(() => {
+  const refreshPrices = useCallback((restoreMode?: PricedMode) => {
+    const reqId = ++priceReqIdRef.current;
     setPriceStatus('loading');
     fetchPricesFromApi()
       .then((snap) => {
+        if (priceReqIdRef.current !== reqId) return;
         saveCachedSnapshot(snap);
         setPriceSnapshot(snap);
         setPriceStatus('ready');
+        const nextMode = restoreMode ?? priceFallbackFromRef.current;
+        if (nextMode) {
+          setPriceFallbackFrom(null);
+          setPlanMode(nextMode);
+        }
       })
-      .catch(() => setPriceStatus('error'));
+      .catch(() => {
+        if (priceReqIdRef.current !== reqId) return;
+        setPriceStatus('error');
+        if (!priceSnapshotRef.current) {
+          const wanted = restoreMode ?? (planModeRef.current !== 'steps' ? planModeRef.current : priceFallbackFromRef.current);
+          if (wanted) {
+            setPriceFallbackFrom(wanted);
+            setPlanMode('steps');
+          }
+        }
+      });
+  }, []);
+  useEffect(() => () => {
+    priceReqIdRef.current++;
   }, []);
   useEffect(() => {
     if (mode !== 'cost') return;
@@ -425,6 +453,18 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     autoFetchedRef.current = true;
     refreshPrices();
   }, [mode, priceSnapshot, refreshPrices]);
+  const selectPlanMode = (next: PlanMode) => {
+    if (next === 'steps') {
+      setPriceFallbackFrom(null);
+      setPlanMode('steps');
+      return;
+    }
+    setPriceFallbackFrom(null);
+    setPlanMode(next);
+    if (!priceSnapshot && priceStatus !== 'loading') {
+      refreshPrices(next);
+    }
+  };
   const updateUnit = (next: PriceUnit) => {
     setPriceUnit(next);
     savePriceUnit(next);
@@ -443,13 +483,13 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
           magic,
           rare,
           ...(runeIds.length ? { runes: runeIds } : {}),
-          mode: planMode,
+          mode: priceFallbackFrom ?? planMode,
           basePrice,
           basePriceUnit,
         },
         kinds
       ),
-    [base, ilvl, picks, mechs, disabled, orbTier, magic, rare, runeIds, planMode, basePrice, basePriceUnit, kinds]
+    [base, ilvl, picks, mechs, disabled, orbTier, magic, rare, runeIds, planMode, priceFallbackFrom, basePrice, basePriceUnit, kinds]
   );
   const linkAt = (path: string) => `${location.origin}${path}${location.search}${hash}`;
   const link = linkAt(pathFor(locale));
@@ -478,13 +518,13 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
       history.replaceState(null, '', link);
       const { plan: goal, skipped, rare: item, locked } = result;
       const plan = item ? { ...goal, picks: [], rare: item } : goal;
-      const next = planToHash({ ...plan, mode: planMode }, kindsFor(data, plan.base!.id, plan.ilvl, plan.runes));
+      const next = planToHash({ ...plan, mode: priceFallbackFrom ?? planMode }, kindsFor(data, plan.base!.id, plan.ilvl, plan.runes));
       if (locked) return onGo(next, { code: 'itemLocked', reason: locked });
       onGo(next, item ? { code: 'itemImported', count: item.mods.length, skipped: [], unread: item.unread } : { code: 'itemImported', count: plan.picks.length, skipped });
     };
     addEventListener('paste', onPaste);
     return () => removeEventListener('paste', onPaste);
-  }, [narrow, data, link, planMode, onGo]);
+  }, [narrow, data, link, planMode, priceFallbackFrom, onGo]);
 
   const stopWorker = useCallback(() => {
     clearTimeout(deadlineRef.current);
@@ -1214,7 +1254,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                         : priceStatus === 'loading'
                           ? m.priceLoading
                           : m.unitShort[priceUnit]
-                      : m.modeAndPrices}
+                      : m.modePriceBlindShort}
                   </small>
                 </button>
               }
@@ -1225,12 +1265,20 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                     <div className="n panel mode-panel">
                       <div className="tools" role="group" aria-label={m.modeAndPrices}>
                         {PLAN_MODES.map((next) => (
-                          <button key={next} type="button" className="chip" aria-pressed={planMode === next} onClick={() => setPlanMode(next)}>
+                          <button key={next} type="button" className="chip" aria-pressed={planMode === next} onClick={() => selectPlanMode(next)}>
                             {m.modes[next]}
                           </button>
                         ))}
                       </div>
                       <small>{planMode === 'steps' ? m.modeNoteSteps : m.modeNote(planMode, DIVINE_PER_HOUR[planMode])}</small>
+                      {priceFallbackFrom !== null && (
+                        <p className="bad price-err">
+                          {m.priceFallbackNotice}{' '}
+                          <button type="button" className="lim-all" disabled={priceStatus === 'loading'} onClick={() => refreshPrices(priceFallbackFrom)}>
+                            {priceStatus === 'loading' ? m.priceLoading : m.retryPrices}
+                          </button>
+                        </p>
+                      )}
                       {mode === 'cost' && (
                         <>
                           <div className="tools" role="group" aria-label={m.displayUnit}>
@@ -1272,7 +1320,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                                 : m.priceSource}
                             </small>
                             <div className="tools">
-                              <button type="button" className="lim-all" disabled={priceStatus === 'loading'} onClick={refreshPrices}>
+                              <button type="button" className="lim-all" disabled={priceStatus === 'loading'} onClick={() => refreshPrices()}>
                                 {priceStatus === 'loading' ? m.priceLoading : m.refreshPrices}
                               </button>
                             </div>
@@ -1472,7 +1520,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                     <>
                       {priceStatus === 'error' ? m.priceError : priceStatus === 'loading' ? m.priceLoading : m.priceNeedData}
                       {priceStatus === 'error' && (
-                        <> <button type="button" className="chip" onClick={refreshPrices}>{m.refreshPrices}</button></>
+                        <> <button type="button" className="chip" onClick={() => refreshPrices()}>{m.refreshPrices}</button></>
                       )}
                     </>
                   )}
@@ -1480,6 +1528,25 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                   {solve.status === 'error' && m.error(solve.error, nameIn(chosen.map((c) => c.kind)))}
                   {solve.status === 'done' && route && <Rich text={solvedSummary(route)} />}
                 </p>
+                {planMode === 'steps' && (
+                  <p className={`mode-hint ${priceFallbackFrom ? 'fallback' : ''}`}>
+                    <span>{priceFallbackFrom ? m.priceFallbackNotice : m.stepsPriceBlindHint}</span>
+                    {priceFallbackFrom ? (
+                      <button
+                        type="button"
+                        className="chip"
+                        disabled={priceStatus === 'loading'}
+                        onClick={() => refreshPrices(priceFallbackFrom)}
+                      >
+                        {priceStatus === 'loading' ? m.priceLoading : m.retryPrices}
+                      </button>
+                    ) : (
+                      <button type="button" className="chip" onClick={() => selectPlanMode('balanced')}>
+                        {m.switchToBalanced}
+                      </button>
+                    )}
+                  </p>
+                )}
                 {solve.status === 'done' && route && (
                   <>
                     {solved?.improving

@@ -1,5 +1,5 @@
 import { expectedPoolSymEssenceCost } from '../data/prices';
-import { hoursOf } from '../data/effort';
+import { hoursOf, isReforgeAction } from '../data/effort';
 import { getPoolCounts } from '../data/pools';
 import type { CostModel } from '../data/types';
 import { AppError } from '../errors';
@@ -71,9 +71,10 @@ export function buildActionCostFn(graph: MdpGraph, costModel?: CostModel): Actio
 /** What cost mode minimizes: `money` plus the player's time. */
 export function withTime(graph: MdpGraph, money: ActionCostFn, { timeValue = 0 }: CostModel): ActionCostFn {
   const use = timeValue * hoursOf(1, 0);
+  const reforge = timeValue * hoursOf(1, 0, 1);
   const base = timeValue * hoursOf(0, 1);
   return (s, a) => {
     const { isRestart, name } = graph.actionsByState[s][a];
-    return isRestart ? 0 : money(s, a) + use + (takesBase(s, name) ? base : 0);
+    return isRestart ? 0 : money(s, a) + (isReforgeAction(name) ? reforge : use) + (takesBase(s, name) ? base : 0);
   };
 }

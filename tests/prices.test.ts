@@ -94,6 +94,7 @@ describe('pricing domain and poe.ninja boundary', () => {
 
     const snap = await fetchNinjaSnapshot(mockFetch);
     expect(isPriceSnapshot(snap)).toBe(true);
+    expect(isPriceSnapshot({ ...snap, pricesDiv: {} })).toBe(false);
     expect(snap.league).toBe('TestLeague');
     expect(calls).toHaveLength(1 + POE_NINJA_CATEGORIES.length);
 
