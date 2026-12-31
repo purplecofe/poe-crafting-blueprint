@@ -76,6 +76,9 @@ export function parseWeaponDataset(raw: unknown): WeaponDataset {
       desecrate: (Array.isArray(cur.desecrate) ? cur.desecrate : []) as WeaponDataset['currencies']['desecrate'],
       forgemark: (Array.isArray(cur.forgemark) ? cur.forgemark : []) as WeaponDataset['currencies']['forgemark'],
       bloodmark: (Array.isArray(cur.bloodmark) ? cur.bloodmark : []) as WeaponDataset['currencies']['bloodmark'],
+      catalysts: (Array.isArray(cur.catalysts) ? cur.catalysts : []) as WeaponDataset['currencies']['catalysts'],
+      emotions: (Array.isArray(cur.emotions) ? cur.emotions : []) as WeaponDataset['currencies']['emotions'],
+      verisium: (Array.isArray(cur.verisium) ? cur.verisium : []) as WeaponDataset['currencies']['verisium'],
     },
   };
 }

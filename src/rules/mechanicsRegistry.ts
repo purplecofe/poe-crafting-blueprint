@@ -8,11 +8,13 @@ import {
   ORB_MIN_MOD_LEVEL,
   type AbyssBoneSpec,
   type CraftingRuneMeta,
+  type CurrencyMeta,
   type CurrencyTier,
   type EssenceOption,
   type MechanismId,
   type OrbFamily,
   type PriceBook,
+  type WeaponDataset,
 } from '../data/types';
 
 /** Every action a route can show: its name without the orb tier or target index. */
@@ -347,6 +349,23 @@ export function listPriceableMaterials(runes: readonly CraftingRuneMeta[]): read
     push({ name: rune.name, nameZh: rune.nameZh, iconPath: rune.iconPath, group: 'runes' });
   }
   return out;
+}
+
+/** A material of the game data. The groups priced in Cost Mode, and those no route uses. */
+export type Material = Omit<PriceableMaterial, 'group'> & { readonly group: PriceableMaterial['group'] | 'catalysts' | 'emotions' | 'verisium' };
+
+/** Every material in the game data, whether or not a route can use it. The ones a route can use come first in their group. */
+export function listAllMaterials({ currencies: c, runes }: Pick<WeaponDataset, 'currencies' | 'runes'>): readonly Material[] {
+  const known = listPriceableMaterials(runes);
+  const seen = new Set(known.map((x) => x.name));
+  const groups = {
+    orbs: [...c.orbs, ...c.fracture], omens: c.omens, essences: c.essences, desecration: c.desecrate, forgemark: c.forgemark, bloodmark: c.bloodmark, runes,
+    catalysts: c.catalysts, emotions: c.emotions, verisium: c.verisium,
+  } satisfies Record<Material['group'], readonly CurrencyMeta[]>;
+  return (Object.keys(groups) as (keyof typeof groups)[]).flatMap((group) => [
+    ...known.filter((x) => x.group === group),
+    ...groups[group].filter((x) => !seen.has(x.name)).map(({ name, nameZh, iconPath }) => ({ name, nameZh, iconPath, group })),
+  ]);
 }
 
 const STATIC_ACTIONS: Readonly<Record<string, Omit<ActionMeta, 'key'>>> = {

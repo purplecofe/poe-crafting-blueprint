@@ -293,6 +293,22 @@ function cleanModText(text) {
     .trim();
 }
 
+/** On PoE2DB's list of stackable currency, but used on no item: money, map and league access, and gem levels. */
+const NOT_FOR_ITEMS =
+  /^(Gold|Rogue's Marker|Exotic Coinage|.* Artifact|.* Splinter|Shattered Triskelion|Cryptic Key|Liquid Verisium|Mark of Silas|Albino Rhoa Feather|Ancient Infuser|Preserved Vertebrae|Thaumaturgic Flux .*)$/;
+
+/** Names on PoE2DB's list of stackable currency by slug, in its order. RePoE also marks PoE1 leftovers as released; this list does not have them. */
+function parseStackableCurrency(html) {
+  const names = new Map();
+  for (const [, slug, name] of (html ?? '').matchAll(/<a class="item_currency[^>]*href="([^"#?]+)"><img[^>]*>([^<]+)<\/a>/g)) {
+    const key = normKey(decodeURIComponent(slug));
+    if (!names.has(key)) names.set(key, stripHtml(name));
+  }
+  // Without the list, most currency would quietly go missing.
+  if (names.size < 100) throw new Error(`PoE2DB stackable currency list has only ${names.size} entries`);
+  return names;
+}
+
 async function fetchText(url, retries = 2) {
   for (let i = 0; i <= retries; i++) {
     try {
@@ -1283,12 +1299,15 @@ async function main() {
 
   // 4. Fetch PoE2DB TW names for currencies, omens, essences, abyssal bones
   console.log('Fetching PoE2DB TW currency / omen / essence listings...');
-  const [omenHtml, essHtml, currHtml] = await Promise.all([
+  const [omenHtml, essHtml, currHtml, stackHtml] = await Promise.all([
     fetchText(`${POE2DB_TW_BASE}Omen`),
     fetchText(`${POE2DB_TW_BASE}Essence`),
     fetchText(`${POE2DB_TW_BASE}Currency`),
+    fetchText(`${POE2DB_TW_BASE}Stackable_Currency`),
   ]);
+  const stackable = parseStackableCurrency(stackHtml);
   const currencyNameMap = new Map([
+    ...stackable,
     ...parseListingLinks(currHtml),
     ...parseListingLinks(essHtml),
     ...parseListingLinks(omenHtml),
@@ -1321,7 +1340,11 @@ async function main() {
     desecrate: [],
     forgemark: [],
     bloodmark: [],
+    catalysts: [],
+    emotions: [],
+    verisium: [],
   };
+  const stacked = new Set();
 
   for (const [id, b] of Object.entries(baseItems)) {
     if (b.release_state !== 'released' || !b.name) continue;
@@ -1352,6 +1375,15 @@ async function main() {
       )
     ) {
       currencies.orbs.push(entry);
+    } else if (cls === 'StackableCurrency' && stackable.has(normKey(nm)) && !NOT_FOR_ITEMS.test(nm) && !stacked.has(nm)) {
+      // Two items can share a name, such as a quest version.
+      stacked.add(nm);
+      const group = /CurrencyJewel(lery)?Quality/.test(id) ? 'catalysts'
+        : /DistilledEmotion/.test(id) ? 'emotions'
+        : /CurrencyVerisium|CurrencyArcaneFlux|CurrencyUpgradeInherentTo20/.test(id) ? 'verisium'
+        : /ConquerorsReforge/.test(id) ? 'forgemark'
+        : 'orbs';
+      currencies[group].push(entry);
     }
   }
 
@@ -1375,6 +1407,11 @@ async function main() {
 
   for (const k of Object.keys(currencies)) {
     currencies[k].sort((a, b) => a.name.localeCompare(b.name));
+  }
+  // PoE2DB lists these from weakest to strongest.
+  const listed = [...stackable.keys()];
+  for (const k of ['catalysts', 'emotions', 'verisium']) {
+    currencies[k].sort((a, b) => listed.indexOf(normKey(a.name)) - listed.indexOf(normKey(b.name)));
   }
 
   const fromCache = Boolean(baseItemsRes.fromCache || modsRes.fromCache);

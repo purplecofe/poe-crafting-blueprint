@@ -49,7 +49,8 @@ import {
   kindsFor, poolMatchesMod, slotsOf, sourceTaken, toRareStart, toTarget, usedSlots, withSource, type AffixKind, type Clash, type Held, type MagicPlan, type Pick, type RarePlan,
 } from './ui/affixes';
 import { useCanvas, useNarrow } from './ui/canvas';
-import { AffixPicker, BaseCard, Branch, HeldAffixPicker, HeldMod, Img, Picked, Rich, SideTag, Step, times, type MagicAffixRole } from './ui/nodes';
+import { Img, Rich } from './ui/cards';
+import { AffixPicker, BaseCard, Branch, HeldAffixPicker, HeldMod, Picked, SideTag, Step, times, type MagicAffixRole } from './ui/nodes';
 import { StatusScreen } from './ui/status';
 import { importItem } from './ui/itemText';
 import { offSetOfPlan, planFromHash, planToHash, rememberPlan, type PlanNote } from './ui/planLink';

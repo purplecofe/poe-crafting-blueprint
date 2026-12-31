@@ -1,12 +1,13 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
-import { getEssenceIconPath, getFallbackAssetUrl, getPrimaryAssetUrl } from '../data/assets';
+import { getEssenceIconPath } from '../data/assets';
 import { chaosMinReqForEle } from '../data/pools';
 import { requiredLevelOf, type AffixSide, type CraftingRuneMeta, type ResolvedMod, type WeaponBase } from '../data/types';
 import { useWords, type Messages } from '../i18n';
 import type { ModName, TargetName } from '../i18n/zh';
 import { getEssenceNameZh, poolEssenceName, type EssenceTier } from '../rules/mechanicsRegistry';
-import type { RouteOutcome, RouteSituation, RouteStep } from '../solver/routeMap';
+import type { RouteOutcome, RouteSituation, RouteSlot, RouteStep } from '../solver/routeMap';
 import { accepted, defaultMinReq, essenceFor, lineCount, matchesSearch, rollChance, SOURCES_OF, type AffixKind, type ModSource, type Pick } from './affixes';
+import { Img, ItemCard, OutcomeCard, StepCard, UseCard } from './cards';
 
 export const pct = (p: number) => {
   const v = p * 100;
@@ -16,32 +17,6 @@ export const times = (n: number, m: Messages) =>
   n >= 1000 ? m.numberFormat.format(Math.round(n)) : n >= 10 ? n.toFixed(0) : n < 0.1 ? m.underTenth : n.toFixed(1);
 
 const essence = (name: string) => ({ name, nameZh: getEssenceNameZh(name) });
-
-export function Img({ path, alt = '', className }: { path: string; alt?: string; className?: string }) {
-  return (
-    <img
-      src={getPrimaryAssetUrl(path)}
-      alt={alt}
-      className={className}
-      draggable={false}
-      onError={(e) => {
-        const fallback = getFallbackAssetUrl(path);
-        if (e.currentTarget.src !== fallback) e.currentTarget.src = fallback;
-      }}
-    />
-  );
-}
-
-const MARK: Readonly<Record<string, string>> = { '[': 'cur', '{': 'mod', '!': 'bad', '*': 'num' };
-
-/** [currency] {modifier} !warning! *number* */
-export function Rich({ text }: { text: string }) {
-  return text.split(/(\[[^\]]+\]|\{[^}]+\}|![^!]+!|\*[^*]+\*)/).map((s, i) =>
-    MARK[s[0]] && s.length > 2
-      ? <b key={i} className={MARK[s[0]]}>{s.slice(1, -1)}</b>
-      : <Fragment key={i}>{s}</Fragment>
-  );
-}
 
 /** A node and what grows out of it. */
 export function Branch({ node, children, className = '' }: { node: ReactNode; children?: ReactNode; className?: string }) {
@@ -388,23 +363,17 @@ export function HeldMod({ side, kind, mod, role, rare, onTier, onRemove }: {
 
 function Board({ s, name, modName }: { s: RouteSituation; name: TargetName; modName: ModName }) {
   const { m } = useWords();
-  if (s.rarity === 0) return <div className="st">{s.stepId === 'NEW_MAGIC_BASE' ? m.freshMagicBase : m.whiteBase}</div>;
+  const lines = (slots: readonly RouteSlot[]) => slots.map((x) => ({ kind: x.kind, text: m.slot(x, name, modName) }));
   return (
-    <div className="st">
-      <small>{m.rarity[s.rarity]}</small>
-      {[s.board.prefixes, s.board.suffixes].filter((side) => side.length > 0).map((side, i) => (
-        <Fragment key={i}>
-          {i > 0 && <hr />}
-          {side.map((x, j) => (
-            <div key={j} className={x.kind}>{m.slot(x, name, modName)}{x.kind.startsWith('locked') && <i>{m.locked}</i>}</div>
-          ))}
-        </Fragment>
-      ))}
-    </div>
+    <ItemCard
+      rarity={s.rarity}
+      emptyLabel={s.stepId === 'NEW_MAGIC_BASE' ? m.freshMagicBase : undefined}
+      prefixes={lines(s.board.prefixes)}
+      suffixes={lines(s.board.suffixes)}
+      hint={s.hint && m.lowJunk(s.hint)}
+    />
   );
 }
-
-const TONE = { good: 'good', neutral: 'plain', loss: 'alt', brick: 'brick' } as const;
 
 /** Below this many expected uses, most players finish without ever needing the move. */
 const RARE_USES = 0.5;
@@ -432,21 +401,23 @@ function Outcome({ o, name, modName, from, steps, restartTo, baseRarity, formatR
         : m.then(m.steps[next.stepId][0], times(o.remaining, m))
       : '',
   }[o.kind];
-  const body = (
-    <>
-      <span className="pct">{pct(o.prob)}</span>
-      <span><Rich text={m.outcome(o.text, name)} />{o.desecrated && <small>{m.desecratedLeft[o.desecrated]}</small>}{o.note && <small>{m.lowJunk(o.note)}</small>}{o.removed && <small>{m.removedOwn(o.removed.map(modName))}</small>}<small>{go}</small></span>
-      {next && <Img path={next.icons[next.icons.length - 1]} className="to" />}
-    </>
-  );
-  const cls = `n out ${TONE[o.tone]}`;
   const to = {
     goal: null,
     restart: restartTo ?? steps[0]?.situations[0]?.id ?? null,
     repeat: from,
     next: o.nextSituationId,
   }[o.kind];
-  return to ? <button className={cls} onClick={() => onGo(to, from)}>{body}</button> : <div className={cls}>{body}</div>;
+  return (
+    <OutcomeCard
+      tone={o.tone}
+      chance={pct(o.prob)}
+      text={m.outcome(o.text, name)}
+      note={[o.desecrated && m.desecratedLeft[o.desecrated], o.note && m.lowJunk(o.note), o.removed && m.removedOwn(o.removed.map(modName))]}
+      next={go}
+      icon={next?.icons.at(-1)}
+      onClick={to ? () => onGo(to, from) : undefined}
+    />
+  );
 }
 
 const FIRST_OUTCOMES = 6;
@@ -485,15 +456,8 @@ function Situation({ s, name, modName, steps, restartTo, baseRarity, active, for
 
   return (
     <div className={`situation ${active ? 'active' : ''}`} id={`s-${s.id}`}>
-      <Branch node={<div className="n"><Board s={s} name={name} modName={modName} />{s.hint && <p className="hint">{m.lowJunk(s.hint)}</p>}</div>}>
-        <Branch
-          node={
-            <div className="n do">
-              <Rich text={s.materials.length > 0 ? m.use(s.materials.map(nameOf)) : m.useNewMagicBase} />
-              {s.stepId === 'ESSENCE_REGAL' && <small>{m.essenceCaveat}</small>}
-            </div>
-          }
-        >
+      <Branch node={<Board s={s} name={name} modName={modName} />}>
+        <Branch node={<UseCard text={s.materials.length > 0 ? m.use(s.materials.map(nameOf)) : m.useNewMagicBase} note={s.stepId === 'ESSENCE_REGAL' ? m.essenceCaveat : null} />}>
           {shownOutcomes.map((o) => (
             <Branch
               key={o.id}
@@ -568,18 +532,16 @@ export function Step({ step, name, modName, first, steps, restartTo, baseRarity,
     <Branch
       className="step"
       node={
-        <div className={`n tile ${rare ? 'rare' : ''}`} id={`step-${step.id}`}>
-          <span>
-            {first && <em>{m.startHere}</em>}
-            {!first && step.afterRestartOnly && <em className="sub">{m.afterRestart}</em>}
-            {title}
-          </span>
-          <span className={`pic ${step.icons.length >= 3 ? 'three' : step.icons.length > 1 ? 'two' : ''}`}>
-            {step.icons.slice(-3).map((p) => <Img key={p} path={p} />)}
-          </span>
-          <small><Rich text={why} /></small>
-          <small className="use">{useLabel}</small>
-        </div>
+        <StepCard
+          id={`step-${step.id}`}
+          rare={rare}
+          badge={first ? m.startHere : step.afterRestartOnly ? m.afterRestart : null}
+          badgeSub={!first && Boolean(step.afterRestartOnly)}
+          title={title}
+          icons={step.icons}
+          text={why}
+          foot={useLabel}
+        />
       }
     >
       {list.map((s) => (

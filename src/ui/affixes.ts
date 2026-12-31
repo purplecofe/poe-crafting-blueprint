@@ -147,7 +147,7 @@ export const heldMagic = (magic: MagicPlan | null) => (magic && magic.modIds.len
 
 const NUM = String.raw`\(?[\d.]+(?:–[\d.]+)?\)?`;
 
-function nameZh(textZh: string): string {
+export function nameZh(textZh: string): string {
   return textZh
     .split(' / ')
     .map((part) => {
@@ -167,7 +167,7 @@ function nameZh(textZh: string): string {
 export const lineCount = (kind: AffixKind) => kind.tiers[0].text.split(' / ').length;
 
 /** The format the trade site uses: "#% increased Attack Speed". */
-const nameEn = (text: string) => text.replace(/\(?\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?\)?/g, '#').replaceAll(' / ', ', ');
+export const nameEn = (text: string) => text.replace(/\(?\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?\)?/g, '#').replaceAll(' / ', ', ');
 
 export function buildKinds(pool: ResolvedWeaponPool): AffixKind[] {
   const kinds = new Map<string, AffixKind & { tiers: ResolvedMod[]; groups: Set<string> }>();
