@@ -28,6 +28,38 @@ describe('plan links', () => {
     }
   });
 
+  it('tells an entered price of 1 Ex from none when the player has an item', () => {
+    const base = data.bases.find((b) => b.id.endsWith(BOW))!;
+    const kinds = kindsOf(base.id);
+    const mod = kinds.find((k) => k.source === 'roll' && !k.pool)!;
+    const owned: Plan[] = [
+      { ...DEFAULT_PLAN, base, magic: { modIds: [mod.tiers[0].id] } },
+      { ...DEFAULT_PLAN, base, rare: { mods: [{ modId: mod.tiers[0].id, source: 'plain' }], unread: [] } },
+    ];
+    for (const plan of owned) {
+      expect(planToHash(plan, kinds)).not.toContain('baseprice');
+      expect(planFromHash(data, planToHash(plan, kinds)).plan.basePrice).toBeUndefined();
+      const priced = planToHash({ ...plan, basePrice: 1 }, kinds);
+      expect(priced).toContain('baseprice=1');
+      expect(planFromHash(data, priced)).toEqual({ plan: { ...plan, basePrice: 1 }, note: null });
+    }
+  });
+
+  it('keeps candidates and how many of them are needed', () => {
+    const base = data.bases.find((b) => b.id === 'Metadata/Items/Rings/FourRing5')!;
+    const kinds = kindsOf(base.id);
+    const groups = new Set<string>();
+    const picks = kinds
+      .filter((k) => k.source === 'roll' && !k.pool && k.side === 'P' && ![...k.groups].some((g) => groups.has(g)) && k.groups.forEach((g) => groups.add(g)) === undefined)
+      .slice(0, 5)
+      .map((k) => ({ key: k.key, minReq: defaultMinReq(k) }));
+    for (const plan of [{ ...DEFAULT_PLAN, base, picks }, { ...DEFAULT_PLAN, base, picks, need: { P: 2 } }] satisfies Plan[]) {
+      expect(planFromHash(data, planToHash(plan, kinds))).toEqual({ plan, note: null });
+    }
+    const hash = planToHash({ ...DEFAULT_PLAN, base, picks }, kinds);
+    for (const bad of ['p0', 'p4', 'x1', 'p', 'p1.5', '']) expect(planFromHash(data, `${hash}&need=${bad}`).plan.need).toBeUndefined();
+  });
+
   it('restores item level and method limits', () => {
     const base = data.bases.find((b) => b.id.endsWith(BOW))!;
     const kinds = kindsOf(base.id, 70);
@@ -313,8 +345,14 @@ describe('plan links', () => {
     const co = planFromHash(data, `${planToHash(elePlan, kinds)},${chaos.tiers[0].id}`);
     expect(co.note).toBeNull();
     expect(co.plan.picks).toHaveLength(2);
-    // Count above suffix limit (3) is dropped.
-    expect(planFromHash(data, `#base=Items/Armours/BodyArmours/FourBodyDex10Endgame&ilvl=82&mods=pool:res:3:FireResist7,EvasionGrantsDeflection5`).note).toEqual({ code: 'affixesLost', count: 1 });
+    // Past the three that fit, a target is a candidate; past two of those it is dropped.
+    const others = kinds
+      .filter((k) => k.source === 'roll' && k.side === 'S' && !k.pool && ![fire, chaos].includes(k) && !/Resistance/.test([...k.groups].join()))
+      .reduce<typeof kinds>((list, k) => (list.some((x) => [...x.groups].some((g) => k.groups.has(g))) ? list : [...list, k]), []);
+    const three = planToHash({ ...elePlan, picks: [{ key: anyRes.key, minReq: 71, count: 3 }] }, kinds);
+    const withOthers = (n: number) => planFromHash(data, [three, ...others.slice(0, n).map((k) => k.tiers[0].id)].join());
+    expect(withOthers(2).note).toBeNull();
+    expect(withOthers(3).note).toEqual({ code: 'affixesLost', count: 1 });
   });
 
   it('starts empty without a usable base', () => {

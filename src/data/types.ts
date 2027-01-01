@@ -689,6 +689,11 @@ export interface CraftingGoal {
   readonly baseId: string;
   readonly ilvl: number;
   readonly targets: readonly CraftingTargetSpec[];
+  /**
+   * How many of the targets on each side the finished item has to have; any of them will do. Absent means all of them.
+   * With more targets than that, they are candidates.
+   */
+  readonly need?: Readonly<Record<AffixSide, number>>;
   readonly enabledMechanisms: Readonly<Record<MechanismId, boolean>>;
   /** Individual currency toggle IDs turned off by the player. */
   readonly disabledCurrencies?: readonly string[];
@@ -780,15 +785,15 @@ export interface LevelCState {
    * attribute abyss suffixes). Always a subset of `blk`.
    */
   readonly blk2?: number;
-  /** -1 = none, 0..n-1 = target idx, 10..19 = fractured pool mod (`fracPoolCode`), 100/101 = high junk P/S, 103/104 = low junk P/S, 102 = junk that shuts a target out (dead item) */
+  /** -1 = none, 0..n-1 = target idx, 10..19 = fractured pool mod (`fracPoolCode`), 100/101 = high junk P/S, 103/104 = low junk P/S, 102 = junk that shuts a needed target out (dead item), 110..119 = junk that shuts out a target the item can do without (`fracBlockCode`) */
   readonly fracId: number;
   /**
-   * 0 = none, 1 = targetP, 2 = targetS, 3..30 = abyss junk, see `desJunkOf`, 31 = the starting item's ordinary
-   * target that a desecration put there, 32..49 = abyss junk overlapping a pool (`desPoolJunkCode`),
-   * 50..54 = the starting item's ordinary pool hit from desecration (`desPoolHitCode`)
+   * 0 = none, 1 = targetP, 2 = targetS, 3..34 and 60..71 = abyss junk, see `desJunkOf`, 35 = the starting item's
+   * ordinary target that a desecration put there, 36..53 = abyss junk overlapping a pool (`desPoolJunkCode`),
+   * 54..58 = the starting item's ordinary pool hit from desecration (`desPoolHitCode`)
    */
   readonly desSlot: number;
-  /** -1 = none, 0..n-1 = target idx added via Essence (crafted modifier cap = 1), 6 = the starting item's crafted modifier, when not a target, 10..14 = crafted pool mod (`craftedPoolCode`) */
+  /** -1 = none, 0..n-1 = target idx added via Essence (crafted modifier cap = 1), 10..14 = crafted pool mod (`craftedPoolCode`), 15 = the starting item's crafted modifier, when not a target */
   readonly craftedId: number;
   /** Which of the starting item's own junk is still on it, by index in `ctx.known`. Also counted in lowP..highS. */
   readonly known?: number;

@@ -84,24 +84,26 @@ export function useCanvas(narrow: boolean) {
     settle();
 
     const parts: string[] = [];
-    const link = (from: Element, kids: Element, left: boolean) => {
+    const wireTo = (from: Element, target: Element, left: boolean) => {
       const a = box(from);
       const y1 = a.t + Math.min(a.h / 2, 160);
+      const b = box(target);
+      const [x1, x2] = left ? [a.l, b.l + b.w] : [a.l + a.w, b.l];
+      const y2 = b.t + Math.min(b.h / 2, 160);
+      const dir = left ? -1 : 1;
+      const m = x1 + 26 * dir;
+      const r = Math.min(12, Math.abs(y2 - y1) / 2);
+      const s = Math.sign(y2 - y1);
+      parts.push(
+        r < 1
+          ? `M${x1} ${y1}H${x2}`
+          : `M${x1} ${y1}H${m - r * dir}Q${m} ${y1} ${m} ${y1 + s * r}V${y2 - s * r}Q${m} ${y2} ${m + r * dir} ${y2}H${x2}`
+      );
+    };
+    const link = (from: Element, kids: Element, left: boolean) => {
       for (const kid of kids.children) {
         const target = kid.querySelector('.n');
-        if (!target) continue;
-        const b = box(target);
-        const [x1, x2] = left ? [a.l, b.l + b.w] : [a.l + a.w, b.l];
-        const y2 = b.t + Math.min(b.h / 2, 160);
-        const dir = left ? -1 : 1;
-        const m = x1 + 26 * dir;
-        const r = Math.min(12, Math.abs(y2 - y1) / 2);
-        const s = Math.sign(y2 - y1);
-        parts.push(
-          r < 1
-            ? `M${x1} ${y1}H${x2}`
-            : `M${x1} ${y1}H${m - r * dir}Q${m} ${y1} ${m} ${y1 + s * r}V${y2 - s * r}Q${m} ${y2} ${m + r * dir} ${y2}H${x2}`
-        );
+        if (target) wireTo(from, target, left);
       }
     };
     w.querySelectorAll('.row').forEach((row) => {
@@ -113,6 +115,20 @@ export function useCanvas(narrow: boolean) {
       const kids = w.querySelector(`:scope > .${cls}`);
       if (kids) link(hero, kids, cls === 'choices');
     }
+    // In the step-by-step view the chosen outcome leads around the right side and down to the step below.
+    w.querySelectorAll('.path > .situation').forEach((step) => {
+      const from = step.querySelector('.out.chosen');
+      const to = step.nextElementSibling?.querySelector('.n');
+      if (!from || !to) return;
+      const a = box(from);
+      const b = box(to);
+      const [x1, y1] = [a.l + a.w, a.t + a.h / 2];
+      const [lane, x2, turn, r] = [x1 + 30, b.l + b.w / 2, b.t - 40, 12];
+      parts.push(
+        `M${x1} ${y1}H${lane - r}Q${lane} ${y1} ${lane} ${y1 + r}V${turn - r}Q${lane} ${turn} ${lane - r} ${turn}` +
+          `H${x2 + r}Q${x2} ${turn} ${x2} ${turn + r}V${b.t}`
+      );
+    });
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     path.setAttribute('d', parts.join(''));
     wire.current.replaceChildren(path);

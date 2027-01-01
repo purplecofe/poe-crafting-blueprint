@@ -15,6 +15,7 @@ import {
   DES_PLAIN_TARGET,
   desJunkCode,
   FRAC_DEAD,
+  fracBlockCode,
   fracJunkCode,
   rememberKnown,
   type ResolvedGoalContext,
@@ -372,13 +373,23 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
 
   const usePools = ctx.pools.length > 0;
   const multiBlkCount = ctx.targets.filter((t) => !t.pool && t.blockedGroups.size > 1).length;
-  const useBig = usePools || multiBlkCount > 1;
-  const requiredS = ctx.targets.reduce((sum, t) => sum + (t.side === 'S' ? (t.pool ? t.pool.count : 1) : 0), 0);
-  const requiredP = ctx.targets.filter((t) => t.side === 'P').length;
+  const offeredS = ctx.targets.reduce((sum, t) => sum + (t.side === 'S' ? (t.pool ? t.pool.count : 1) : 0), 0);
+  const offeredP = ctx.targets.filter((t) => t.side === 'P').length;
+  const requiredP = ctx.goal.need ? Math.min(ctx.goal.need.P, offeredP) : offeredP;
+  const requiredS = ctx.goal.need ? Math.min(ctx.goal.need.S, offeredS) : offeredS;
+  const hasSpare = requiredP < offeredP || requiredS < offeredS;
+  const useBig = usePools || multiBlkCount > 1 || hasSpare || ctx.targets.length > 7;
+  /** Targets the item can still be finished without, once junk in their group is locked on. */
+  const canSpare = ctx.targets.map((t) => {
+    const [offered, required] = t.side === 'P' ? [offeredP, requiredP] : [offeredS, requiredS];
+    const roomLeft = ctx.blockerSide[t.idx] === 'P' ? maxP - 1 >= requiredP : maxS - 1 >= requiredS;
+    return !t.pool && roomLeft && offered - 1 >= required;
+  });
   const poolDeadArr = ctx.pools.map((p) =>
     isFracDeadPoolBlocker(
       maxS,
       requiredS,
+      offeredS - p.count,
       p.symMembers.length + (p.extraMember ? 1 : 0) + (p.extra2Member ? 1 : 0),
       p.count
     )
@@ -387,14 +398,16 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
   // Flat Level C policy lookup table (53-bit Number when no pools, BigInt when pools are present)
   const encodeFrac = (f: number) => (f === -1 ? 0 : f === 100 ? 14 : f === 101 ? 15 : f === FRAC_DEAD ? 13 : f === 103 ? 11 : f === 104 ? 12 : f + 1);
   const encodeFracBig = (f: number) =>
-    f === -1 ? 0 : f === 100 ? 21 : f === 101 ? 22 : f === FRAC_DEAD ? 23 : f === 103 ? 24 : f === 104 ? 25 : f + 1;
+    f === -1 ? 0 : f === 100 ? 21 : f === 101 ? 22 : f === FRAC_DEAD ? 23 : f === 103 ? 24 : f === 104 ? 25 : f >= 110 ? 26 + f - 110 : f + 1;
+  const encFrac = useBig ? encodeFracBig : encodeFrac;
+  const encCrafted = (c: number) => (c === CRAFTED_JUNK && !useBig ? 15 : c + 1);
   /**
    * Items whose locked junk leaves no way to finish share one graph state per kind of lock and rarity.
    * By encoded lock: 0 when the item can go on, otherwise that kind. By kind * 3 + rarity: the state, or -1.
    */
-  const deadKindOf = new Uint8Array(32);
+  const deadKindOf = new Uint8Array(64);
   [[FRAC_DEAD], requiredP >= maxP ? [100, 103] : [], requiredS >= maxS ? [101, 104] : []].forEach((codes, i) => {
-    for (const f of codes) deadKindOf[usePools ? encodeFracBig(f) : encodeFrac(f)] = i + 1;
+    for (const f of codes) deadKindOf[encFrac(f)] = i + 1;
   });
   const deadState = new Int32Array(12).fill(-1);
   const packC = (
@@ -432,16 +445,16 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
     v = (v << 7n) | BigInt(kn);
     v = (v << 3n) | BigInt(kf);
     v = (v << 2n) | BigInt(r);
-    v = (v << 7n) | BigInt(m);
+    v = (v << 10n) | BigInt(m);
     v = (v << 3n) | BigInt(lP);
     v = (v << 3n) | BigInt(hP);
     v = (v << 3n) | BigInt(lS);
     v = (v << 3n) | BigInt(hS);
-    v = (v << 5n) | BigInt(fC);
-    v = (v << 6n) | BigInt(dS);
-    v = (v << 7n) | BigInt(b);
-    v = (v << 7n) | BigInt(b2);
-    v = (v << 4n) | BigInt(cC);
+    v = (v << 6n) | BigInt(fC);
+    v = (v << 7n) | BigInt(dS);
+    v = (v << 10n) | BigInt(b);
+    v = (v << 10n) | BigInt(b2);
+    v = (v << 5n) | BigInt(cC);
     return v;
   };
 
@@ -454,7 +467,7 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
   const actForgemarkRareOnly = new Uint8Array(graph.numStates);
   for (let s = 0; s < graph.numStates; s++) {
     const st = graph.states[s];
-    const deadKind = deadKindOf[usePools ? encodeFracBig(st.fracId) : encodeFrac(st.fracId)];
+    const deadKind = deadKindOf[encFrac(st.fracId)];
     if (deadKind > 0) deadState[deadKind * 3 + st.rarity] = s;
     else if (useBig) {
       const idx =
@@ -467,11 +480,11 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
               st.highP,
               st.lowS,
               st.highS,
-              usePools ? encodeFracBig(st.fracId) : encodeFrac(st.fracId),
+              encFrac(st.fracId),
               st.desSlot,
               st.blk,
               st.blk2 ?? 0,
-              st.craftedId + 1,
+              encCrafted(st.craftedId),
               st.known ?? 0,
               st.known ? st.kfrac ?? 0 : 0,
               st.poolBits ?? 0
@@ -492,7 +505,7 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
               st.desSlot,
               st.blk,
               (st.blk2 ?? 0) ? 1 : 0,
-              st.craftedId + 1,
+              encCrafted(st.craftedId),
               st.known ?? 0,
               st.known ? st.kfrac ?? 0 : 0
             );
@@ -718,7 +731,7 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
       if (s.isLocked) {
         lockSlot(pos);
         if (!isTarget && !isNatural(s.pool) && ctx.targets.some((t) => !t.pool && s.mod.groups.some((g) => t.blockedGroups.has(g)))) {
-          fracCode = usePools ? encodeFracBig(FRAC_DEAD) : encodeFrac(FRAC_DEAD);
+          lockVialMiss(pos, s.mod);
         }
       }
       if (s.isCrafted && ctx.trackCrafted) {
@@ -733,7 +746,7 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
           : pRole === 5
           ? craftedPoolCode(slotPoolIdx[pos], 2) + 1
           : slotBlocks[pos] >= 0 || pRole === 2 || pRole === 4 || pRole === 6 || s.known > 0
-          ? CRAFTED_JUNK + 1
+          ? encCrafted(CRAFTED_JUNK)
           : 0;
       }
     }
@@ -921,7 +934,10 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
     const pIdx = slotPoolIdx[pos];
     let rawFrac: number;
     if (ti >= 0) rawFrac = ti;
-    else if (slotBlocks[pos] >= 0) rawFrac = FRAC_DEAD;
+    else if (slotBlocks[pos] >= 0) {
+      const t = slotBlocks[pos];
+      rawFrac = canSpare[t] && !(blk2 & (1 << t)) ? fracBlockCode(t) : FRAC_DEAD;
+    }
     else if (pRole === 1) rawFrac = fracPoolCode(pIdx, 0);
     else if (pRole === 2) rawFrac = poolDeadArr[pIdx] ? FRAC_DEAD : fracPoolCode(pIdx, 1);
     else if (pRole === 3) rawFrac = fracPoolCode(pIdx, 2);
@@ -929,7 +945,29 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
     else if (pRole === 5) rawFrac = fracPoolCode(pIdx, 4);
     else if (pRole === 6) rawFrac = poolDeadArr[pIdx] ? FRAC_DEAD : fracPoolCode(pIdx, 5);
     else rawFrac = fracJunkCode(slotSide[pos] === 0 ? 'P' : 'S', slotIsLow[pos] === 1);
-    fracCode = usePools ? encodeFracBig(rawFrac) : encodeFrac(rawFrac);
+    fracCode = encFrac(rawFrac);
+  };
+
+  /** A Bloodvial left something other than its target in `pos`, and locked it. */
+  const lockVialMiss = (pos: number, mod: ResolvedMod) => {
+    fracSlot = pos;
+    const jammed = ctx.targets.findIndex(
+      (u) => !u.pool && !u.matchingIds.has(mod.id) && !(mask & (1 << u.idx)) && mod.groups.some((g) => u.blockedGroups.has(g))
+    );
+    if (jammed < 0) {
+      fracCode = encFrac(fracJunkCode('S', slotIsLow[pos] === 1));
+    } else if (!canSpare[jammed] || ctx.blockerSide[jammed] !== 'S') {
+      fracCode = encFrac(FRAC_DEAD);
+    } else {
+      // From now on it counts like any other junk that holds the target's group.
+      blk |= 1 << jammed;
+      const low = ctx.blockerIsLow[jammed] ? 1 : 0;
+      lowS += low - slotIsLow[pos];
+      highS -= low - slotIsLow[pos];
+      slotIsLow[pos] = low;
+      slotBlocks[pos] = jammed;
+      fracCode = encFrac(fracBlockCode(jammed));
+    }
   };
 
   const poolSymEssPrices = ctx.pools.map((p) =>
@@ -1186,9 +1224,25 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
     }
   };
 
-  const fullMask = ctx.fullMask;
+  const bitsOf = (side: 'P' | 'S') => ctx.targets.reduce((bits, t) => bits | (!t.pool && t.side === side ? 1 << t.idx : 0), 0);
+  const [bitsP, bitsS] = [bitsOf('P'), bitsOf('S')];
+  const fullMask = bitsP | bitsS;
+  const ones = (bits: number) => {
+    let n = 0;
+    for (let b = bits; b; b &= b - 1) n++;
+    return n;
+  };
+  const enoughHeld = (): boolean => {
+    if (ones(mask & bitsP) < requiredP) return false;
+    let suffixes = ones(mask & bitsS);
+    for (const p of ctx.pools) {
+      const pc = getPoolCounts(poolBits, p.poolIdx);
+      suffixes += Math.min(p.count, pc.symHave + pc.extraHave + pc.extra2Have);
+    }
+    return suffixes >= requiredS;
+  };
   const V = opts.values;
-  const isGoalNow = () => rarity === 2 && mask === fullMask && (!usePools || poolsSatisfied());
+  const isGoalNow = () => rarity === 2 && (hasSpare ? enoughHeld() : mask === fullMask && (!usePools || poolsSatisfied()));
 
   /* Exact mean value after a step, for `opts.values`. Desecration and Bloodvials are sampled instead. */
 
@@ -1520,14 +1574,9 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
                   addMod(vPool, picked, 0);
                   fracSlot = len - 1;
                   if (slotTIdx[fracSlot] === arg) {
-                    fracCode = usePools ? encodeFracBig(arg) : encodeFrac(arg);
+                    fracCode = encFrac(arg);
                   } else {
-                    const mod = vialMods[vIdx][picked];
-                    const blocksAnyUnheld = ctx.targets.some(
-                      (u) => !u.pool && u.idx !== arg && (mask & (1 << u.idx)) === 0 && mod.groups.some((g) => u.blockedGroups.has(g))
-                    );
-                    const rawFrac = blocksAnyUnheld ? FRAC_DEAD : fracJunkCode('S', slotIsLow[fracSlot] === 1);
-                    fracCode = usePools ? encodeFracBig(rawFrac) : encodeFrac(rawFrac);
+                    lockVialMiss(fracSlot, vialMods[vIdx][picked]);
                   }
                 }
               }

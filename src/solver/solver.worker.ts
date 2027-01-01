@@ -11,6 +11,7 @@ import { runConcreteMonteCarlo, type MonteCarloReport } from './monteCarlo';
 import { refineSteps, type RefinedCount } from './refine';
 import { extractRouteMap, type RouteMap } from './routeMap';
 import { solvePolicy } from './solveRoute';
+import { startValues, type StartValue } from './startValues';
 import { extractPolicyGraph, type PolicyGraphModel } from './policyGraphExtractor';
 
 export type WorkerRequest =
@@ -40,6 +41,8 @@ export type WorkerResponse =
   | { type: 'DRAFT_KEPT' }
   /** Follows the last `SOLVED`: the same count measured on concrete items, or null when there is no such count. */
   | { type: 'REFINED'; count: RefinedCount | null }
+  /** Half-made items that beat a fresh base as the start of the latest `SOLVED`. In steps mode it comes after `REFINED`. */
+  | { type: 'STARTS'; starts: readonly StartValue[] }
   | { type: 'MC_PROGRESS'; done: number; total: number }
   | { type: 'MC_RESULT'; report: MonteCarloReport }
   | { type: 'ERROR'; error: ErrorDetail };
@@ -54,6 +57,16 @@ function refine(graph: MdpGraph, sol: SolverSolution) {
 
 function keepDraft() {
   const response: WorkerResponse = { type: 'DRAFT_KEPT' };
+  self.postMessage(response);
+}
+
+/** An extra next to the route, so going wrong only leaves it out. */
+function listStarts({ graph, sol }: SolvedGoal) {
+  let starts: readonly StartValue[] = [];
+  try {
+    starts = startValues(graph, sol);
+  } catch {}
+  const response: WorkerResponse = { type: 'STARTS', starts };
   self.postMessage(response);
 }
 
@@ -77,12 +90,15 @@ function essencesMatch(a: ResolvedGoalContext, b: ResolvedGoalContext): boolean 
 }
 
 /** Post the route of `solved` as the worker's answer, or as a first one that will be improved. */
-function show({ graph, sol, skippedWhittling }: SolvedGoal, improving: boolean) {
+function show(solved: SolvedGoal, improving: boolean) {
+  const { graph, sol, skippedWhittling } = solved;
   const route = extractRouteMap(graph, sol);
   // The low-weight-first baseline costs another linear solve and the UI never shows it.
   const model = extractPolicyGraph(graph, sol, null);
   const response: WorkerResponse = { type: 'SOLVED', model, route, skippedWhittling, improving };
   self.postMessage(response);
+  // With prices the answer is already there; counting uses takes a solve for each start.
+  if (sol.mode === 'cost') listStarts(solved);
 }
 
 function solveFresh(pool: ResolvedWeaponPool, goal: CraftingGoal) {
@@ -116,6 +132,7 @@ function finish(solved: SolvedGoal) {
     const failed: WorkerResponse = { type: 'REFINED', count: null };
     self.postMessage(failed);
   }
+  if (solved.sol.mode === 'steps') listStarts(solved);
 }
 
 self.onmessage = (event: MessageEvent<WorkerRequest>) => {

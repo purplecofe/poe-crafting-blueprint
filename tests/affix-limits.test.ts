@@ -176,10 +176,11 @@ describe('Affix limits in the planner', () => {
       expect(clashWith(five[room - 1], five.slice(0, room - 1), profile)).toBeNull();
       expect(clashWith(five[room], five.slice(0, room), profile)).toEqual({ code: 'sideFull', side });
       const { kept, dropped } = carryPicks(picksOf(five), kinds, kinds, profile);
-      expect([kept.length, dropped.length]).toEqual([room, 5 - room]);
+      const most = Math.min(5, room + 2);
+      expect([kept.length, dropped.length]).toEqual([most, 5 - most]);
       const read = planFromHash(dataset, planToHash({ ...DEFAULT_PLAN, base, picks: picksOf(five) }, kinds));
-      expect(read.plan.picks).toEqual(picksOf(five.slice(0, room)));
-      expect(read.note).toEqual({ code: 'affixesLost', count: 5 - room });
+      expect(read.plan.picks).toEqual(picksOf(five.slice(0, most)));
+      expect(read.note).toEqual(most < 5 ? { code: 'affixesLost', count: 5 - most } : null);
     }
   });
 
