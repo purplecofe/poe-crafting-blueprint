@@ -357,6 +357,18 @@ export const en: Messages = {
   basePriceUnit: 'Base price currency',
   basePriceNote: 'poe.ninja has no base prices, so enter what you see on the trade site.',
   ownPriceNote: 'For each identical one you buy after a failed try. Enter what you see on the trade site. The one you have is free.',
+  ownPriceMissing: (rarity, price) => `No price entered for another ${rarity} item like this one. Each counts as only ${price}, so the cost may be far too low.`,
+  enterPrice: 'Enter price',
+  startsTitle: 'Start from a half-made item',
+  startsNote: (baseRarity) =>
+    `An item with only these modifiers is usually cheaper than starting from a ${baseRarity === 1 ? 'Magic' : 'white'} base if it costs less than the price on the right. With other modifiers on it, it is usually worth less.`,
+  startsNoteSteps: (baseRarity, uses) =>
+    `Average uses when every try starts from an identical one. From a ${baseRarity === 1 ? 'Magic' : 'white'} base it takes ${uses}.`,
+  startWorth: (price) => `up to ${price}`,
+  startSaves: (time, inHours) => `and saves about ${time} ${inHours ? 'hours' : 'minutes'}`,
+  startUses: (uses) => count(uses, 'use'),
+  startWith: (item) => `Start from: ${item}`,
+  moreStarts: (n) => `Show ${n} more`,
   displayUnit: 'Show costs in',
   unitLabels: { exalted: 'Exalted', divine: 'Divine', chaos: 'Chaos' },
   unitShort: { exalted: 'Ex', divine: 'Div', chaos: 'C' },
@@ -481,6 +493,11 @@ export const en: Messages = {
   fitAll: 'Fit all',
   zoomOut: 'Zoom out',
   zoomIn: 'Zoom in',
+  routeView: 'Route view',
+  routeViews: { steps: 'By method', path: 'Step by step' },
+  stepNumber: (n) => `Step ${n}`,
+  backToStep: (n) => `Back to step ${n}`,
+  usualPath: 'Likeliest path',
   follow: 'Follow along',
 
   toItem: 'Back to the item',
@@ -574,6 +591,10 @@ export const en: Messages = {
         follow: faq(
           'What does "Follow along" do?',
           'It guides you while you craft. After each use in game, pick the result you got and the view moves to the next step. Press "Back" if you picked the wrong one.'
+        ),
+        views: faq(
+          'What is the difference between "By method" and "Step by step"?',
+          '"By method" groups the route by the currency used, with every group next to the item, which helps to look up what to do in a given situation. "Step by step" draws a single path from the first step to the finished item. It starts as the likeliest way to finish, and picking another outcome makes it continue from there.'
         ),
         move: faq('How do I move around?', 'Drag to move and scroll to zoom. "Fit all" shows the whole map. On phones the route is a normal list, so just scroll down.'),
       },

@@ -5,6 +5,7 @@ import type { CurrencyGroupId, EssenceTier } from '../rules/mechanicsRegistry';
 import type { LowJunk, OutcomeText, RouteSlot, StepId, TargetRef } from '../solver/routeMap';
 import type { AffixSource, ModSource } from '../ui/affixes';
 import type { ItemLock, ItemRejection } from '../ui/itemText';
+import type { RouteView } from '../ui/routeView';
 
 /** Looks up what the player calls a target, by its index in the solved goal and optional pool variant. */
 export type TargetName = (target: number, variant?: 'sym' | 'extra' | 'extra2') => string;
@@ -389,6 +390,19 @@ export const zh = {
   basePriceUnit: '底材價格單位',
   basePriceNote: 'poe.ninja 沒有底材價格，請照交易站的價格填。',
   ownPriceNote: '做壞時要再買一件同樣的，請照交易站的價格填。手上這件不計價。',
+  ownPriceMissing: (rarity: string, price: string) => `還沒填同樣這件${rarity}的價格，現在每件只算 ${price}，花費可能低估很多。`,
+  enterPrice: '填價格',
+  startsTitle: '從半成品開始',
+  startsNote: (baseRarity: 0 | 1) =>
+    `只帶著這些詞的半成品，單價低於右邊的數字，通常就比從${baseRarity === 1 ? '藍底' : '白底'}開始便宜。還帶著別的詞，通常值不到這麼多。`,
+  startsNoteSteps: (baseRarity: 0 | 1, uses: string) =>
+    `每次都從同樣的半成品開始，平均要幾手。從${baseRarity === 1 ? '藍底' : '白底'}開始是 ${uses} 手。`,
+  startWorth: (price: string) => `最多 ${price}`,
+  /** Minutes below two hours. */
+  startSaves: (time: string, inHours: boolean) => `再省約 ${time} ${inHours ? '小時' : '分鐘'}`,
+  startUses: (uses: string) => `${uses} 手`,
+  startWith: (item: string) => `改從${item}開始`,
+  moreStarts: (n: number) => `再看 ${n} 種`,
   displayUnit: '花費顯示單位',
   unitLabels: { exalted: '崇高石', divine: '神聖石', chaos: '混沌石' },
   unitShort: { exalted: 'Ex', divine: 'Div', chaos: 'C' },
@@ -511,6 +525,11 @@ export const zh = {
   fitAll: '看全圖',
   zoomOut: '縮小',
   zoomIn: '放大',
+  routeView: '路線的看法',
+  routeViews: { steps: '依做法', path: '一步一步' } satisfies Readonly<Record<RouteView, string>>,
+  stepNumber: (n: number) => `第 ${n} 步`,
+  backToStep: (n: number) => `回到第 ${n} 步`,
+  usualPath: '回到最可能的走法',
   follow: '跟著做',
 
   toItem: '回到裝備',
@@ -606,6 +625,10 @@ export const zh = {
         follow: faq(
           '「跟著做」是什麼？',
           '邊做邊看的模式。在遊戲裡點完一手，就在這裡點你得到的結果，畫面會帶你到下一步。點錯可以按「上一步」。'
+        ),
+        views: faq(
+          '「依做法」和「一步一步」差在哪？',
+          '「依做法」把路線照用到的通貨分組，每組都接在裝備旁邊，適合查某個情況該怎麼做。「一步一步」只畫一條路，從第一步接到收工。一開始是最可能做成的那條，點別的結果就會改走那邊。'
         ),
         move: faq('畫面怎麼移動？', '拖曳可以移動畫面，滾輪可以縮放，「看全圖」會把整張圖縮進畫面。手機上是一般的清單，直接往下滑。'),
       },

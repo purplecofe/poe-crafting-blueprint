@@ -28,6 +28,23 @@ describe('plan links', () => {
     }
   });
 
+  it('tells an entered price of 1 Ex from none when the player has an item', () => {
+    const base = data.bases.find((b) => b.id.endsWith(BOW))!;
+    const kinds = kindsOf(base.id);
+    const mod = kinds.find((k) => k.source === 'roll' && !k.pool)!;
+    const owned: Plan[] = [
+      { ...DEFAULT_PLAN, base, magic: { modIds: [mod.tiers[0].id] } },
+      { ...DEFAULT_PLAN, base, rare: { mods: [{ modId: mod.tiers[0].id, source: 'plain' }], unread: [] } },
+    ];
+    for (const plan of owned) {
+      expect(planToHash(plan, kinds)).not.toContain('baseprice');
+      expect(planFromHash(data, planToHash(plan, kinds)).plan.basePrice).toBeUndefined();
+      const priced = planToHash({ ...plan, basePrice: 1 }, kinds);
+      expect(priced).toContain('baseprice=1');
+      expect(planFromHash(data, priced)).toEqual({ plan: { ...plan, basePrice: 1 }, note: null });
+    }
+  });
+
   it('restores item level and method limits', () => {
     const base = data.bases.find((b) => b.id.endsWith(BOW))!;
     const kinds = kindsOf(base.id, 70);

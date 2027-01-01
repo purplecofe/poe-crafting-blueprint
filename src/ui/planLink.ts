@@ -43,7 +43,10 @@ export interface Plan {
   readonly runes?: readonly CraftingRuneId[];
   /** Optimization objective (`'balanced'` omitted in links as the default). */
   readonly mode?: PlanMode;
-  /** Price for one fresh base in `basePriceUnit` (defaults to Exalted Orbs), when it is not the default. Only used with prices. */
+  /**
+   * Price of one base to start from, in `basePriceUnit` (defaults to Exalted Orbs). Only used with prices. Absent while
+   * it is the default for a fresh base, or while the player has not entered one for their own item.
+   */
   readonly basePrice?: number;
   /** Currency unit for `basePrice`; omitted when `'exalted'`. */
   readonly basePriceUnit?: PriceUnit;
@@ -51,6 +54,9 @@ export interface Plan {
 
 export const offSetOfPlan = (plan: { readonly mechs: Plan['mechs']; readonly disabled?: Plan['disabled'] }) =>
   offSetFromGoal(plan.mechs, plan.disabled);
+
+/** Starts from an item of the player's own, whose price nobody can guess. */
+const ownsItem = ({ magic, rare }: { readonly magic: MagicPlan | null; readonly rare?: RarePlan | null }) => Boolean(rare || magic?.modIds.length);
 
 export const DEFAULT_PLAN: Plan = {
   base: null,
@@ -132,7 +138,8 @@ export function planToHash(plan: Plan, kinds: readonly AffixKind[]): string {
   if (effectiveMode !== 'steps') {
     const unit = plan.basePriceUnit ?? 'exalted';
     const price = plan.basePrice ?? DEFAULT_BASE_PRICE;
-    if (price !== DEFAULT_BASE_PRICE || unit !== 'exalted') {
+    const entered = plan.basePrice !== undefined && ownsItem(plan);
+    if (entered || price !== DEFAULT_BASE_PRICE || unit !== 'exalted') {
       q.set('baseprice', `${price}${BASE_PRICE_SUFFIX[unit]}`);
     }
   }
@@ -271,7 +278,7 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
   const hasCustomPrice =
     parsedUnit !== undefined &&
     isBasePrice(parsedPrice) &&
-    (parsedPrice !== DEFAULT_BASE_PRICE || parsedUnit !== 'exalted');
+    (ownsItem({ magic, rare }) || parsedPrice !== DEFAULT_BASE_PRICE || parsedUnit !== 'exalted');
   const basePrice = hasCustomPrice ? parsedPrice : undefined;
   const basePriceUnit = hasCustomPrice && parsedUnit !== 'exalted' ? parsedUnit : undefined;
   const lost = ids.length - picks.length + magicLost + rareLost;

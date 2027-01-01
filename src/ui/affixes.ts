@@ -460,6 +460,14 @@ export const addRareMod = (mods: readonly RareMod[], kinds: readonly AffixKind[]
   return withSource([...mods, { modId: held.mod.id, source }], kinds, held.mod.id, source);
 };
 
+/** Tells the player's items apart, for what depends on the exact one, such as its price. Empty for a fresh base. */
+export const startKeyOf = (magic: MagicPlan | null, rare: RarePlan | null): string =>
+  rare
+    ? `rare:${rare.mods.map((x) => `${x.modId}/${x.source}`).sort().join()}`
+    : heldMagic(magic)
+    ? `magic:${[...magic!.modIds].sort().join()}`
+    : '';
+
 export function toRareStart(mods: readonly RareMod[]): RareStartSpec {
   const idOf = (source: ModSource) => mods.find((x) => x.source === source)?.modId;
   const [fractured, desecrated, crafted] = [idOf('fractured'), idOf('desecrated'), idOf('crafted')];
