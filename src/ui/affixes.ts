@@ -60,6 +60,12 @@ export interface Pick {
   readonly count?: number;
   /** Only for `any_res`: also accept Chaos Resistance. */
   readonly includeChaos?: boolean;
+  /**
+   * How the pick depends on the player's item; absent when it does not. Links do not carry it.
+   * `follows`: while the Magic item has the modifier, the target is the tier on the item. The pick counts again once it is gone.
+   * `ticked`: made by ticking "keep" on a Rare item's modifier, so it goes when that modifier does.
+   */
+  readonly via?: 'follows' | 'ticked';
 }
 
 export const slotsOf = (pick?: Pick): number => pick?.count ?? 1;
@@ -331,6 +337,36 @@ export function essenceFor(
 
 export const defaultMinReq = (kind: AffixKind) => kind.tiers[Math.min(1, kind.tiers.length - 1)].requiredLevel;
 
+/** The picks that are targets by themselves, without those a modifier on the Magic item stands in for. */
+export const activePicks = (picks: readonly Pick[], onMagic: readonly Held[]): readonly Pick[] =>
+  picks.filter((p) => p.via !== 'follows' || !onMagic.some((h) => h.kind.key === p.key));
+
+/** Picks once the player's item gets `kind`. None is dropped, so taking the modifier off again brings the pick back. */
+export const picksAfterAdding = (picks: readonly Pick[], kind: AffixKind, rarity: 'magic' | 'rare'): readonly Pick[] =>
+  picks.map((p) => {
+    if (p.key !== kind.key) return p;
+    const { via: _, ...own } = p;
+    // A pick still at the default tier was not a choice of tier, so let it follow the item.
+    return rarity === 'magic' && p.minReq === defaultMinReq(kind) ? { ...own, via: 'follows' } : own;
+  });
+
+/** Picks once a Rare item turns out not to have `kind`, and is left as `item`. */
+export const picksAfterRemoving = (picks: readonly Pick[], kinds: readonly AffixKind[], kind: AffixKind, item: RarePlan): readonly Pick[] =>
+  withoutLost(picks.filter((p) => p.key !== kind.key || p.via !== 'ticked'), kinds, item);
+
+/** Drops targets nothing can add once the item no longer has them. */
+export const withoutLost = (picks: readonly Pick[], kinds: readonly AffixKind[], item: RarePlan | null): readonly Pick[] =>
+  picks.filter((p) => {
+    const kind = kinds.find((k) => k.key === p.key);
+    return !kind || canTarget(kind, item);
+  });
+
+/** Drops picks waiting behind the Magic item that `pool` now covers, because both can never be targets together. */
+export const withoutAbsorbed = (picks: readonly Pick[], kinds: readonly AffixKind[], pool: AffixKind, pick: Pick): readonly Pick[] => {
+  const groups = effectiveGroups(pool, pick);
+  return picks.filter((p) => p.via !== 'follows' || ![...(kinds.find((k) => k.key === p.key)?.groups ?? [])].some((g) => groups.has(g)));
+};
+
 export const overlaps = (a: AffixKind, b: AffixKind) => [...a.groups].some((g) => b.groups.has(g));
 
 /** Case and word order do not matter: "res fire" finds "+#% to Fire Resistance". */
@@ -530,7 +566,7 @@ export function carryPicks(
     }
     if (kind && room[kind.side] > 0) {
       room[kind.side]--;
-      kept.push({ key: p.key, minReq: Math.min(p.minReq, kind.tiers[0].requiredLevel) });
+      kept.push({ key: p.key, minReq: Math.min(p.minReq, kind.tiers[0].requiredLevel), ...(p.via ? { via: p.via } : {}) });
     } else {
       const lost = kind ?? from.find((k) => k.key === p.key);
       if (lost) dropped.push(lost);
