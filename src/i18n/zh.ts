@@ -90,7 +90,7 @@ function outcome(o: OutcomeText, name: TargetName): string {
     freed ? `，換掉卡住 ${names(freed)} 的同類詞` : side ? `，換掉一條${SIDE[side]}雜詞` : '';
   switch (o.type) {
     case 'lockedBlocker': return '鎖到擋住目標的詞';
-    case 'lockedPoolBlocker': return `鎖到卡住 ${names([o.target])} 的同類詞`;
+    case 'lockedKin': return `鎖到卡住 ${names([o.target])} 的同類詞`;
     case 'lockedTarget': return `鎖到 ${names([o.target])}`;
     case 'lockedJunk': return `鎖到沒用的${SIDE[o.side]}`;
     case 'gainedAndLost': return `出 ${names(o.gained)}，但洗掉 ${names(o.lost)}`;
@@ -332,6 +332,12 @@ export const zh = {
   /** For a modifier the game prints on several lines. */
   oneModifier: (lines: number) => `這是同一條詞，遊戲裡分成 ${lines} 行`,
   poolCount: '需要條數',
+  anyOf: (need: number, offered: number) => `${offered} 條裡任 ${need} 條`,
+  needCount: (side: AffixSide) => `成品要幾條${SIDE[side]}`,
+  needAll: '下面的全部都要',
+  needAllFull: (max: number) => `下面的全部都要。再多選幾條，就是湊到任 ${max} 條都可以`,
+  needAny: (need: number, offered: number) => `下面 ${offered} 條裡，湊到任 ${need} 條就完成`,
+  anyOfThese: (side: AffixSide, n: number) => `${SIDE[side]}任 ${n} 條：`,
   poolIncludeChaos: '含混沌抗',
   poolProgress: (have: number, need: number) => `已有 ${have} / ${need} 條`,
   poolNeedMore: (n: number) => `再補 ${n} 條`,
@@ -351,6 +357,7 @@ export const zh = {
   poolAttrName: '屬性',
   sideFull: (side: AffixSide) => `${SIDE[side]}已滿`,
   sameGroup: (other: string) => `和「${other}」不能並存`,
+  tooMany: (max: number) => `前後綴合計最多選 ${max} 條`,
   oneAbyss: '一件只能有一條深淵詞',
   oneEssence: '一件只能有一條完美精髓詞',
   oneBloodmark: '一件只能有一條鮮血標記詞',
@@ -629,6 +636,11 @@ export const zh = {
         views: faq(
           '「依做法」和「一步一步」差在哪？',
           '「依做法」把路線照用到的通貨分組，每組都接在裝備旁邊，適合查某個情況該怎麼做。「一步一步」只畫一條路，從第一步接到收工。一開始是最可能做成的那條，點別的結果就會改走那邊。'
+        ),
+        candidates: faq(
+          '可以多選幾條詞，湊到幾條就好嗎？',
+          '可以。同一側選兩條以上，就會出現「成品要幾條」，選比較少的數字，就是湊到任幾條都算完成。每一側可以比欄位多選兩條，前後綴合計最多 8 條。',
+          '選得越多，越容易湊到，平均花費通常會少很多，但是計算也比較久，可能要等上一分鐘。沒有辦法指定其中哪一條一定要有。'
         ),
         move: faq('畫面怎麼移動？', '拖曳可以移動畫面，滾輪可以縮放，「看全圖」會把整張圖縮進畫面。手機上是一般的清單，直接往下滑。'),
       },

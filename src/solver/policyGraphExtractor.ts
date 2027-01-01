@@ -206,7 +206,7 @@ function describeState(
   else if (fp) fracturedLabel = fp.kind === 1 || fp.kind === 3 || fp.kind === 5 ? '卡住池目標的雜詞' : targetLabels[graph.ctx.pools[fp.poolIdx].targetIdx];
   else if (fracJunkOf(st.fracId)?.side === 'P') fracturedLabel = '雜詞前綴';
   else if (fracJunkOf(st.fracId)?.side === 'S') fracturedLabel = '雜詞後綴';
-  else if (st.fracId === FRAC_DEAD) fracturedLabel = '卡住目標的雜詞';
+  else if (st.fracId === FRAC_DEAD || st.fracId >= 110) fracturedLabel = '卡住目標的雜詞';
 
   let desecratedLabel: string | null = null;
   if (st.desSlot === 1) desecratedLabel = '目標深淵前綴';

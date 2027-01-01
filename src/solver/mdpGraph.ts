@@ -90,7 +90,7 @@ export function buildMdpGraph(
       keyToId.set(key, id);
       states.push(state);
       stateKeys.push(key);
-      isGoalArr.push(isGoalStateC(state, ctx.fullMask, ctx.pools));
+      isGoalArr.push(isGoalStateC(state, ctx));
     }
     return id;
   };

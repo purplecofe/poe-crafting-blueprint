@@ -15,7 +15,7 @@ import {
   TIER_PREFIX_ZH,
   type StepId,
 } from '../rules/mechanicsRegistry';
-import { DES_PLAIN_TARGET, desJunkOf, FRAC_DEAD, fracJunkOf, getStateCountsC, type ResolvedGoalContext } from '../rules/transitionEngine';
+import { DES_PLAIN_TARGET, desJunkOf, FRAC_DEAD, fracBlockOf, fracJunkOf, getStateCountsC, type ResolvedGoalContext } from '../rules/transitionEngine';
 import { visitsUnder, type SolverSolution } from './howardSolver';
 import type { MdpGraph } from './mdpGraph';
 
@@ -54,7 +54,7 @@ export type RouteSlot =
 
 export type OutcomeText =
   | { readonly type: 'lockedBlocker' }
-  | { readonly type: 'lockedPoolBlocker'; readonly target: TargetRef }
+  | { readonly type: 'lockedKin'; readonly target: TargetRef }
   | { readonly type: 'lockedTarget'; readonly target: TargetRef }
   | { readonly type: 'lockedJunk'; readonly side: AffixSide }
   | { readonly type: 'gainedAndLost'; readonly gained: readonly TargetRef[]; readonly lost: readonly TargetRef[] }
@@ -363,7 +363,7 @@ function boardOf(st: LevelCState, ctx: ResolvedGoalContext): RouteBoard {
     let junk = s === 'P' ? st.lowP + st.highP : st.lowS + st.highS;
     for (const t of ctx.targets) {
       if (t.pool || ctx.blockerSide[t.idx] !== s || (st.blk & (1 << t.idx)) === 0) continue;
-      out.push({ kind: 'blocker', target: t.idx });
+      out.push({ kind: fracBlockOf(st.fracId) === t.idx ? 'lockedBlocker' : 'blocker', target: t.idx });
       junk--;
       if (((st.blk2 ?? 0) & (1 << t.idx)) !== 0) {
         out.push({ kind: 'blocker', target: t.idx });
@@ -439,7 +439,8 @@ const lowJunk = (st: LevelCState, ctx: ResolvedGoalContext): LowCount => {
     : fp?.kind === 3 ? pool?.extraBlockerIsLow
     : fp?.kind === 5 ? pool?.extra2BlockerIsLow
     : false;
-  const locked = fracJunkOf(st.fracId);
+  const blocked = fracBlockOf(st.fracId);
+  const locked = blocked < 0 ? fracJunkOf(st.fracId) : { side: ctx.blockerSide[blocked], isLow: ctx.blockerIsLow[blocked] };
   return {
     p: st.lowP - (locked?.isLow && locked.side === 'P' ? 1 : 0),
     // Pools only hold suffixes.
@@ -519,13 +520,15 @@ function outcomeOf(
       const variant = fp.kind === 0 || fp.kind === 1 ? 'sym' : fp.kind === 2 || fp.kind === 3 ? 'extra' : 'extra2';
       const ref: TargetRef = { target: p.targetIdx, variant };
       if (fp.kind === 1 || fp.kind === 3 || fp.kind === 5) {
-        return { text: { type: 'lockedPoolBlocker', target: ref }, tone: 'loss' };
+        return { text: { type: 'lockedKin', target: ref }, tone: 'loss' };
       }
       if (base === 'FORGEMARK_S') {
         return { text: { type: 'gained', via: 'forgemark', gained: [ref], replaced: 'S' }, tone: 'good' };
       }
       return { text: { type: 'lockedTarget', target: ref }, tone: 'good' };
     }
+    const blocked = fracBlockOf(to.fracId);
+    if (blocked >= 0) return { text: { type: 'lockedKin', target: blocked }, tone: 'loss' };
     if (to.fracId < 100 && (base === 'FORGEMARK_P' || base === 'FORGEMARK_S' || base === 'BLOODMARK')) {
       const via = base === 'BLOODMARK' ? 'bloodmark' : 'forgemark';
       const replaced: AffixSide = base === 'FORGEMARK_P' ? 'P' : 'S';
@@ -900,6 +903,8 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution): RouteMap 
     const weight = d.entries.reduce((a, e) => a + e.visits, 0);
     const st = graph.states[d.entries[0].state];
     const merged = new Map<string, RouteOutcome>();
+    /** Outcomes that read the same but lead to different places. */
+    const keysOfText = new Map<string, string[]>();
     const lows = new Map<string, LowCount[]>();
     const removed = new Map<string, Set<string | null>>();
     const desecrated = new Map<string, Set<boolean>>();
@@ -918,10 +923,12 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution): RouteMap 
           : nextSituationId === null
           ? 'restart'
           : 'next';
-        const key = `${JSON.stringify(text)}|${kind}|${nextSituationId}`;
+        const words = JSON.stringify(text);
+        const key = `${words}|${kind}|${nextSituationId}`;
         const prev = merged.get(key);
+        if (!prev) (keysOfText.get(words) ?? keysOfText.set(words, []).get(words)!).push(key);
         const total = (prev?.prob ?? 0) + prob;
-        lows.set(key, [...(lows.get(key) ?? []), lowJunk(graph.states[t], ctx)]);
+        (lows.get(key) ?? lows.set(key, []).get(key)!).push(lowJunk(graph.states[t], ctx));
         (desecrated.get(key) ?? desecrated.set(key, new Set()).get(key)!).add(hasDesecrated(graph.states[t]));
         (removed.get(key) ?? removed.set(key, new Set()).get(key)!).add(removedOwn(graph.states[s], graph.states[t], ctx));
         merged.set(key, {
@@ -940,9 +947,8 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution): RouteMap 
       }
     }
 
-    const sameText = (a: RouteOutcome, b: RouteOutcome) => JSON.stringify(a.text) === JSON.stringify(b.text);
     const outcomes = [...merged].map(([key, o]) => {
-      const sameWords = [...merged].filter(([, x]) => sameText(x, o)).map(([k]) => k);
+      const sameWords = keysOfText.get(JSON.stringify(o.text))!;
       const desecratedOf = (k: string) => [...desecrated.get(k)!].sort().join();
       const alike = sameWords.filter((k) => desecratedOf(k) === desecratedOf(key));
       const [kept, mixed] = [...desecrated.get(key)!];

@@ -70,6 +70,23 @@ export interface Pick {
 
 export const slotsOf = (pick?: Pick): number => pick?.count ?? 1;
 
+/** How many candidates a side can have beyond what fits on the item. */
+const EXTRA_CANDIDATES = 2;
+/** Candidates on both sides together. One more already takes about a minute to solve. */
+export const MAX_CANDIDATES = 8;
+
+/** The limits for picking targets, which may be more than fit: any of them will do then. */
+export const pickingProfile = (profile: ItemCategoryProfile): ItemCategoryProfile => {
+  const room = (slots: number) => (slots > 0 ? slots + EXTRA_CANDIDATES : 0);
+  return { ...profile, rareLimits: { P: room(profile.rareLimits.P), S: room(profile.rareLimits.S) } };
+};
+
+/** How many modifiers of a side the finished item should have. Absent sides take as many as fit. */
+export type Need = Readonly<Partial<Record<AffixSide, number>>>;
+
+export const neededOf = (need: Need, side: AffixSide, offered: number, profile: ItemCategoryProfile): number =>
+  Math.min(need[side] ?? Infinity, offered, profile.rareLimits[side]);
+
 export const usedSlots = (items: readonly { readonly pick?: Pick }[]): number =>
   items.reduce((sum, x) => sum + slotsOf(x.pick), 0);
 
@@ -378,6 +395,7 @@ export function matchesSearch(kind: AffixKind, query: string, locale: Locale): b
 export type Clash =
   | { readonly code: 'sideFull'; readonly side: AffixSide }
   | { readonly code: 'sameGroup'; readonly other: AffixKind }
+  | { readonly code: 'tooMany' }
   | { readonly code: 'oneAbyss' }
   | { readonly code: 'oneEssence' }
   | { readonly code: 'oneBloodmark' };
@@ -397,6 +415,7 @@ export function clashWith(
   const entries = chosen.map(asEntry);
   const used = entries.filter((c) => c.kind.side === kind.side).reduce((sum, c) => sum + slotsOf(c.pick), 0);
   if (used + slotsNeeded > profile.rareLimits[kind.side]) return { code: 'sideFull', side: kind.side };
+  if (usedSlots(entries) + slotsNeeded > MAX_CANDIDATES) return { code: 'tooMany' };
   const myGroups = effectiveGroups(kind, pick);
   const clash = entries.find((c) => {
     const cg = effectiveGroups(c.kind, c.pick);
@@ -550,14 +569,14 @@ export function carryPicks(
   to: readonly AffixKind[],
   profile: ItemCategoryProfile
 ) {
-  const room = { ...profile.rareLimits };
+  const room = { ...pickingProfile(profile).rareLimits };
   const kept: Pick[] = [];
   const dropped: AffixKind[] = [];
   for (const p of picks) {
     const kind = to.find((k) => k.key === p.key);
     if (kind?.pool) {
       const includeChaos = Boolean(p.includeChaos && kind.pool.extraGroup && kind.pool.extraTiers.length > 0);
-      const maxCount = Math.min(kind.pool.symGroups.length + (includeChaos ? 1 : 0), room[kind.side]);
+      const maxCount = Math.min(kind.pool.symGroups.length + (includeChaos ? 1 : 0), room[kind.side], profile.rareLimits[kind.side]);
       if (maxCount >= 1) {
         const count = Math.min(p.count ?? 1, maxCount);
         room[kind.side] -= count;

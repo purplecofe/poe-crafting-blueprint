@@ -126,7 +126,9 @@ export const FORGET_AFTER = 2;
 /** desSlot code: the starting item's ordinary target was put there by a desecration. */
 export const DES_PLAIN_TARGET = 35;
 /** craftedId code: the starting item's crafted modifier is not a target, and is still on it. */
-export const CRAFTED_JUNK = 7;
+export const CRAFTED_JUNK = 15;
+/** Targets a goal can have, set by the codes of `LevelCState`. */
+export const MAX_TARGETS = 10;
 
 export type MagicModClass =
   | { readonly kind: 'target' | 'blocker'; readonly targetIdx: number }
@@ -154,7 +156,10 @@ export interface ResolvedGoalContext {
   readonly maxS: number;
   readonly targets: readonly ResolvedTarget[];
   readonly pools: readonly ResolvedPoolTarget[];
-  readonly fullMask: number;
+  /** How many targets the finished item needs on each side. */
+  readonly need: Readonly<Record<AffixSide, number>>;
+  /** Per target: whether locked junk in its group leaves no way to finish. */
+  readonly lockEnds: readonly boolean[];
   /** Sides where the targets need every slot, so one piece of locked junk there ends the item. */
   readonly noRoomForLockedJunk: Readonly<Record<AffixSide, boolean>>;
   readonly whittleRefReq: number;
@@ -232,13 +237,18 @@ export interface ResolvedGoalContext {
   getBloodmarkDist(targetIdx: number, mask: number, occupied?: number): readonly RollOutcome[];
 }
 
-/** desSlot codes for abyss junk: 3..34 = (side P/S, jams -1..6, isLow false/true). */
+/** desSlot codes for abyss junk: 3..34 = (side P/S, jams -1..6, isLow false/true), 60..71 = the same for jams 7..9. */
 export function desJunkCode(side: AffixSide, jams: number, isLow: boolean): number {
+  if (jams >= 7) return 60 + (jams - 7) * 4 + (side === 'P' ? 0 : 2) + (isLow ? 1 : 0);
   const half = jams < 0 ? (side === 'P' ? 0 : 1) : (side === 'P' ? 2 : 9) + jams;
   return 3 + half * 2 + (isLow ? 1 : 0);
 }
 
 export function desJunkOf(desSlot: number): { side: AffixSide; jams: number; isLow: boolean } | null {
+  if (desSlot >= 60) {
+    const idx = desSlot - 60;
+    return { side: (idx & 2) === 0 ? 'P' : 'S', jams: 7 + (idx >> 2), isLow: (idx & 1) === 1 };
+  }
   if (desSlot < 3 || desSlot === DES_PLAIN_TARGET || desSlot >= 36) return null;
   const idx = desSlot - 3;
   const isLow = (idx & 1) === 1;
@@ -247,16 +257,28 @@ export function desJunkOf(desSlot: number): { side: AffixSide; jams: number; isL
   return half < 9 ? { side: 'P', jams: half - 2, isLow } : { side: 'S', jams: half - 9, isLow };
 }
 
-/** fracId code for locked junk that blocks a target or fills the abyss slot: the base is dead. */
+/** fracId code for locked junk that blocks a target the item cannot do without: the base is dead. */
 export const FRAC_DEAD = 102;
 
 /** fracId codes for locked plain junk: 100/101 = high-level on P/S, 103/104 = low-level on P/S. */
 export const fracJunkCode = (side: AffixSide, isLow: boolean) => (isLow ? 103 : 100) + (side === 'P' ? 0 : 1);
 
 export function fracJunkOf(fracId: number): { side: AffixSide; isLow: boolean } | null {
-  if (fracId < 100 || fracId === FRAC_DEAD) return null;
+  if (fracId < 100 || fracId === FRAC_DEAD || fracId >= 110) return null;
   return { side: fracId === 100 || fracId === 103 ? 'P' : 'S', isLow: fracId >= 103 };
 }
+
+/** fracId codes 110..119: locked junk that keeps target 0..9 out, when the other targets are enough. */
+export const fracBlockCode = (targetIdx: number) => 110 + targetIdx;
+
+/** The target that locked junk keeps out of an item that can still be finished, or -1. */
+export const fracBlockOf = (fracId: number) => (fracId >= 110 ? fracId - 110 : -1);
+
+/** Lock the junk in the group of a target, which `st.blk` already has. Which of two goes unsaid, so that counts as the end. */
+const lockBlocker = (st: LevelCState, idx: number, lockEnds: readonly boolean[]): LevelCState => ({
+  ...st,
+  fracId: lockEnds[idx] || ((st.blk2 ?? 0) & (1 << idx)) !== 0 ? FRAC_DEAD : fracBlockCode(idx),
+});
 
 /**
  * An item whose locked junk rules the goal out. Only a new base helps, so nothing but the lock matters any more, and
@@ -296,6 +318,17 @@ const shutOut = (st: LevelCState) => {
   const jams = desJunkOf(st.desSlot)?.jams ?? -1;
   return st.blk | (jams >= 0 ? 1 << jams : 0);
 };
+
+/** A Bloodvial's modifier, always locked, that landed in the group of a target the item does not have. */
+function lockVialBlocker(
+  st: LevelCState,
+  idx: number,
+  { lockEnds, blockerSide, blockerIsLow }: Pick<ResolvedGoalContext, 'lockEnds' | 'blockerSide' | 'blockerIsLow'>
+): LevelCState {
+  // Junk in `blk` is counted on the side its group usually blocks from; these are always suffixes.
+  if (blockerSide[idx] !== 'S') return { ...addJunk(st, 'S', false, 1), fracId: FRAC_DEAD };
+  return lockBlocker({ ...addJunk(st, 'S', blockerIsLow[idx], 1), blk: st.blk | (1 << idx) }, idx, lockEnds);
+}
 
 function lowLevelShare(list: readonly ResolvedMod[], cutoff: number): number {
   let low = 0;
@@ -384,8 +417,16 @@ export function resolveGoalContext(
   if (goal.targets.length === 0) {
     throw new AppError({ code: 'noTargets' });
   }
-  const pCount = goal.targets.reduce((s, t) => s + (t.side === 'P' ? (t.pool ? t.pool.count : 1) : 0), 0);
-  const sCount = goal.targets.reduce((s, t) => s + (t.side === 'S' ? (t.pool ? t.pool.count : 1) : 0), 0);
+  if (goal.targets.length > MAX_TARGETS) {
+    throw new AppError({ code: 'tooManyTargets', max: MAX_TARGETS, maxP, maxS });
+  }
+  const offered = (side: AffixSide) => goal.targets.reduce((s, t) => s + (t.side === side ? t.pool?.count ?? 1 : 0), 0);
+  const onOffer: Readonly<Record<AffixSide, number>> = { P: offered('P'), S: offered('S') };
+  const need: Readonly<Record<AffixSide, number>> = {
+    P: Math.min(goal.need?.P ?? onOffer.P, onOffer.P),
+    S: Math.min(goal.need?.S ?? onOffer.S, onOffer.S),
+  };
+  const { P: pCount, S: sCount } = need;
   if (pCount + sCount > maxTotal) {
     throw new AppError({ code: 'tooManyTargets', max: maxTotal, maxP, maxS });
   }
@@ -587,7 +628,16 @@ export function resolveGoalContext(
   });
 
   const nonDesTargets = targets.filter((t) => !t.isDesecrated && !t.isBloodmarked);
-  const whittleRefReq = Math.min(...(nonDesTargets.length > 0 ? nonDesTargets : targets).map((t) => t.minReq));
+  const refTargets = nonDesTargets.length > 0 ? nonDesTargets : targets;
+  /** Lowest level among the highest targets that are enough for a side. */
+  const refOf = (side: AffixSide) => {
+    const reqs = refTargets.flatMap((t) => (t.side === side ? Array<number>(t.pool?.count ?? 1).fill(t.minReq) : [])).sort((a, b) => b - a);
+    const others = targets.filter((t) => t.side === side && !refTargets.includes(t)).length;
+    return reqs[Math.min(need[side] - others, reqs.length) - 1] ?? Infinity;
+  };
+  // A candidate below this does not make Whittling useless for the others; it only rules the omen out while it is held.
+  const highest = Math.min(refOf('P'), refOf('S'));
+  const whittleRefReq = Number.isFinite(highest) ? highest : Math.min(...refTargets.map((t) => t.minReq));
   const trackLow = isCurrencyOn('omen_whittling') && isCurrencyOn('chaos') && whittleRefReq > 1;
   const trackCrafted = targets.some((t) => t.essence?.tier === 'perfect');
   const isLowLevel = (req: number) => trackLow && req < whittleRefReq;
@@ -623,9 +673,6 @@ export function resolveGoalContext(
     pools[i] = updated;
     targets[p.targetIdx] = { ...targets[p.targetIdx], pool: updated };
   }
-
-  let fullMask = 0;
-  for (const t of targets) if (!t.pool) fullMask |= 1 << t.idx;
 
   // Junk that shares a group with a target keeps that target from rolling.
   const sideMods = (side: AffixSide) => (side === 'P' ? pool.prefixes : pool.suffixes);
@@ -1520,10 +1567,16 @@ export function resolveGoalContext(
   const poolDeadFrac = (p: ResolvedPoolTarget) =>
     isFracDeadPoolBlocker(
       maxS,
-      sCount,
+      need.S,
+      onOffer.S - p.count,
       p.symMembers.length + (p.extraMember ? 1 : 0) + (p.extra2Member ? 1 : 0),
       p.count
     );
+
+  const lockEnds = targets.map(
+    (t) =>
+      need[blockerSide[t.idx]] > profile.rareLimits[blockerSide[t.idx]] - 1 || onOffer[t.side] - (t.pool?.count ?? 1) < need[t.side]
+  );
 
   let ownStart: ResolvedOwnStart | null = null;
   if (goal.magicStart) {
@@ -1583,6 +1636,7 @@ export function resolveGoalContext(
     ownStart = { state, mods: resolvedMods };
   }
 
+  const ctxForLocks = { lockEnds, blockerSide, blockerIsLow };
   const noRoomForLockedJunk = { P: pCount >= maxP, S: sCount >= maxS };
   let desPlainTarget = -1;
   let craftedBlocks = -1;
@@ -1680,7 +1734,8 @@ export function resolveGoalContext(
         if (isLocked) state = { ...state, fracId: cls.targetIdx };
         if (isCrafted && trackCrafted) state = { ...state, craftedId: cls.targetIdx };
       } else if (isLocked && mod.domain === 'bloodmarked' && targets.some((t) => sharesGroup(mod, t))) {
-        state = { ...addJunk(state, mod.side, isLow, 1), fracId: FRAC_DEAD };
+        const idx = targets.findIndex((t) => sharesGroup(mod, t));
+        state = lockVialBlocker(state, idx, ctxForLocks);
       } else if (cls.kind === 'blocker') {
         const bit = 1 << cls.targetIdx;
         const nextBlk2 = (state.blk & bit) !== 0 ? (state.blk2 ?? 0) | bit : (state.blk2 ?? 0);
@@ -1688,8 +1743,8 @@ export function resolveGoalContext(
           ...addJunk(state, mod.side, blockerIsLow[cls.targetIdx], 1),
           blk: state.blk | bit,
           ...(nextBlk2 ? { blk2: nextBlk2 } : {}),
-          fracId: isLocked ? FRAC_DEAD : state.fracId,
         };
+        if (isLocked) state = lockBlocker(state, cls.targetIdx, lockEnds);
         if (isCrafted && trackCrafted) {
           craftedBlocks = cls.targetIdx;
           state = { ...state, craftedId: CRAFTED_JUNK };
@@ -1739,7 +1794,7 @@ export function resolveGoalContext(
     if (!vialId) return [];
     const activeBits = mask | occupied;
     let hitW = 0;
-    let blockerW = 0;
+    const blockerW = new Map<number, number>();
     let lowW = 0;
     let highW = 0;
     for (const m of pool.bloodmarkedSuffixes) {
@@ -1749,19 +1804,22 @@ export function resolveGoalContext(
       }
       if (target.matchingIds.has(m.id)) {
         hitW += m.weight;
-      } else if (targets.some((u) => u.idx !== targetIdx && (mask & (1 << u.idx)) === 0 && sharesGroup(m, u))) {
-        blockerW += m.weight;
+        continue;
+      }
+      const jammed = targets.find((u) => u.idx !== targetIdx && (mask & (1 << u.idx)) === 0 && sharesGroup(m, u));
+      if (jammed) {
+        blockerW.set(jammed.idx, (blockerW.get(jammed.idx) ?? 0) + m.weight);
       } else if (isLowLevel(m.requiredLevel)) {
         lowW += m.weight;
       } else {
         highW += m.weight;
       }
     }
-    const tot = hitW + blockerW + lowW + highW;
+    const tot = hitW + [...blockerW.values()].reduce((a, w) => a + w, 0) + lowW + highW;
     if (tot <= 0) return [];
     const out: RollOutcome[] = [];
     if (hitW > 0) out.push({ kind: 'target', targetIdx, prob: hitW / tot });
-    if (blockerW > 0) out.push({ kind: 'blocker', prob: blockerW / tot });
+    for (const [idx, w] of blockerW) out.push({ kind: 'blocker', targetIdx: idx, prob: w / tot });
     if (lowW > 0) out.push({ kind: 'junk_low', prob: lowW / tot });
     if (highW > 0) out.push({ kind: 'junk_high', prob: highW / tot });
     return out;
@@ -1775,7 +1833,8 @@ export function resolveGoalContext(
     maxS,
     targets,
     pools,
-    fullMask,
+    need,
+    lockEnds,
     whittleRefReq,
     trackLow,
     noRoomForLockedJunk,
@@ -1826,17 +1885,19 @@ export function stateKeyC(st: LevelCState): string {
   return `${st.rarity}|${st.mask}|${st.lowP}|${st.highP}|${st.lowS}|${st.highS}|${st.blk}|${st.fracId}|${st.desSlot}|${st.craftedId}${own}${pb}${b2}`;
 }
 
+/** Whether the item has as many of the targets as the goal needs, on both sides. */
 export function isGoalStateC(
   st: LevelCState,
-  fullMask: number,
-  pools: readonly ResolvedPoolTarget[] = []
+  { targets, pools, need }: Pick<ResolvedGoalContext, 'targets' | 'pools' | 'need'>
 ): boolean {
-  if (st.rarity !== 2 || st.mask !== fullMask) return false;
+  if (st.rarity !== 2) return false;
+  const have = { P: 0, S: 0 };
+  for (const t of targets) if (!t.pool && (st.mask & (1 << t.idx)) !== 0) have[t.side]++;
   for (const p of pools) {
     const pc = getPoolCounts(st.poolBits, p.poolIdx);
-    if (pc.symHave + pc.extraHave + pc.extra2Have < p.count) return false;
+    have.S += Math.min(p.count, pc.symHave + pc.extraHave + pc.extra2Have);
   }
-  return true;
+  return have.P >= need.P && have.S >= need.S;
 }
 
 export function getStateCountsC(st: LevelCState, targets: readonly ResolvedTarget[]) {
@@ -1915,14 +1976,15 @@ export function enumerateActionsC(
   st: LevelCState,
   ctx: ResolvedGoalContext
 ): ActionTransitionList[] {
-  if (isGoalStateC(st, ctx.fullMask, ctx.pools)) return [];
+  if (isGoalStateC(st, ctx)) return [];
   const { targets, pools, goal, maxP, maxS, profile } = ctx;
   const maxTotal = maxP + maxS;
-  const requiredS = targets.reduce((sum, t) => sum + (t.side === 'S' ? (t.pool ? t.pool.count : 1) : 0), 0);
+  const offeredS = targets.reduce((sum, t) => sum + (t.side === 'S' ? t.pool?.count ?? 1 : 0), 0);
   const poolDeadFrac = (p: ResolvedPoolTarget) =>
     isFracDeadPoolBlocker(
       maxS,
-      requiredS,
+      ctx.need.S,
+      offeredS - p.count,
       p.symMembers.length + (p.extraMember ? 1 : 0) + (p.extra2Member ? 1 : 0),
       p.count
     );
@@ -2337,6 +2399,11 @@ export function enumerateActionsC(
         if ((base.blk & bit) === 0 || skipsSide(side)) continue;
         const isLow = ctx.blockerIsLow[t.idx];
         const hasTwo = ((base.blk2 ?? 0) & bit) !== 0;
+        if (fracBlockOf(base.fracId) === t.idx) {
+          // The first one is locked, so only the second can go.
+          if (hasTwo) buckets.push({ state: dropBlocker(base, t, false), count: 1, req: junkReq(isLow), min: lowest(isLow) });
+          continue;
+        }
         if (hasTwo && base.craftedId === CRAFTED_JUNK && ctx.craftedBlocks === t.idx) {
           buckets.push({ state: dropBlocker(base, t, true), count: 1, req: junkReq(isLow), min: lowest(isLow) });
           buckets.push({ state: dropBlocker(base, t, false), count: 1, req: junkReq(isLow), min: lowest(isLow) });
@@ -2402,11 +2469,19 @@ export function enumerateActionsC(
 
     if (buckets.length === 0) return [];
     if (filter === 'WHITTLING') {
+      const beside = (t: ResolvedTarget) => !t.isDesecrated && !t.isBloodmarked && t.minReq < ctx.whittleRefReq && base.fracId !== t.idx;
+      const held = (t: ResolvedTarget) => {
+        if (!t.pool) return (base.mask & (1 << t.idx)) !== 0;
+        const pc = getPoolCounts(base.poolBits, t.pool.poolIdx);
+        return pc.symHave + pc.extraHave + pc.extra2Have > 0;
+      };
       const least = Math.min(...buckets.map((b) => b.exact ?? Infinity));
       if (least < Infinity && buckets.every((b) => b.exact !== undefined || b.min > least)) {
         const sure = buckets.filter((b) => b.exact === least);
         return sure.map((b) => ({ state: b.state, prob: 1 / sure.length }));
       }
+      // Such a target may be higher or lower than the low junk.
+      if (targets.some((t) => beside(t) && held(t))) return [];
       const minR = Math.min(...buckets.map((b) => b.req));
       // Which of several high-level modifiers is lowest is not tracked, so only plan around sure removals.
       if (minR >= ctx.whittleRefReq) return [];
@@ -2519,7 +2594,8 @@ export function enumerateActionsC(
             return { state: { ...r.state, fracId: 31 - Math.clz32(gained) }, prob: r.prob };
           }
           if (r.state.blk !== sac.state.blk || (r.state.blk2 ?? 0) !== (sac.state.blk2 ?? 0)) {
-            return { state: { ...r.state, fracId: FRAC_DEAD }, prob: r.prob };
+            const jammed = (r.state.blk & ~sac.state.blk) | ((r.state.blk2 ?? 0) & ~(sac.state.blk2 ?? 0));
+            return { state: lockBlocker(r.state, 31 - Math.clz32(jammed), ctx.lockEnds), prob: r.prob };
           }
           if (side === 'S' && r.state.poolBits !== sac.state.poolBits) {
             for (const p of pools) {
@@ -2564,7 +2640,7 @@ export function enumerateActionsC(
           return { state: { ...sac.state, mask: sac.state.mask | (1 << t.idx), fracId: t.idx }, prob: o.prob };
         }
         if (o.kind === 'blocker') {
-          return { state: { ...addJunk(sac.state, 'S', ctx.trackLow && BLOODMARK_MIN_ILVL < ctx.whittleRefReq, 1), fracId: FRAC_DEAD }, prob: o.prob };
+          return { state: lockVialBlocker(sac.state, o.targetIdx!, ctx), prob: o.prob };
         }
         const isLow = o.kind === 'junk_low';
         return { state: { ...addJunk(sac.state, 'S', isLow, 1), fracId: fracJunkCode('S', isLow) }, prob: o.prob };
@@ -2717,10 +2793,11 @@ export function enumerateActionsC(
         Math.max(0, pc.extra2Have - extra2Des);
       poolBlkSum += pc.symBlk + pc.extraBlk + pc.extra2Blk;
     }
-    const { plain, removableAbyss } = splitJunk(st);
+    const { plain } = splitJunk(st);
     const plainSum = plain.lowP + plain.highP + plain.lowS + plain.highS;
-    const dead = c.otherP + c.otherS - (removableAbyss ? 1 : 0) - plainSum - poolBlkSum;
-    const fracturable = fracturableTargets + plainSum + poolBlkSum + dead;
+    const blockersOf = (i: number) => ((st.blk >> i) & 1) + (((st.blk2 ?? 0) >> i) & 1);
+    const blockers = targets.reduce((sum, t) => sum + blockersOf(t.idx), 0);
+    const fracturable = fracturableTargets + plainSum + poolBlkSum + blockers;
     if (fracturable >= 4) {
       const fracOut: RawOutcome[] = [];
       for (let i = 0; i < targets.length; i++) {
@@ -2759,8 +2836,9 @@ export function enumerateActionsC(
           }
         }
       }
-      if (dead > 0) {
-        fracOut.push({ state: { ...st, fracId: FRAC_DEAD }, prob: dead / fracturable });
+      for (const t of targets) {
+        const count = blockersOf(t.idx);
+        if (count > 0) fracOut.push({ state: lockBlocker(st, t.idx, ctx.lockEnds), prob: count / fracturable });
       }
       pushAction('FRACTURE', fracOut);
     }

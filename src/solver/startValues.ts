@@ -44,13 +44,14 @@ interface Candidate extends Omit<StartValue, 'value'> {
 
 /** Every start worth listing that the graph knows, from the easiest to find. */
 function candidatesOf({ ctx, keyToId }: MdpGraph): Candidate[] {
-  const { targets, profile } = ctx;
+  const { targets, profile, need } = ctx;
   // Nothing else can be on an ordinary item that someone sells before it is crafted.
   const usable = targets.filter((t) => !t.isDesecrated && !t.isBloodmarked && t.matchingMods.some((m) => m.weight > 0));
   const out: Candidate[] = [];
   const add = (rarity: 1 | 2, list: readonly ResolvedTarget[]) => {
     const limits = rarity === 1 ? profile.magicLimits : profile.rareLimits;
-    if ((['P', 'S'] as const).some((side) => list.filter((t) => t.side === side).length > limits[side])) return;
+    // More of a side than the finished item needs is nothing to pay for.
+    if ((['P', 'S'] as const).some((side) => list.filter((t) => t.side === side).length > Math.min(limits[side], need[side]))) return;
     const state = list.reduce<LevelCState>(
       (st, t) =>
         t.pool ? { ...st, poolBits: setPoolCounts(st.poolBits, t.pool.poolIdx, { ...EMPTY_POOL, symHave: 1 }) } : { ...st, mask: st.mask | (1 << t.idx) },
@@ -61,8 +62,8 @@ function candidatesOf({ ctx, keyToId }: MdpGraph): Candidate[] {
     const modIds = list.map((t) => weakestOf(t.pool ? t.pool.symMembers[0].matchingMods : t.matchingMods));
     out.push({ id, rarity, targets: list.map((t) => t.idx), modIds });
   };
-  // With every target on it there would be nothing left to make.
-  const needed = targets.reduce((sum, t) => sum + (t.pool?.count ?? 1), 0);
+  // With every target it needs there would be nothing left to make.
+  const needed = need.P + need.S;
   if (canStartFromMagic(profile)) {
     if (needed > 1) usable.forEach((a) => add(1, [a]));
     if (needed > 2) usable.forEach((a, i) => usable.slice(i + 1).forEach((b) => add(1, [a, b])));

@@ -81,7 +81,7 @@ function outcome(o: OutcomeText, name: TargetName): string {
     freed ? `, replacing the modifier blocking ${names(freed)}` : side ? `, replacing a junk ${SIDE[side]}` : '';
   switch (o.type) {
     case 'lockedBlocker': return 'Locked a modifier that keeps a target out';
-    case 'lockedPoolBlocker': return `Locked a related modifier blocking ${names([o.target])}`;
+    case 'lockedKin': return `Locked a related modifier blocking ${names([o.target])}`;
     case 'lockedTarget': return `Locked ${names([o.target])}`;
     case 'lockedJunk': return `Locked a junk ${SIDE[o.side]}`;
     case 'gainedAndLost': return `Hit ${names(o.gained)}, but lost ${names(o.lost)}`;
@@ -299,6 +299,12 @@ export const en: Messages = {
   atLeast: (affix) => `At least ${affix}`,
   oneModifier: (lines) => `One modifier, shown on ${lines} lines in game`,
   poolCount: 'Count',
+  anyOf: (need, offered) => `any ${need} of ${offered}`,
+  needCount: (side) => `${side === 'P' ? 'Prefixes' : 'Suffixes'} the item needs`,
+  needAll: 'All of these',
+  needAllFull: (max) => `All of these. Pick more, and any ${max} of them will do`,
+  needAny: (need, offered) => `Done with any ${need} of these ${offered}`,
+  anyOfThese: (side, n) => `Any ${count(n, SIDE[side])} of:`,
   poolIncludeChaos: 'Include Chaos',
   poolProgress: (have, need) => `${have} / ${need} on item`,
   poolNeedMore: (n) => `${n} more`,
@@ -318,6 +324,7 @@ export const en: Messages = {
   poolAttrName: 'Attribute',
   sideFull: (side) => `No open ${SIDE[side]}`,
   sameGroup: (other) => `Cannot be combined with ${other}`,
+  tooMany: (max) => `At most ${max} picks in total`,
   oneAbyss: 'Only one desecrated modifier per item',
   oneEssence: 'Only one Perfect Essence modifier per item',
   oneBloodmark: 'Only one Bloodmark modifier per item',
@@ -595,6 +602,11 @@ export const en: Messages = {
         views: faq(
           'What is the difference between "By method" and "Step by step"?',
           '"By method" groups the route by the currency used, with every group next to the item, which helps to look up what to do in a given situation. "Step by step" draws a single path from the first step to the finished item. It starts as the likeliest way to finish, and picking another outcome makes it continue from there.'
+        ),
+        candidates: faq(
+          'Can I pick more modifiers and take whichever I get?',
+          'Yes. With two or more picks on a side, choose how many of them the item needs, and any that many will do. You can pick two more than fit on a side, and 8 in total.',
+          'More picks are easier to hit and usually make the route much cheaper, but solving takes longer, sometimes about a minute. You cannot mark one of them as required.'
         ),
         move: faq('How do I move around?', 'Drag to move and scroll to zoom. "Fit all" shows the whole map. On phones the route is a normal list, so just scroll down.'),
       },
