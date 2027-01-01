@@ -52,6 +52,7 @@ const LABELS = {
   SelectPlan: "you change the plan",
   SwitchMode: "you change what to aim for, or a price",
   PricesLand: "new prices arrive by themselves",
+  ApplyHeldPrices: "the prices that waited are used",
   WorkerSolved: "worker returns a route",
   WorkerDraft: "worker returns a quick first route",
   WorkerBetter: "worker returns a better route",

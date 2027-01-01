@@ -26,7 +26,8 @@ VARIABLES
   \* What the player chose, and the prices
   plan,         \* "none": nothing to solve (!base, no chosen, nothingToMake, rareGap, or cost mode without prices)
   mode,         \* "steps" or "cost" (thrifty, balanced and fast are alike here)
-  prices,       \* cached snapshot: "stale" | "loading" (the automatic fetch is under way) | "fresh"
+  prices,       \* cached snapshot: "stale" | "loading" (the automatic fetch is under way) |
+                \*   "held" (in heldPrices; priceSnapshot is still the old one) | "fresh"
   effectSynced, \* whether React's effects have run for the values above
   \* What is on screen
   solveStatus,  \* solve.status: "idle" | "busy" | "done" | "error"
@@ -75,7 +76,7 @@ vars == <<inputs, screen, following, view, timers, worker, interrupted, crashed>
 TypeOK ==
   /\ plan \in OptPlans
   /\ mode \in {"steps", "cost"}
-  /\ prices \in {"stale", "loading", "fresh"}
+  /\ prices \in {"stale", "loading", "held", "fresh"}
   /\ {effectSynced, improving, live, idleRef, idleTimer, draftShown, interrupted, crashed} \subseteq BOOLEAN
   /\ solveStatus \in {"idle", "busy", "done", "error"}
   /\ {solved, better, starts, betterStarts, follow} \subseteq AllRoutes \cup {NoRoute}
@@ -136,15 +137,27 @@ ClearPlan == plan # "none" /\ plan' = "none" /\ UNCHANGED mode /\ PlayerChanges
 \* selectPlanMode. Editing the base price or asking for new prices takes the same path: a new goal on the same graph.
 SwitchMode == mode' \in {"steps", "cost"} \ {mode} /\ UNCHANGED plan /\ PlayerChanges
 
-\* The automatic fetch of refreshPrices succeeds: setPriceSnapshot, a dependency of the solve effect in every mode.
-\* The effect then leaves the route the player is in (leaveRoute). `interrupted` notes that here, and only for a route
-\* that is not .stale: leaving that one is the player's own doing.
-PricesLand ==
-  /\ ~crashed
-  /\ prices = "loading"
+\* New prices by themselves. The solve effect then leaves the route the player is in. `interrupted` notes that here, and
+\* only for a route that is not .stale: leaving that one is the player's own doing.
+UsePrices ==
   /\ prices' = "fresh"
   /\ effectSynced' = FALSE
   /\ interrupted' = (interrupted \/ (follow # NoRoute /\ effectSynced /\ solveStatus = "done"))
+
+\* The automatic fetch of refreshPrices succeeds: setPriceSnapshot, a dependency of the solve effect in every mode.
+\* While the player is in a route (following.current), they only go to heldPrices.
+PricesLand ==
+  /\ ~crashed
+  /\ prices = "loading"
+  /\ IF follow = NoRoute THEN UsePrices ELSE prices' = "held" /\ UNCHANGED <<effectSynced, interrupted>>
+  /\ UNCHANGED <<plan, mode, screen, following, view, timers, worker, crashed>>
+
+\* The effect on heldPrices, once the player is in no route.
+ApplyHeldPrices ==
+  /\ ~crashed
+  /\ prices = "held"
+  /\ follow = NoRoute
+  /\ UsePrices
   /\ UNCHANGED <<plan, mode, screen, following, view, timers, worker, crashed>>
 
 \* --- The solve effect and its debounce timer ---
@@ -189,7 +202,7 @@ FireDebounceTimer ==
   /\ UNCHANGED <<inputs, screen, following, view, interrupted, crashed>>
 
 \* --- Messages from the worker ---
-\* onmessage returns at once unless `live`, then clears the deadline for a message of any type.
+\* onmessage returns at once unless `live`. Only SOLVED, DRAFT_KEPT and ERROR clear the deadline.
 
 \* SOLVED without `improving` as the first answer. It replaces a .stale route even while the player follows that one.
 WorkerSolved ==
@@ -249,13 +262,12 @@ WorkerKeepsDraft ==
 \* The page's half of STARTS: updateLatest puts them on the better route if there is one.
 HearStarts ==
   /\ IF live
-       THEN /\ deadline' = "none"
-            /\ IF better # NoRoute
-                 THEN betterStarts' = Route(workerFor, lastKind) /\ UNCHANGED starts
-                 ELSE starts' = Route(workerFor, lastKind) /\ UNCHANGED betterStarts
-       ELSE UNCHANGED <<deadline, starts, betterStarts>>
+       THEN IF better # NoRoute
+              THEN betterStarts' = Route(workerFor, lastKind) /\ UNCHANGED starts
+              ELSE starts' = Route(workerFor, lastKind) /\ UNCHANGED betterStarts
+       ELSE UNCHANGED <<starts, betterStarts>>
   /\ UNCHANGED <<inputs, solveStatus, solved, improving, better, errorFor, draftShown, following, view,
-                 debounce, live, idleRef, idleTimer, interrupted, crashed>>
+                 timers, interrupted, crashed>>
 
 \* Cost mode: show posts STARTS right after each SOLVED, so also while it goes on to improve the draft.
 WorkerDraftStarts ==
@@ -286,11 +298,10 @@ WorkerRefined ==
   /\ ~crashed
   /\ phase = "refine"
   /\ live
-  /\ deadline' = "none"
   /\ idleRef' = TRUE
   /\ idleTimer' = TRUE
   /\ phase' = IF workerFor[2] = "steps" THEN "lateStarts" ELSE "idle"
-  /\ UNCHANGED <<inputs, screen, following, view, debounce, live, workerFor, lastKind, queued, interrupted, crashed>>
+  /\ UNCHANGED <<inputs, screen, following, view, debounce, live, deadline, workerFor, lastKind, queued, interrupted, crashed>>
 
 \* fail: stopWorker, leaveRoute, setSolved(null) and the error. draftShown stays, so that failing after a draft shows.
 Fail(goal) ==
@@ -399,7 +410,7 @@ RemountPlanner ==
   /\ ~crashed
   /\ plan' \in OptPlans
   /\ mode' \in {"steps", "cost"}
-  /\ prices' = IF prices = "fresh" THEN "fresh" ELSE "stale"
+  /\ prices' = IF prices \in {"held", "fresh"} THEN "fresh" ELSE "stale"
   /\ effectSynced' = FALSE
   /\ solveStatus' = "idle"
   /\ errorFor' = NoGoal
@@ -421,6 +432,7 @@ Next ==
   \/ ClearPlan
   \/ SwitchMode
   \/ PricesLand
+  \/ ApplyHeldPrices
   \/ RunSolveEffect
   \/ FireDebounceTimer
   \/ WorkerSolved
