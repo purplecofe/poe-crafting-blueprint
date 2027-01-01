@@ -95,7 +95,7 @@ function missAccumulator() {
   };
 }
 
-export interface ResolvedMagicStart {
+export interface ResolvedOwnStart {
   readonly state: LevelCState;
   readonly mods: readonly ResolvedMod[];
 }
@@ -166,16 +166,16 @@ export interface ResolvedGoalContext {
   readonly blockerSide: readonly AffixSide[];
   /** Per target: whether junk blocking it counts as low-level for Omen of Whittling. */
   readonly blockerIsLow: readonly boolean[];
-  readonly magicStart: ResolvedMagicStart | null;
-  readonly rareStart: ResolvedMagicStart | null;
-  /** Plain junk of `rareStart`, which `LevelCState.known` refers to. */
+  /** The player's own Magic or Rare item, from `goal.magicStart` or `goal.rareStart`. Null for a fresh base. */
+  readonly ownStart: ResolvedOwnStart | null;
+  /** Plain junk of a Rare `ownStart`, which `LevelCState.known` refers to. */
   readonly known: readonly KnownJunk[];
   readonly forgetAfter: number;
   /** Target that `DES_PLAIN_TARGET` stands for, or -1. */
   readonly desPlainTarget: number;
   /** Target that the starting item's crafted modifier keeps out, or -1. */
   readonly craftedBlocks: number;
-  /** Whether a new base (white or fresh Magic) can be worked on. Without that, an item that goes wrong cannot be replaced. */
+  /** Whether an item that goes wrong can be replaced by another one like the start: a fresh base, or the same item again. */
   readonly canRestart: boolean;
   /** What one random modifier can add to a Rare item, by state key, orb minimum level and thinned side. Many removals lead to the same item. */
   readonly rareRolls: Map<string, readonly RawOutcome[]>;
@@ -1525,7 +1525,7 @@ export function resolveGoalContext(
       p.count
     );
 
-  let magicStart: ResolvedMagicStart | null = null;
+  let ownStart: ResolvedOwnStart | null = null;
   if (goal.magicStart) {
     const requestedIds = goal.magicStart.modIds;
     if (!canStartFromMagic(profile) || requestedIds.length === 0) {
@@ -1580,11 +1580,10 @@ export function resolveGoalContext(
         state = addJunk(state, mod.side, cls.kind === 'low', 1);
       }
     }
-    magicStart = { state, mods: resolvedMods };
+    ownStart = { state, mods: resolvedMods };
   }
 
   const noRoomForLockedJunk = { P: pCount >= maxP, S: sCount >= maxS };
-  let rareStart: ResolvedMagicStart | null = null;
   let desPlainTarget = -1;
   let craftedBlocks = -1;
   if (goal.rareStart) {
@@ -1711,13 +1710,15 @@ export function resolveGoalContext(
       const all = rememberKnown((1 << junk.length) - 1, kfrac, junk, forgetAfter);
       state = { ...state, known: all, kfrac };
     }
-    rareStart = { state: mergeDeadItem(state, { noRoomForLockedJunk }), mods };
+    ownStart = { state: mergeDeadItem(state, { noRoomForLockedJunk }), mods };
   }
-  // A Rare-only base has no fresh one to go back to, and nothing brings back a modifier it can only hold.
-  const replaceable = !goal.rareStart || !(isRareOnlyBase(pool.base.id) || goal.targets.some((t) => t.isHeldOnly));
-  const canRestart = replaceable && (profile.minRarity === 1 || isCurrencyOn('transmute'));
-  if (!canRestart && rareStart && goal.rareStart) {
-    const lockedMod = rareStart.mods.find(
+  // Another item like the player's own can be had, except on a Rare-only base or with a kept modifier that nothing adds.
+  const canRestart = ownStart
+    ? !goal.rareStart || !(isRareOnlyBase(pool.base.id) || goal.targets.some((t) => t.isHeldOnly))
+    : profile.minRarity === 1 || isCurrencyOn('transmute');
+  // Every item on the route has the same lock, so which pool member it is never changes.
+  if (ownStart && goal.rareStart) {
+    const lockedMod = ownStart.mods.find(
       (m) => m.domain === 'bloodmarked' || m.id === goal.rareStart?.fractured
     );
     if (lockedMod && lockedMod.domain !== 'desecrated' && lockedMod.id !== goal.rareStart.desecrated) {
@@ -1782,8 +1783,7 @@ export function resolveGoalContext(
     canRestart,
     blockerSide,
     blockerIsLow,
-    magicStart,
-    rareStart,
+    ownStart,
     known,
     forgetAfter,
     desPlainTarget,
@@ -1813,6 +1813,7 @@ const rareStartMods = (pool: ResolvedWeaponPool): readonly ResolvedMod[] => [
   ...pool.heldOnlyMods,
 ];
 
+/** A fresh base: white, or for a class without one, a Magic one that is yet to be picked up. */
 export function startStateC(): LevelCState {
   return { rarity: 0, mask: 0, lowP: 0, highP: 0, lowS: 0, highS: 0, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 };
 }
@@ -2440,7 +2441,7 @@ export function enumerateActionsC(
   const c = getStateCountsC(st, targets);
   const full: Readonly<Record<AffixSide, boolean>> = { P: c.p >= maxP, S: c.s >= maxS };
   if (ctx.canRestart) {
-    const restartState = startStateC();
+    const restartState = ctx.ownStart?.state ?? startStateC();
     actions.push({
       action: 'RESTART',
       isRestart: true,
@@ -2573,8 +2574,8 @@ export function enumerateActionsC(
   };
 
   if (st.rarity === 1) {
-    // An empty Magic item is worth no more than a new base, so only plan around ones that hold something.
-    if ((c.total > 0 || !ctx.canRestart) && on('augment')) pushTieredAction('AUGMENT', (minLvl) => addAnyModOutcomes(st, 1, minLvl));
+    // An empty Magic item is worth no more than a new base, but it can be worth more than the player's own item.
+    if ((c.total > 0 || ctx.ownStart) && on('augment')) pushTieredAction('AUGMENT', (minLvl) => addAnyModOutcomes(st, 1, minLvl));
     if (on('regal')) pushTieredAction('REGAL', (minLvl) => addAnyModOutcomes(st, 2, minLvl));
     if (profile.allowEssences && st.craftedId === -1) {
       for (const t of targets) {

@@ -313,7 +313,7 @@ export function extractPolicyGraph(
 
   const describe = (action: string) => describeAction(action, targetLabels, targetEssenceNames, ctx.profile.abyssBone);
 
-  let curId = graph.startId;
+  let curId = 0;
   const MAX_STEPS = 16;
 
   let restartNodeAdded = false;
@@ -329,7 +329,7 @@ export function extractPolicyGraph(
     const act = describe('RESTART');
     nodes.push({
       id: 'node_restart',
-      stateId: graph.startId,
+      stateId: 0,
       stateKey: 'S',
       stepIndex: null,
       kind: 'restart',
@@ -645,7 +645,7 @@ export function extractPolicyGraph(
     buildMs: graph.buildMs,
     solveMs: sol.solveMs,
     restartPenalty: sol.restartPenalty,
-    expectedSteps: sol.stepV[graph.startId],
+    expectedSteps: sol.stepV[0],
     expectedRestarts: sol.expectedRestarts,
     heuristicExpectedSteps: heuristicSteps,
     nanCount: sol.nanCount,

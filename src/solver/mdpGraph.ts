@@ -17,8 +17,7 @@ export interface CompiledAction {
 
 export interface MdpGraph {
   readonly ctx: ResolvedGoalContext;
-  /** 0 for a white base, and for a player's own item that cannot be replaced by one. */
-  readonly startId: number;
+  /** State 0 is the start, which every restart returns to: the player's own item, or else a fresh base. */
   readonly numStates: number;
   readonly numTransitions: number;
   readonly probErrorCount: number;
@@ -96,11 +95,8 @@ export function buildMdpGraph(
     return id;
   };
 
-  // State 0 is the white base that every restart returns to, or the player's own item when there are no restarts.
-  const own = ctx.rareStart ?? ctx.magicStart;
-  const root = own && !ctx.canRestart ? own.state : startStateC();
+  const root = ctx.ownStart?.state ?? startStateC();
   intern(root, stateKeyC(root));
-  const startId = own ? intern(own.state, stateKeyC(own.state)) : 0;
 
   const actionsByState: CompiledAction[][] = [];
   let numTransitions = 0;
@@ -125,6 +121,8 @@ export function buildMdpGraph(
     const rawActions = enumerateActionsC(st, ctx);
     const compiled: CompiledAction[] = [];
     for (const act of rawActions) {
+      // Swapping the untouched start for another one like it gets nowhere.
+      if (id === 0 && act.isRestart) continue;
       let pSum = 0;
       const targets = new Int32Array(act.transitions.length);
       const probs = new Float64Array(act.transitions.length);
@@ -141,13 +139,12 @@ export function buildMdpGraph(
     actionsByState.push(compiled);
   }
 
-  if (own && !ctx.canRestart) {
+  if (ctx.ownStart && !ctx.canRestart) {
     const { kept, actions } = withoutDeadEnds(actionsByState, isGoalArr);
     const keys = kept.map((s) => stateKeys[s]);
     ctx.rareRolls.clear();
     return {
       ctx,
-      startId,
       numStates: kept.length,
       numTransitions: actions.flat().reduce((sum, a) => sum + a.targets.length, 0),
       probErrorCount,
@@ -163,7 +160,6 @@ export function buildMdpGraph(
   ctx.rareRolls.clear();
   return {
     ctx,
-    startId,
     numStates: states.length,
     numTransitions,
     probErrorCount,

@@ -197,7 +197,7 @@ describe('routes from a Rare item', () => {
       await new Promise((resolve) => setTimeout(resolve, 150));
       const { ctx, graph, sol } = solveGoal(goal);
       expect(sol.converged).toBe(true);
-      const E = sol.stepV[graph.startId];
+      const E = sol.stepV[0];
       const mc = runConcreteMonteCarlo(ctx, graph, sol.policyNames, E, { trials: 50_000, seed: 20261225 });
       expect(mc.missingPolicyHits).toBe(0);
       expect(mc.timeoutCount).toBe(0);
@@ -217,16 +217,10 @@ describe('routes from a Rare item', () => {
         const after = s.outcomes.reduce((sum, o) => sum + o.prob * o.remaining, 0);
         expect((after + 1) / s.remaining).toBeCloseTo(1, 2);
       }
-      expect(map.magic).toBeNull();
-      expect(map.rare!.keepSteps).toBeGreaterThanOrEqual(map.expectedSteps - 1e-6);
-      if (isRareOnlyBase(goal.baseId)) {
-        expect(ctx.canRestart).toBe(false);
-        expect(map.rare).toMatchObject({ freshSteps: Infinity, discardFirst: false });
-        expect(map.bases).toBe(0);
-        expect(map.steps.some((s) => s.id === 'NEW_BASE_TRANSMUTE' || s.id === 'NEW_MAGIC_BASE')).toBe(false);
-      } else {
-        expect(map.expectedSteps).toBeLessThanOrEqual(map.rare!.freshSteps + 1e-6);
-      }
+      expect(map.ownRarity).toBe(2);
+      expect(ctx.canRestart).toBe(!isRareOnlyBase(goal.baseId) && !goal.targets.some((x) => x.isHeldOnly));
+      if (!ctx.canRestart) expect(map.bases).toBe(0);
+      expect(graph.states.every((st) => st.rarity === 2)).toBe(true);
     });
   }
 
@@ -238,14 +232,6 @@ describe('routes from a Rare item', () => {
     });
     const graph = buildMdpGraph(ctx);
     expect(graph.isGoal.some((g) => g === 1)).toBe(false);
-  });
-
-  it('says to throw away an item with nothing worth keeping, and what keeping it would cost', () => {
-    const { goal } = RARE_GOALS.find((x) => x.name === 'locked junk')!;
-    const { graph, sol } = solveGoal({ ...goal, rareStart: { modIds: goal.rareStart!.modIds.slice(1), fractured: goal.rareStart!.modIds[1] } });
-    const { rare } = extractRouteMap(graph, sol);
-    expect(rare!.keepSteps).toBeGreaterThan(rare!.freshSteps);
-    expect(rare!.discardFirst).toBe(true);
   });
 
   it('shows the junk the item came with by name', () => {

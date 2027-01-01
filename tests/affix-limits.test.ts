@@ -149,10 +149,10 @@ describe('Affix limits in the rules', () => {
       if (distinctPrefixes.every((x) => !x.groups.some((g) => p.groups.includes(g)))) distinctPrefixes.push(p);
       if (distinctPrefixes.length === 3) break;
     }
-    expect(ctxFor('Iron Ring', life, { modIds: [distinctPrefixes[0].id, suffixes[0].id] }).magicStart).not.toBeNull();
-    expect(ctxFor('Dusk Ring', life, { modIds: [distinctPrefixes[0].id, distinctPrefixes[1].id] }).magicStart).not.toBeNull();
-    expect(ctxFor('Penumbra Ring', life, { modIds: distinctPrefixes.map((p) => p.id) }).magicStart).not.toBeNull();
-    expect(ctxFor('Twisted Amulet', life, { modIds: [suffixes[0].id] }).magicStart).not.toBeNull();
+    expect(ctxFor('Iron Ring', life, { modIds: [distinctPrefixes[0].id, suffixes[0].id] }).ownStart).not.toBeNull();
+    expect(ctxFor('Dusk Ring', life, { modIds: [distinctPrefixes[0].id, distinctPrefixes[1].id] }).ownStart).not.toBeNull();
+    expect(ctxFor('Penumbra Ring', life, { modIds: distinctPrefixes.map((p) => p.id) }).ownStart).not.toBeNull();
+    expect(ctxFor('Twisted Amulet', life, { modIds: [suffixes[0].id] }).ownStart).not.toBeNull();
     expect(() => ctxFor('Dusk Ring', life, { modIds: [distinctPrefixes[0].id, suffixes[0].id] })).toThrow(
       new AppError({ code: 'magicModNotInPool', side: 'S', baseName: 'Dusk Ring', ilvl: 82 })
     );

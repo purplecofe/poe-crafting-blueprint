@@ -10,7 +10,8 @@ import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
 import { describeAction, findEssenceForMods } from '../src/rules/mechanicsRegistry';
 import { enumerateActionsC, getStateCountsC, resolveGoalContext, startStateC } from '../src/rules/transitionEngine';
 import { buildMdpGraph } from '../src/solver/mdpGraph';
-import { routeOf, solvePolicy } from '../src/solver/solveRoute';
+import { extractRouteMap } from '../src/solver/routeMap';
+import { solvePolicy } from '../src/solver/solveRoute';
 import { availablePoolSlots, canKeep, clashEntriesFor, clashWith, kindsFor, toTarget } from '../src/ui/affixes';
 
 describe('Layer A: RePoE weapon dataset & pluggable weight overlay', () => {
@@ -610,7 +611,7 @@ describe('Layer B: Declarative action transition engine invariants', () => {
       });
 
     const ctx1T = makeCtx('LocalIncreasedPhysicalDamagePercent7');
-    expect(ctx1T.magicStart!.state).toEqual({
+    expect(ctx1T.ownStart!.state).toEqual({
       rarity: 1,
       mask: 1 << 0,
       lowP: 0,
@@ -624,8 +625,8 @@ describe('Layer B: Declarative action transition engine invariants', () => {
     });
 
     const ctx2T = makeCtx('LocalIncreasedPhysicalDamagePercent7', 'GlobalProjectileSkillGemLevelWeapon5');
-    expect(ctx2T.magicStart).not.toBeNull();
-    expect(ctx2T.magicStart!.state).toEqual({
+    expect(ctx2T.ownStart).not.toBeNull();
+    expect(ctx2T.ownStart!.state).toEqual({
       rarity: 1,
       mask: (1 << 0) | (1 << 3),
       lowP: 0,
@@ -640,7 +641,7 @@ describe('Layer B: Declarative action transition engine invariants', () => {
 
     const ctxBlkLow = makeCtx('LocalIncreasedPhysicalDamagePercent6', 'LocalIncreasedCriticalStrikeChance1');
     expect(ctxBlkLow.blockerIsLow[0]).toBe(false);
-    expect(ctxBlkLow.magicStart!.state).toEqual({
+    expect(ctxBlkLow.ownStart!.state).toEqual({
       rarity: 1,
       mask: 0,
       lowP: 0,
@@ -653,12 +654,12 @@ describe('Layer B: Declarative action transition engine invariants', () => {
       craftedId: -1,
     });
 
-    const restart = enumerateActionsC(ctxBlkLow.magicStart!.state, ctxBlkLow).find((a) => a.action === 'RESTART');
+    const restart = enumerateActionsC(ctxBlkLow.ownStart!.state, ctxBlkLow).find((a) => a.action === 'RESTART');
     expect(restart?.transitions).toHaveLength(1);
-    expect(restart?.transitions[0].state).toEqual(startStateC());
+    expect(restart?.transitions[0].state).toEqual(ctxBlkLow.ownStart!.state);
 
     const ctxHighJunk = makeCtx('LocalIncreasedPhysicalDamagePercent7', 'AdditionalArrowChance4');
-    expect(ctxHighJunk.magicStart!.state).toEqual({
+    expect(ctxHighJunk.ownStart!.state).toEqual({
       rarity: 1,
       mask: 1 << 0,
       lowP: 0,
@@ -688,7 +689,7 @@ describe('Layer B: Declarative action transition engine invariants', () => {
       magicStart: { modIds: ['MovementVelocity6', 'FireResist1'] },
     });
     expect(bootsCtx.blockerIsLow[1]).toBe(true);
-    expect(bootsCtx.magicStart!.state).toEqual({
+    expect(bootsCtx.ownStart!.state).toEqual({
       rarity: 1,
       mask: 1 << 0,
       lowP: 0,
@@ -983,13 +984,13 @@ describe('Essence rules (poe2db)', () => {
       };
       const g = buildMdpGraph(resolveGoalContext(rubyPool, rubyGoal));
       const sol = solvePolicy(g);
-      const map = routeOf(g, sol);
-      expect(map.steps[0].stepId, mode).toBe('NEW_MAGIC_BASE');
-      expect(map.steps[1]?.stepId, mode).not.toBe('FORGEMARK_P');
-      expect(map.steps[1]?.stepId, mode).not.toBe('FORGEMARK_S');
+      const map = extractRouteMap(g, sol);
+      expect(map.steps[0].id, mode).toBe('NEW_MAGIC_BASE');
+      expect(map.steps[1]?.id, mode).not.toBe('FORGEMARK_P');
+      expect(map.steps[1]?.id, mode).not.toBe('FORGEMARK_S');
       for (const s of map.steps) {
-        if (s.stepId === 'FORGEMARK_P' || s.stepId === 'FORGEMARK_S') {
-          expect(s.situations.every((sit) => sit.rarity === 2), `${mode} ${s.stepId}`).toBe(true);
+        if (s.id === 'FORGEMARK_P' || s.id === 'FORGEMARK_S') {
+          expect(s.situations.every((sit) => sit.rarity === 2), `${mode} ${s.id}`).toBe(true);
         }
       }
     }

@@ -200,7 +200,7 @@ describe('cost mode solver, conservation, essences and independent MC', () => {
       expect(sol.expectedCost, goal.id).toBeGreaterThan(0);
       expect(sol.expectedCost / lb - 1, goal.id).toBeLessThan(1.1e-3);
 
-      const route = extractRouteMap(graph, sol, graph.startId, costOf);
+      const route = extractRouteMap(graph, sol);
       expect(route.mode).toBe('cost');
       const shopSum = route.shopping.reduce((sum, item) => sum + item.count * prices[item.name], 0);
       expect(shopSum / sol.expectedCost, `${goal.id} shopping conservation`).toBeCloseTo(1, 5);
@@ -249,7 +249,7 @@ describe('cost mode solver, conservation, essences and independent MC', () => {
     };
     const res = solveWithCost(anyRes, REALISTIC_PRICES);
     expect(res.sol.converged).toBe(true);
-    const route = extractRouteMap(res.graph, res.sol, res.graph.startId, res.costOf);
+    const route = extractRouteMap(res.graph, res.sol);
     const shopSum = route.shopping.reduce((sum, item) => sum + item.count * REALISTIC_PRICES[item.name], 0);
     expect(shopSum / res.sol.expectedCost).toBeCloseTo(1, 5);
     expect(route.shopping.some((m) => m.name === 'Greater Essence of Insulation')).toBe(true);

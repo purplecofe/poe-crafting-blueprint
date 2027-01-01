@@ -9,7 +9,6 @@ import { isDeadItem, resolveGoalContext } from '../src/rules/transitionEngine';
 import { solveMdp } from '../src/solver/howardSolver';
 import { buildMdpGraph } from '../src/solver/mdpGraph';
 import { runConcreteMonteCarlo } from '../src/solver/monteCarlo';
-import { extractRouteMap } from '../src/solver/routeMap';
 import { solvePolicy } from '../src/solver/solveRoute';
 import { solveStaged } from '../src/solver/stagedSolve';
 import { dataset } from './fixtures';
@@ -69,14 +68,12 @@ describe('Items that cannot be finished', () => {
     expect(mc.sample.mean / sol.stepV[0]).toBeCloseTo(1, 1);
   });
 
-  it('are not said to be worth working on when the player starts from one', () => {
+  it('are refused as a start, because every attempt would begin with one', () => {
     const goal: CraftingGoal = {
       ...FULL, disabledCurrencies: ['omen_whittling'],
       rareStart: { modIds: ['IncreasedLife9', 'FireResist7', 'Dexterity1'], fractured: 'Dexterity1' },
     };
-    const graph = build(goal);
-    const { rare } = extractRouteMap(graph, solveMdp(graph, { restartPenalty: 0 }));
-    expect(rare).toMatchObject({ discardFirst: true, keepSteps: Infinity });
+    expect(codeOf(() => solveStaged(poolOf(goal), goal))).toBe('startUnreachable');
   });
 });
 
@@ -156,7 +153,7 @@ describe('Goals too big to solve exactly', () => {
     const solved = solveStaged(poolOf(goal), goal, { draftAfterMs: 0 });
     expect(solved.graph.ctx.canRestart).toBe(false);
     expect(solved).toMatchObject({ skippedWhittling: false, sol: { converged: true } });
-    expect(solved.sol.V[solved.graph.startId] / solvePolicy(solved.graph).V[solved.graph.startId]).toBeCloseTo(1, 2);
+    expect(solved.sol.V[0] / solvePolicy(solved.graph).V[0]).toBeCloseTo(1, 2);
   });
 
   it('still fail when nothing is left to drop', () => {

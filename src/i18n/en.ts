@@ -155,6 +155,7 @@ function error(e: ErrorDetail, name: TargetName): string {
     case 'rareSourcesClash': return 'A Rare item has at most one fractured and one desecrated modifier, and they cannot be the same one.';
     case 'tooManyStates': return `This goal is too complex to solve (over ${e.max} states). Pick fewer modifiers.`;
     case 'unreachable': return 'The allowed methods cannot make this combination. Allow more methods or change a modifier.';
+    case 'startUnreachable': return 'The allowed methods cannot finish this starting item. Allow more methods, change a target, or start from a fresh base.';
     case 'noSafeRoute':
       return 'No route can finish this item without the risk of ruining it, and this base cannot be replaced. A locked junk modifier may be taking the place of a target. Change a target or allow more methods.';
     case 'badProbabilities': return `Transition odds add up to ${e.sum} instead of 1.`;
@@ -166,6 +167,8 @@ function error(e: ErrorDetail, name: TargetName): string {
     case 'unexpected': return e.message;
   }
 }
+
+const OWN = { 1: 'Magic', 2: 'Rare' } as const;
 
 const macros: Readonly<Record<MacroCategory, string>> = {
   weapon: 'Weapon',
@@ -252,49 +255,10 @@ export const en: Messages = {
     `Takes *${uses}* currency ${noun(uses, 'use')} and *${bases}* ${baseRarity === 1 ? 'Magic' : 'white'} ${noun(bases, 'base')} on average`,
   solvedCost: (cost, bases, _unit, baseRarity = 0) =>
     `Costs *${cost}* and *${bases}* ${baseRarity === 1 ? 'Magic' : 'white'} ${noun(bases, 'base')} on average`,
-  solvedMagicOnly: (uses) => `From this Magic item, takes *${uses}* currency ${noun(uses, 'use')} on average`,
-  solvedCostMagicOnly: (cost) => `From this Magic item, costs *${cost}* on average`,
-  solvedMagicNoFresh: (uses, saved, baseRarity = 0) =>
-    `From this Magic item, takes *${uses}* currency ${noun(uses, 'use')} on average, saving *${saved}* over a ${baseRarity === 1 ? 'Magic' : 'white'} base`,
-  solvedCostMagicNoFresh: (cost, fresh, baseRarity = 0) =>
-    `From this Magic item, costs *${cost}* on average, or *${fresh}* from a ${baseRarity === 1 ? 'Magic' : 'white'} base`,
-  solvedMagicWithFresh: (uses, saved, bases, _unit, baseRarity = 0) =>
-    `From this Magic item, takes *${uses}* currency ${noun(uses, 'use')} on average, saving *${saved}* over a ${baseRarity === 1 ? 'Magic' : 'white'} base, plus *${bases}* backup ${baseRarity === 1 ? 'Magic' : 'white'} ${noun(bases, 'base')}`,
-  solvedCostMagicWithFresh: (cost, fresh, bases, _unit, baseRarity = 0) =>
-    `From this Magic item, costs *${cost}* on average, or *${fresh}* from a ${baseRarity === 1 ? 'Magic' : 'white'} base. Expect *${bases}* backup ${baseRarity === 1 ? 'Magic' : 'white'} ${noun(bases, 'base')}`,
-  solvedMagicDiscard: (uses, bases, _unit, baseRarity = 0) =>
-    `!Not worth keeping (saves 0 uses)! Start from a ${baseRarity === 1 ? 'Magic' : 'white'} base instead for *${uses}* currency ${noun(uses, 'use')} and *${bases}* ${baseRarity === 1 ? 'Magic' : 'white'} ${noun(bases, 'base')} on average`,
-  solvedCostMagicDiscard: (cost, bases, _unit, baseRarity = 0) =>
-    `!Not worth keeping! Start from a ${baseRarity === 1 ? 'Magic' : 'white'} base instead for *${cost}* and *${bases}* ${baseRarity === 1 ? 'Magic' : 'white'} ${noun(bases, 'base')} on average`,
-
-  solvedRareOnly: (uses) => `From this Rare item, takes *${uses}* currency ${noun(uses, 'use')} on average`,
-  solvedCostRareOnly: (cost) => `From this Rare item, costs *${cost}* on average`,
-  solvedRare: (uses, fresh, bases, _unit, baseRarity = 0) => {
-    const base = baseRarity === 1 ? 'Magic' : 'white';
-    return `From this Rare item, takes *${uses}* currency ${noun(uses, 'use')} on average, or *${fresh}* from a ${base} base${bases === null ? '' : `. Expect *${bases}* backup ${base} ${noun(bases, 'base')}`}`;
-  },
-  solvedCostRare: (cost, fresh, bases, _unit, baseRarity = 0) => {
-    const base = baseRarity === 1 ? 'Magic' : 'white';
-    return `From this Rare item, costs *${cost}* on average, or *${fresh}* from a ${base} base${bases === null ? '' : `. Expect *${bases}* backup ${base} ${noun(bases, 'base')}`}`;
-  },
-  solvedRareDiscard: (fresh, keep, bases, _unit, baseRarity = 0) => {
-    const base = baseRarity === 1 ? 'Magic' : 'white';
-    return `!This Rare item is not worth keeping!: ${keep === null ? 'it cannot be finished' : `working on it takes about *${keep}* ${noun(keep, 'use')}`}. A ${base} base takes *${fresh}* currency ${noun(fresh, 'use')} and *${bases}* ${noun(bases, 'base')} on average`;
-  },
-  solvedCostRareDiscard: (fresh, keep, bases, _unit, baseRarity = 0) => {
-    const base = baseRarity === 1 ? 'Magic' : 'white';
-    return `!This Rare item is not worth keeping!: ${keep === null ? 'it cannot be finished' : `working on it costs about *${keep}*`}. A ${base} base costs *${fresh}* and *${bases}* ${base} ${noun(bases, 'base')} on average`;
-  },
-  solvedRareClose: (fresh, keep, bases, _unit, baseRarity = 0) => {
-    const base = baseRarity === 1 ? 'Magic' : 'white';
-    return `Keeping this Rare item or not makes little difference: working on it takes about *${keep}* ${noun(keep, 'use')}, while a ${base} base takes *${fresh}* currency ${noun(fresh, 'use')} and *${bases}* ${noun(bases, 'base')} on average. The route starts from a ${base} base`;
-  },
-  solvedCostRareClose: (fresh, keep, bases, _unit, baseRarity = 0) => {
-    const base = baseRarity === 1 ? 'Magic' : 'white';
-    return `Keeping this Rare item or not makes little difference: working on it costs about *${keep}*, while a ${base} base costs *${fresh}* and *${bases}* ${base} ${noun(bases, 'base')} on average. The route starts from a ${base} base`;
-  },
-  aboutEqual: 'Both take about the same number of uses, so keeping it is up to you.',
-  aboutEqualCost: 'Counting time, both cost about the same, so keeping it is up to you.',
+  solvedOwn: (rarity, uses, spares) =>
+    `From this ${OWN[rarity]} item, takes *${uses}* currency ${noun(uses, 'use')}${spares === null ? '' : ` and *${spares}* identical ${noun(spares, 'spare')}`} on average`,
+  solvedCostOwn: (rarity, cost, spares) =>
+    `From this ${OWN[rarity]} item, costs *${cost}* on average${spares === null ? '' : `, including *${spares}* identical ${noun(spares, 'spare')}`}`,
   improving: (omen) =>
     `This is a quick first route${omen ? ` that leaves out ${omen}` : ''}. A more exact one is being worked out and will replace it, but not while you follow along.`,
   skippedOmen: (omen) => `This goal is too big to plan around ${omen}. A route with it may take fewer uses, for some goals far fewer.`,
@@ -392,6 +356,7 @@ export const en: Messages = {
   basePrice: (base) => `${base} price`,
   basePriceUnit: 'Base price currency',
   basePriceNote: 'poe.ninja has no base prices, so enter what you see on the trade site.',
+  ownPriceNote: 'For each identical one you buy after a failed try. Enter what you see on the trade site. The one you have is free.',
   displayUnit: 'Show costs in',
   unitLabels: { exalted: 'Exalted', divine: 'Divine', chaos: 'Chaos' },
   unitShort: { exalted: 'Ex', divine: 'Div', chaos: 'C' },
@@ -430,6 +395,8 @@ export const en: Messages = {
   startFrom: 'Starting item',
   startFresh: (baseRarity) => (baseRarity === 1 ? 'Magic' : 'Normal or Magic'),
   haveRare: 'Have a Rare item? Choose "Rare" first.',
+  restartsFromHeld: (price) =>
+    `A failed try starts over from an identical item${price === null ? '' : `, counted at ${price} each. Change that under "Mode & prices"`}.`,
   heldHintRare: 'Fill in every modifier on this Rare item, then tick the ones to keep.',
   rareOnlyBase: 'This base is always Rare. A ruined one cannot be replaced, so only routes that cannot ruin it are shown.',
   askHeldRare: (side) => `Which ${SIDE[side]} does this Rare item have?`,
@@ -456,7 +423,7 @@ export const en: Messages = {
   magicRole: { blocker: 'Blocks a target', junk: 'Junk modifier' },
   magicBase: 'Starting Magic item',
 
-  legend: { act: 'Black: do', good: 'Green: good', plain: 'White: no gain', alt: 'Orange: worse', brick: 'Red: new base' },
+  legend: { act: 'Black: do', good: 'Green: good', plain: 'White: no gain', alt: 'Orange: worse', brick: 'Red: start over' },
   askItem: 'What do you want to craft?',
   intro: 'Pick an item type and the modifiers you want. The route will appear here.',
   askAffixes: 'Now pick the prefixes and suffixes you want.',
@@ -465,20 +432,17 @@ export const en: Messages = {
   whiteBase: 'White base',
   blueBase: 'Magic base',
   freshMagicBase: 'New Magic base',
+  sameItem: { 1: 'Identical Magic item', 2: 'Identical Rare item' },
   disclaimer: 'Odds use community weight estimates, not official numbers. The route aims for the fewest currency uses and ignores prices.',
   costDisclaimer: (league) =>
     `Odds use community weight estimates. Currency uses ${league || 'poe.ninja'} prices, and bases the price you enter.`,
-  costNoteRune: ' (rune cost per fresh base included)',
+  costNoteRune: ' (rune cost per base included)',
   dataVersion: (v) => `PoE2 ${v}`,
   dataSyncedOn: (date) => `Data synced ${date}`,
   dataVersionTitle: 'View synced data version and source',
 
   startHere: 'Start here',
-  afterRestart: 'After new base',
-  startStepNav: (step) => `${step} (start)`,
-  restartStepNav: (step) => `${step} (new base)`,
   rarelyUsed: 'Rarely needed',
-  usedOnce: '1 use',
   usedTimes: (n) => `${count(n, 'use')} on average`,
   moreSituations: (n) => `Show ${n} more ${noun(n, 'situation')}`,
   hiddenSituations: (n, visits) => `${n} hidden, reached ${count(visits, 'time')} on average in total`,
@@ -497,10 +461,11 @@ export const en: Messages = {
     return used.length ? `Activate ${and.format(used)}, then use ${last}` : `Use ${last}`;
   },
   useNewMagicBase: 'Start with a fresh Magic base',
-  essenceCaveat: 'If the junk on the Magic item is a lower tier of the same modifier, the essence cannot be used. Switch to a new base.',
+  essenceCaveat: 'If the junk on the Magic item is a lower tier of the same modifier, the essence cannot be used. Start over.',
   done: 'Done',
   nextBase: 'Start a new white base',
   nextMagicBase: 'Start a new Magic base',
+  nextOwn: { 1: 'Start over from an identical Magic item', 2: 'Start over from an identical Rare item' },
   again: 'Do it again',
   removedOwn: (mods) => `Removed: ${mods.join(' or ')}`,
   then: (step, uses) => `Next: ${step}. About ${uses} more ${noun(uses, 'use')}`,
@@ -535,7 +500,7 @@ export const en: Messages = {
     good: ['Green', 'A good result'],
     plain: ['White', 'No progress'],
     alt: ['Orange', 'A step back'],
-    brick: ['Red', 'Start over with a new base'],
+    brick: ['Red', 'Give this one up and start over from the starting item'],
   },
 
   faq: {
@@ -556,12 +521,12 @@ export const en: Messages = {
         ),
         blue: faq(
           'Can I continue from a Magic item I already have?',
-          'Yes. Open "Already on this item" and pick its modifiers (slots follow the base\'s Magic limits). The route starts from that item and shows how many uses it saves over a fresh base. If it is not worth keeping, the planner says so.'
+          'Yes. Open "Already on this item" and pick its modifiers (slots follow the base\'s Magic limits). The route starts from that item. A failed try starts over from an identical Magic item, not from a white base, and the planner shows how many spares you need on average.'
         ),
         rare: faq(
           'Can I continue from a Rare item I already have?',
           'Yes. Paste it, or pick its base and choose "Rare", then fill in every modifier and mark which is fractured, desecrated or crafted. Tick the ones to keep (none are ticked at first) and pick what to add.',
-          'The planner compares working on it with starting over from a fresh base, and says so when the item is not worth keeping. Some bases are always Rare. A ruined one cannot be replaced, so only routes that cannot ruin it are shown.',
+          'A failed try starts over from an identical Rare item, and the planner shows how many spares you need on average. To compare with a fresh base, choose "Make the same item from a white base". Some bases are always Rare. A ruined one cannot be replaced, so only routes that cannot ruin it are shown.',
           'An estimate shows first, then a simulation sharpens the count, usually within a few seconds to a minute.'
         ),
         lines: faq(
@@ -628,7 +593,7 @@ export const en: Messages = {
           'With money alone, the route would throw away bases by the ten thousand to save currency. Once time counts, Perfect orbs and Omens are used where they pay off. The same item can get the same route in more than one mode.'
         ),
         shopping: faq('Should I buy exactly the average materials?', 'No. It is what you use on average, not an amount that is sure to be enough. Bad luck takes more, so bring some extra.'),
-        brick: faq('Why does it keep telling me to start a new base?', 'Because saving this item takes more uses or costs more on average than starting over. The route picks the cheaper option for the active mode.'),
+        brick: faq('Why does it keep telling me to start over?', 'Because saving this item takes more uses or costs more on average than starting over. The route picks the cheaper option for the active mode. You start over from the same kind of item: a white base if you began with one, or an identical Magic or Rare item.'),
       },
     },
     accuracy: {

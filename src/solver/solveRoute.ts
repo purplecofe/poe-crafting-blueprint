@@ -1,7 +1,6 @@
 import { buildActionCostFn, withTime, type ActionCostFn } from './actionCost';
 import { solveMdp, type SolverSolution } from './howardSolver';
 import type { MdpGraph } from './mdpGraph';
-import { extractRouteMap, type RouteMap } from './routeMap';
 
 interface Pricing {
   /** Money only. */
@@ -33,8 +32,3 @@ export function solvePolicy(graph: MdpGraph, start: { warmPolicy?: Int32Array; g
   return solveMdp(graph, { restartPenalty, ...start, ...(pricing ? { ...pricing, mode: 'cost' } : {}) });
 }
 
-/** The route that a policy from `solvePolicy` makes. */
-export function routeOf(graph: MdpGraph, sol: SolverSolution): RouteMap {
-  const pricing = pricingOf(graph);
-  return pricing ? extractRouteMap(graph, sol, graph.startId, pricing.costOf, pricing.moneyOf) : extractRouteMap(graph, sol);
-}

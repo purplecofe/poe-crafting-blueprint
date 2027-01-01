@@ -67,7 +67,8 @@ export function solveStaged(pool: ResolvedWeaponPool, goal: CraftingGoal, opts: 
     throw tooBig;
   }
   if (!graph.isGoal.includes(1)) {
-    throw new AppError({ code: goal.rareStart && !graph.ctx.canRestart ? 'noSafeRoute' : 'unreachable' });
+    const { ownStart, canRestart } = graph.ctx;
+    throw new AppError({ code: !ownStart ? 'unreachable' : canRestart ? 'startUnreachable' : 'noSafeRoute' });
   }
   const guess = draft ? costsFrom(draft, graph) : undefined;
   return { graph, sol: solvePolicy(graph, { guess }), skippedWhittling: false };

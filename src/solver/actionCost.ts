@@ -4,19 +4,21 @@ import { getPoolCounts } from '../data/pools';
 import type { CostModel } from '../data/types';
 import { AppError } from '../errors';
 import { parseAction } from '../rules/mechanicsRegistry';
-import type { MdpGraph } from './mdpGraph';
+import type { CompiledAction, MdpGraph } from './mdpGraph';
 import { actionMaterials } from './routeMap';
 
 export type ActionCostFn = (stateId: number, actionIdx: number) => number;
 
-/** Whether the action takes a fresh base, which is paid for here rather than when the old one is thrown away. */
-const takesBase = (s: number, name: string) => s === 0 && /^NEW_(MAGIC_)?BASE/.test(name);
+/**
+ * Whether the action takes a base that has to be paid for. A fresh one is paid for when it is first used, so the first
+ * one counts too. The player already has the first of their own item, so there each restart pays for the next one.
+ */
+const takesBase = ({ ctx }: MdpGraph, s: number, act: CompiledAction) =>
+  act.isRestart ? ctx.ownStart !== null : s === 0 && /^NEW_(MAGIC_)?BASE/.test(act.name);
 
 /**
- * Money per (state, action): consumables, plus `basePrice` for a fresh base.
- * The base and its Warping Runes are charged at state 0's start action (all orb tiers of
- * `NEW_BASE_TRANSMUTE` plus `NEW_MAGIC_BASE`), so white starts pay on entry and every restart,
- * while Magic/Rare starts only pay when restarting.
+ * Money per (state, action): consumables, plus `basePrice` and the Warping Runes for each base (`takesBase`).
+ * Every restart costs the same, which `solveMdp` relies on.
  */
 export function buildActionCostFn(graph: MdpGraph, costModel?: CostModel): ActionCostFn {
   if (!costModel || costModel.mode === 'steps') {
@@ -40,12 +42,8 @@ export function buildActionCostFn(graph: MdpGraph, costModel?: CostModel): Actio
     const st = graph.states[s];
     for (let a = 0; a < acts.length; a++) {
       const act = acts[a];
-      if (act.isRestart) {
-        row[a] = 0;
-        continue;
-      }
-      if (act.name === 'NEW_MAGIC_BASE') {
-        row[a] = takesBase(s, act.name) ? freshCost : 0;
+      if (act.isRestart || act.name === 'NEW_MAGIC_BASE') {
+        row[a] = takesBase(graph, s, act) ? freshCost : 0;
         continue;
       }
       const parsed = parseAction(act.name);
@@ -60,7 +58,7 @@ export function buildActionCostFn(graph: MdpGraph, costModel?: CostModel): Actio
           sum += requirePrice(m.name);
         }
       }
-      if (takesBase(s, act.name)) sum += freshCost;
+      if (takesBase(graph, s, act)) sum += freshCost;
       row[a] = sum;
     }
     cache[s] = row;
@@ -74,7 +72,8 @@ export function withTime(graph: MdpGraph, money: ActionCostFn, { timeValue = 0 }
   const reforge = timeValue * hoursOf(1, 0, 1);
   const base = timeValue * hoursOf(0, 1);
   return (s, a) => {
-    const { isRestart, name } = graph.actionsByState[s][a];
-    return isRestart ? 0 : money(s, a) + (isReforgeAction(name) ? reforge : use) + (takesBase(s, name) ? base : 0);
+    const act = graph.actionsByState[s][a];
+    const action = act.isRestart ? 0 : isReforgeAction(act.name) ? reforge : use;
+    return money(s, a) + action + (takesBase(graph, s, act) ? base : 0);
   };
 }

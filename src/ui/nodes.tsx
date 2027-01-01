@@ -409,14 +409,14 @@ const TONE = { good: 'good', neutral: 'plain', loss: 'alt', brick: 'brick' } as 
 /** Below this many expected uses, most players finish without ever needing the move. */
 const RARE_USES = 0.5;
 
-function Outcome({ o, name, modName, from, steps, restartTo, baseRarity, formatRemaining, onGo }: {
+function Outcome({ o, name, modName, from, steps, restartTo, restartText, formatRemaining, onGo }: {
   o: RouteOutcome;
   name: TargetName;
   modName: ModName;
   from: string;
   steps: readonly RouteStep[];
   restartTo: string | null;
-  baseRarity: 0 | 1;
+  restartText: string;
   formatRemaining?: (v: number) => string;
   onGo: (to: string, from: string) => void;
 }) {
@@ -424,12 +424,12 @@ function Outcome({ o, name, modName, from, steps, restartTo, baseRarity, formatR
   const next = o.kind === 'next' ? steps.find((s) => s.id === o.nextStepId) : undefined;
   const go = {
     goal: m.done,
-    restart: baseRarity === 1 ? m.nextMagicBase : m.nextBase,
+    restart: restartText,
     repeat: m.again,
     next: next
       ? formatRemaining
-        ? m.thenCost(m.steps[next.stepId][0], formatRemaining(o.remaining))
-        : m.then(m.steps[next.stepId][0], times(o.remaining, m))
+        ? m.thenCost(m.steps[next.id][0], formatRemaining(o.remaining))
+        : m.then(m.steps[next.id][0], times(o.remaining, m))
       : '',
   }[o.kind];
   const body = (
@@ -452,13 +452,13 @@ function Outcome({ o, name, modName, from, steps, restartTo, baseRarity, formatR
 const FIRST_OUTCOMES = 6;
 const FOLD_OUTCOMES_OVER = 8;
 
-function Situation({ s, name, modName, steps, restartTo, baseRarity, active, formatRemaining, onGo }: {
+function Situation({ s, name, modName, steps, restartTo, restartText, active, formatRemaining, onGo }: {
   s: RouteSituation;
   name: TargetName;
   modName: ModName;
   steps: readonly RouteStep[];
   restartTo: string | null;
-  baseRarity: 0 | 1;
+  restartText: string;
   active: boolean;
   formatRemaining?: (v: number) => string;
   onGo: (to: string, from: string) => void;
@@ -497,7 +497,7 @@ function Situation({ s, name, modName, steps, restartTo, baseRarity, active, for
           {shownOutcomes.map((o) => (
             <Branch
               key={o.id}
-              node={<Outcome o={o} name={name} modName={modName} from={s.id} steps={steps} restartTo={restartTo} baseRarity={baseRarity} formatRemaining={formatRemaining} onGo={onGo} />}
+              node={<Outcome o={o} name={name} modName={modName} from={s.id} steps={steps} restartTo={restartTo} restartText={restartText} formatRemaining={formatRemaining} onGo={onGo} />}
             />
           ))}
           {foldable && (
@@ -540,14 +540,14 @@ function Situation({ s, name, modName, steps, restartTo, baseRarity, active, for
   );
 }
 
-export function Step({ step, name, modName, first, steps, restartTo, baseRarity, shown, active, formatRemaining, onMore, onGo }: {
+export function Step({ step, name, modName, first, steps, restartTo, restartText, shown, active, formatRemaining, onMore, onGo }: {
   step: RouteStep;
   name: TargetName;
   modName: ModName;
   first: boolean;
   steps: readonly RouteStep[];
   restartTo: string | null;
-  baseRarity: 0 | 1;
+  restartText: string;
   shown: number;
   active: string | null;
   formatRemaining?: (v: number) => string;
@@ -555,15 +555,10 @@ export function Step({ step, name, modName, first, steps, restartTo, baseRarity,
   onGo: (to: string, from: string) => void;
 }) {
   const { m } = useWords();
-  const [title, why] = m.steps[step.stepId];
+  const [title, why] = m.steps[step.id];
   const list = step.situations.filter((s, i) => i < shown || s.id === active);
   const rare = !first && step.uses < RARE_USES;
   const rest = step.situations.filter((s) => !list.includes(s));
-  const useLabel = rare
-    ? m.rarelyUsed
-    : step.isStartOnly && Math.abs(step.uses - 1) < 1e-6
-      ? m.usedOnce
-      : m.usedTimes(times(step.uses, m));
   return (
     <Branch
       className="step"
@@ -571,14 +566,13 @@ export function Step({ step, name, modName, first, steps, restartTo, baseRarity,
         <div className={`n tile ${rare ? 'rare' : ''}`} id={`step-${step.id}`}>
           <span>
             {first && <em>{m.startHere}</em>}
-            {!first && step.afterRestartOnly && <em className="sub">{m.afterRestart}</em>}
             {title}
           </span>
           <span className={`pic ${step.icons.length >= 3 ? 'three' : step.icons.length > 1 ? 'two' : ''}`}>
             {step.icons.slice(-3).map((p) => <Img key={p} path={p} />)}
           </span>
           <small><Rich text={why} /></small>
-          <small className="use">{useLabel}</small>
+          <small className="use">{rare ? m.rarelyUsed : m.usedTimes(times(step.uses, m))}</small>
         </div>
       }
     >
@@ -590,7 +584,7 @@ export function Step({ step, name, modName, first, steps, restartTo, baseRarity,
           modName={modName}
           steps={steps}
           restartTo={restartTo}
-          baseRarity={baseRarity}
+          restartText={restartText}
           active={s.id === active}
           formatRemaining={formatRemaining}
           onGo={onGo}
