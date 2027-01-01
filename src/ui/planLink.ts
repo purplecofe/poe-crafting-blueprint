@@ -7,6 +7,7 @@ import {
   modsShareGroup,
   profileOfBase,
   resolveRunes,
+  type AffixSide,
   type CraftingRuneId,
   type CurrencyTier,
   type MechanismId,
@@ -24,7 +25,7 @@ import {
   offSetFromGoal,
   type CurrencyGroupId,
 } from '../rules/mechanicsRegistry';
-import { accepted, buildKinds, canTarget, clashWith, findHeldById, fitRare, type AffixKind, type MagicPlan, type ModSource, type Pick, type RarePlan } from './affixes';
+import { accepted, buildKinds, canTarget, clashWith, findHeldById, fitRare, pickingProfile, type AffixKind, type MagicPlan, type ModSource, type Need, type Pick, type RarePlan } from './affixes';
 import type { ItemLock, ItemRejection } from './itemText';
 
 /** Everything the player chose; enough to solve the same route again. */
@@ -32,6 +33,8 @@ export interface Plan {
   readonly base: WeaponBase | null;
   readonly ilvl: number;
   readonly picks: readonly Pick[];
+  /** Sides that are done with fewer modifiers than could fit. */
+  readonly need?: Need;
   readonly mechs: Readonly<Record<MechanismId, boolean>>;
   /** Individual currency toggle IDs turned off inside an otherwise active group. */
   readonly disabled?: readonly string[];
@@ -43,7 +46,10 @@ export interface Plan {
   readonly runes?: readonly CraftingRuneId[];
   /** Optimization objective (`'balanced'` omitted in links as the default). */
   readonly mode?: PlanMode;
-  /** Price for one fresh base in `basePriceUnit` (defaults to Exalted Orbs), when it is not the default. Only used with prices. */
+  /**
+   * Price of one base to start from, in `basePriceUnit` (defaults to Exalted Orbs). Only used with prices. Absent while
+   * it is the default for a fresh base, or while the player has not entered one for their own item.
+   */
   readonly basePrice?: number;
   /** Currency unit for `basePrice`; omitted when `'exalted'`. */
   readonly basePriceUnit?: PriceUnit;
@@ -51,6 +57,9 @@ export interface Plan {
 
 export const offSetOfPlan = (plan: { readonly mechs: Plan['mechs']; readonly disabled?: Plan['disabled'] }) =>
   offSetFromGoal(plan.mechs, plan.disabled);
+
+/** Starts from an item of the player's own, whose price nobody can guess. */
+const ownsItem = ({ magic, rare }: { readonly magic: MagicPlan | null; readonly rare?: RarePlan | null }) => Boolean(rare || magic?.modIds.length);
 
 export const DEFAULT_PLAN: Plan = {
   base: null,
@@ -69,6 +78,7 @@ const MODE_CODE: Readonly<Record<Exclude<PlanMode, 'balanced'>, string>> = {
 };
 const BASE_PRICE_SUFFIX: Readonly<Record<PriceUnit, string>> = { exalted: '', divine: 'div', chaos: 'c' };
 const BASE_PRICE_UNIT: Readonly<Record<string, PriceUnit>> = { '': 'exalted', ex: 'exalted', div: 'divine', c: 'chaos' };
+const SIDES = ['P', 'S'] as const;
 const ID_PREFIX = 'Metadata/';
 /** One letter after the modifier id; none for `plain`. An unread modifier is a bare `-`. */
 const SOURCE_CODE: Readonly<Record<ModSource, string>> = { plain: '', fractured: ':f', desecrated: ':d', crafted: ':c' };
@@ -94,6 +104,8 @@ export function planToHash(plan: Plan, kinds: readonly AffixKind[]): string {
     return low;
   });
   if (mods.length) q.set('mods', mods.join(','));
+  const need = SIDES.flatMap((side) => (plan.need?.[side] ? [`${side.toLowerCase()}${plan.need[side]}`] : []));
+  if (need.length) q.set('need', need.join(','));
   const offSet = offSetOfPlan(plan);
   const offTokens: string[] = [];
   for (const g of ['essences', 'omens', 'desecration', 'forgemark', 'bloodmark', 'orbs'] as const) {
@@ -132,7 +144,8 @@ export function planToHash(plan: Plan, kinds: readonly AffixKind[]): string {
   if (effectiveMode !== 'steps') {
     const unit = plan.basePriceUnit ?? 'exalted';
     const price = plan.basePrice ?? DEFAULT_BASE_PRICE;
-    if (price !== DEFAULT_BASE_PRICE || unit !== 'exalted') {
+    const entered = plan.basePrice !== undefined && ownsItem(plan);
+    if (entered || price !== DEFAULT_BASE_PRICE || unit !== 'exalted') {
       q.set('baseprice', `${price}${BASE_PRICE_SUFFIX[unit]}`);
     }
   }
@@ -195,6 +208,7 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
   }
 
   const ids = q.get('mods')?.split(',').filter(Boolean) ?? [];
+  const picking = pickingProfile(profile);
   const chosenEntries: { kind: AffixKind; pick: Pick }[] = [];
   const picks: Pick[] = [];
   for (const id of ids) {
@@ -215,17 +229,24 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
         count,
         ...(includeChaos ? { includeChaos: true } : {}),
       };
-      if (clashWith(kind, chosenEntries, profile, count, pick)) continue;
+      if (clashWith(kind, chosenEntries, picking, count, pick)) continue;
       chosenEntries.push({ kind, pick });
       picks.push(pick);
       continue;
     }
     const kind = kinds.find((k) => !k.pool && k.tiers.some((m) => m.id === id));
-    if (!kind || clashWith(kind, chosenEntries, profile)) continue;
+    if (!kind || clashWith(kind, chosenEntries, picking)) continue;
     if (!canTarget(kind, rare)) continue;
     const pick: Pick = { key: kind.key, minReq: kind.tiers.find((m) => m.id === id)!.requiredLevel };
     chosenEntries.push({ kind, pick });
     picks.push(pick);
+  }
+
+  const need: Partial<Record<AffixSide, number>> = {};
+  for (const token of q.get('need')?.split(',') ?? []) {
+    const side = SIDES.find((s) => s.toLowerCase() === token[0]);
+    const count = Number(token.slice(1));
+    if (side && Number.isInteger(count) && count >= 1 && count <= profile.rareLimits[side]) need[side] = count;
   }
 
   let magic: MagicPlan | null = null;
@@ -271,7 +292,7 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
   const hasCustomPrice =
     parsedUnit !== undefined &&
     isBasePrice(parsedPrice) &&
-    (parsedPrice !== DEFAULT_BASE_PRICE || parsedUnit !== 'exalted');
+    (ownsItem({ magic, rare }) || parsedPrice !== DEFAULT_BASE_PRICE || parsedUnit !== 'exalted');
   const basePrice = hasCustomPrice ? parsedPrice : undefined;
   const basePriceUnit = hasCustomPrice && parsedUnit !== 'exalted' ? parsedUnit : undefined;
   const lost = ids.length - picks.length + magicLost + rareLost;
@@ -280,6 +301,7 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
       base,
       ilvl,
       picks,
+      ...(need.P || need.S ? { need } : {}),
       mechs,
       ...(disabled ? { disabled } : {}),
       orbTier: isOrbTier(orb) ? orb : DEFAULT_PLAN.orbTier,

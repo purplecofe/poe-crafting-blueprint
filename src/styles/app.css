@@ -138,6 +138,18 @@ small { display: block; font-weight: 400; font-size: 14px; color: #b8b5ae; }
 .shop .shop-total { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; padding-top: 10px; border-top: 1px solid #2b2c30; font-size: 17px; }
 .shop .shop-total b { color: #f5b91e; font-variant-numeric: tabular-nums; }
 .shop small { margin-top: 12px; }
+.starts { background: #050505; border-radius: 14px; padding: 20px 24px; display: grid; gap: 12px; }
+.starts h2 { font-size: 21px; font-weight: 900; }
+.starts p { font-size: 15px; font-weight: 400; color: #d8d5cd; }
+.starts h3 { display: inline-block; margin-bottom: 8px; padding: 1px 10px; border-radius: 7px; font-size: 15px; font-weight: 900; }
+.starts .magic h3 { background: #1a4f86; }
+.starts .rare-item h3 { background: #7a6310; }
+.starts ul { list-style: none; padding: 0; display: grid; gap: 4px; }
+.starts li button { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; min-height: 44px; padding: 6px 12px; border-radius: 9px; background: #1d1e20; font-size: 15px; text-align: left; }
+.starts li button > span { display: grid; }
+.starts li b { color: #f5b91e; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.starts .chip { margin-top: 8px; }
+@media (hover: hover) and (pointer: fine) { .starts li button:not(:disabled):hover { background: #34353b; } }
 .data-ver { position: fixed; right: 16px; bottom: 22px; z-index: 1; padding: 6px 10px; border-radius: 10px; background: #050505cc; border: 1px solid #38393c; font-size: 13px; font-weight: 400; font-variant-numeric: tabular-nums; color: #b8b5ae; text-decoration: none; white-space: nowrap; }
 .data-ver:hover { background: #2a2a2c; color: #f3f1ec; }
 
@@ -179,6 +191,11 @@ input::placeholder { color: #aaa8a2; opacity: 1; }
 .tiers .on { background: #1d5c85; color: #fff; }
 .tiers [aria-pressed=true] { background: #63c4f2; color: #06202e; }
 .tiers button:disabled { opacity: 0.35; cursor: not-allowed; }
+.need { width: 360px; background: #0c2c40; }
+.need .tiers { align-items: center; margin: 0; }
+.need .tiers span { margin-right: 6px; }
+.need p { margin: 6px 0 0; font-weight: 400; font-size: 14px; color: #b8c6ce; }
+.want .any { list-style: none; color: #b8c6ce; }
 .range { display: block; font-weight: 400; font-size: 15px; }
 .ess { display: flex; align-items: center; gap: 6px; font-size: 15px; color: #8fe0b2; margin-top: 4px; }
 .ess img { width: 28px; height: 28px; }
@@ -293,6 +310,22 @@ button.out:hover { filter: brightness(1.15); }
 .dim .situation.active .more { opacity: 1; }
 .dim #wire { opacity: .35; }
 
+/* One way through the route, each step under the one before. */
+.route-view .chip { min-height: 44px; }
+.path { display: flex; flex-direction: column; align-items: flex-start; gap: 80px; }
+@media (min-width: 761px) {
+  .path .row { align-items: flex-start; }
+  /* The same widths in every step, so that the steps line up. */
+  .path .situation > .row > .n-wrap > .n { width: 260px; }
+  .path .do { width: 270px; }
+}
+.step-name { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 19px; font-weight: 900; }
+.step-name em { flex: none; padding: 2px 9px; border-radius: 8px; background: #f5b91e; color: #111; font-style: normal; font-size: 15px; }
+.step-name span { display: flex; flex: none; }
+.step-name img { width: 32px; height: 32px; object-fit: contain; }
+.out.chosen { box-shadow: 0 0 0 4px #f5b91e; }
+.out .back { margin: 0 0 0 auto; flex: none; max-width: 90px; text-align: right; font-weight: 900; }
+
 /* Long routes wrap, so that every step stays in reach. The margins keep clear of `.data-ver`. */
 #bar { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; background: #050505; border-radius: 16px; padding: 6px; box-shadow: 0 10px 30px #000a; width: max-content; max-width: calc(100vw - 340px); }
 #bar button { font-size: 15px; padding: 6px 12px; border-radius: 10px; display: flex; align-items: center; gap: 6px; white-space: nowrap; min-height: 44px; flex: none; }
@@ -353,7 +386,8 @@ html:has(#faq) { scroll-padding-top: 72px; }
   .kids, .choices .kids { align-items: stretch; }
   .row > .kids { border-left: 3px solid #77797d; margin-left: 14px; padding-left: 12px; }
   .situation .kids { margin-left: 8px; padding-left: 10px; }
-  .n, .picked, .out, .panel, .do { width: 100%; max-width: none; }
+  .path { align-items: stretch; gap: 28px; }
+  .n, .picked, .need, .out, .panel, .do { width: 100%; max-width: none; }
   .hero { min-height: 230px; padding: 22px 18px 20px 128px; }
   .hero .weapon { left: 14px; top: 16px; width: 100px; height: calc(100% - 32px); }
   .hero .none { border-color: #55565a; }

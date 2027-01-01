@@ -47,6 +47,9 @@ describe('short links', () => {
     const poolPlan = 'base=Items/Armours/BodyArmours/FourBodyDex10Endgame&ilvl=82&mods=EvasionGrantsDeflection5,pool:resc:2:FireResist7';
     expect((await create(poolPlan)).status).toBe(200);
 
+    const spare = 'base=Items/Rings/FourRing5&ilvl=82&mods=IncreasedLife9,FireResist6,ColdResist6&need=p1,s1';
+    expect((await create(spare)).status).toBe(200);
+
     const runePlan = 'base=Items/Armours/Gloves/FourGlovesDex6Endgame&ilvl=82&mods=pool:resc:4:FireResist6&runes=kolr,serle';
     expect((await create(runePlan)).status).toBe(200);
 

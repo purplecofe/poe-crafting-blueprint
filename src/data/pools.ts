@@ -259,12 +259,15 @@ export function desPoolHitOf(desSlot: number): { readonly poolIdx: number; reado
   return null;
 }
 
+/** Whether locked junk in the group of one pool member leaves too few suffixes for the goal. */
 export const isFracDeadPoolBlocker = (
   maxS: number,
-  requiredS: number,
+  needS: number,
+  /** Suffixes of the goal outside this pool. */
+  otherS: number,
   totalPoolMembers: number,
   poolCount: number
-): boolean => maxS - 1 < requiredS || totalPoolMembers - 1 < poolCount;
+): boolean => maxS - 1 < needS || otherS + Math.min(poolCount, totalPoolMembers - 1) < needS;
 
 export function nChooseK(n: number, k: number): number {
   if (k < 0 || k > n) return 0;

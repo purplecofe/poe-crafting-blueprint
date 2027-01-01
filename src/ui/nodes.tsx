@@ -409,8 +409,9 @@ const TONE = { good: 'good', neutral: 'plain', loss: 'alt', brick: 'brick' } as 
 /** Below this many expected uses, most players finish without ever needing the move. */
 const RARE_USES = 0.5;
 
-function Outcome({ o, name, modName, from, steps, restartTo, restartText, formatRemaining, onGo }: {
+function Outcome({ o, on, name, modName, from, steps, restartTo, restartText, formatRemaining, onGo }: {
   o: RouteOutcome;
+  on?: OnPath;
   name: TargetName;
   modName: ModName;
   from: string;
@@ -440,6 +441,13 @@ function Outcome({ o, name, modName, from, steps, restartTo, restartText, format
     </>
   );
   const cls = `n out ${TONE[o.tone]}`;
+  if (on) {
+    const back = on.stepOf(o);
+    const text = <>{body}{back !== null && <small className="back">{m.backToStep(back)}</small>}</>;
+    return o.kind === 'goal'
+      ? <div className={`${cls} ${on.chosen === o.id ? 'chosen' : ''}`}>{text}</div>
+      : <button className={`${cls} ${on.chosen === o.id ? 'chosen' : ''}`} aria-pressed={on.chosen === o.id} onClick={() => on.onPick(o)}>{text}</button>;
+  }
   const to = {
     goal: null,
     restart: restartTo ?? steps[0]?.situations[0]?.id ?? null,
@@ -449,11 +457,22 @@ function Outcome({ o, name, modName, from, steps, restartTo, restartText, format
   return to ? <button className={cls} onClick={() => onGo(to, from)}>{body}</button> : <div className={cls}>{body}</div>;
 }
 
+/** How a situation takes part in the step-by-step view, where one of its outcomes leads on to the next step. */
+export interface OnPath {
+  /** Counted from 1. */
+  readonly number: number;
+  readonly chosen: string | null;
+  /** The step an outcome goes back to, or null when it does not. */
+  readonly stepOf: (o: RouteOutcome) => number | null;
+  readonly onPick: (o: RouteOutcome) => void;
+}
+
 const FIRST_OUTCOMES = 6;
 const FOLD_OUTCOMES_OVER = 8;
 
-function Situation({ s, name, modName, steps, restartTo, restartText, active, formatRemaining, onGo }: {
+export function Situation({ s, on, name, modName, steps, restartTo, restartText, active, formatRemaining, onGo }: {
   s: RouteSituation;
+  on?: OnPath;
   name: TargetName;
   modName: ModName;
   steps: readonly RouteStep[];
@@ -476,7 +495,7 @@ function Situation({ s, name, modName, steps, restartTo, restartText, active, fo
   const shownOutcomes = !foldable
     ? s.outcomes
     : filter === 'fold'
-    ? byProb.slice(0, FIRST_OUTCOMES)
+    ? byProb.filter((o, i) => i < FIRST_OUTCOMES || o.id === on?.chosen)
     : filter === 'good'
     ? byProb.filter((o) => o.tone === 'good')
     : filter === 'loss'
@@ -484,11 +503,12 @@ function Situation({ s, name, modName, steps, restartTo, restartText, active, fo
     : byProb;
 
   return (
-    <div className={`situation ${active ? 'active' : ''}`} id={`s-${s.id}`}>
+    <div className={`situation ${active ? 'active' : ''}`} id={on ? `path-${on.number - 1}` : `s-${s.id}`}>
       <Branch node={<div className="n"><Board s={s} name={name} modName={modName} />{s.hint && <p className="hint">{m.lowJunk(s.hint)}</p>}</div>}>
         <Branch
           node={
             <div className="n do">
+              {on && <StepName number={on.number} step={steps.find((x) => x.id === s.stepId)!} />}
               <Rich text={s.materials.length > 0 ? m.use(s.materials.map(nameOf)) : m.useNewMagicBase} />
               {s.stepId === 'ESSENCE_REGAL' && <small>{m.essenceCaveat}</small>}
             </div>
@@ -497,7 +517,7 @@ function Situation({ s, name, modName, steps, restartTo, restartText, active, fo
           {shownOutcomes.map((o) => (
             <Branch
               key={o.id}
-              node={<Outcome o={o} name={name} modName={modName} from={s.id} steps={steps} restartTo={restartTo} restartText={restartText} formatRemaining={formatRemaining} onGo={onGo} />}
+              node={<Outcome o={o} on={on} name={name} modName={modName} from={s.id} steps={steps} restartTo={restartTo} restartText={restartText} formatRemaining={formatRemaining} onGo={onGo} />}
             />
           ))}
           {foldable && (
@@ -537,6 +557,17 @@ function Situation({ s, name, modName, steps, restartTo, restartText, active, fo
         </Branch>
       </Branch>
     </div>
+  );
+}
+
+function StepName({ number, step }: { number: number; step: RouteStep }) {
+  const { m } = useWords();
+  return (
+    <span className="step-name">
+      <em>{m.stepNumber(number)}</em>
+      <span>{step.icons.slice(-3).map((p) => <Img key={p} path={p} />)}</span>
+      {m.steps[step.id][0]}
+    </span>
   );
 }
 
