@@ -1,295 +1,415 @@
 ---- MODULE PlannerLifecycle ----
-EXTENDS Naturals
+EXTENDS Naturals, Sequences
 
 \* Models the async UI/worker lifecycle in:
-\*   - src/App.tsx (Planner solve useEffect, follow-along trail, locale hold, App session remount)
-\*   - src/solver/solver.worker.ts (SOLVE -> SOLVED [draft, then SOLVED or DRAFT_KEPT] / ERROR)
-\*   - src/ui/nodes.tsx (Outcome clicks while route is .stale)
+\*   - src/App.tsx (Planner solve useEffect, worker reuse, prices, follow-along trail and path picks, locale hold,
+\*     App session remount)
+\*   - src/solver/solver.worker.ts (the order of SOLVED, DRAFT_KEPT, STARTS, REFINED and ERROR after SOLVE or RESOLVE)
+\*   - src/ui/nodes.tsx (Outcome clicks while the route is .stale)
 \*
 \* The sync commit is in SKILL.md. Comments name code by symbol, because line numbers go stale.
 
 Plans == {"A", "B"}
-OptPlans == {"none", "A", "B"}
+OptPlans == {"none"} \cup Plans
+
+\* What a solve is for: <<plan, prices it uses>>. The plan stands for topologyKey, the prices for the rest of the goal.
+\* A route also has a kind: "draft" (SOLVED with `improving`) or "final".
+NoGoal == <<"none", "none">>
+Goals == Plans \X {"steps", "old", "new"}
+NoRoute == <<"none", "none", "none">>
+Routes == Goals \X {"draft", "final"}
+Route(goal, kind) == <<goal[1], goal[2], kind>>
+GoalOf(route) == <<route[1], route[2]>>
+AllRoutes == {Route(r[1], r[2]) : r \in Routes}
 
 VARIABLES
-  plan,         \* "none": nothing to solve (!base, no chosen, magicIncomplete or nothingToMake); "A"/"B": a plan to solve
-  effectSynced, \* whether React's solve useEffect has run for the current plan
+  \* What the player chose, and the prices
+  plan,         \* "none": nothing to solve (!base, no chosen, nothingToMake, rareGap, or cost mode without prices)
+  mode,         \* "steps" or "cost" (thrifty, balanced and fast are alike here)
+  prices,       \* cached snapshot: "stale" | "loading" (the automatic fetch is under way) | "fresh"
+  effectSynced, \* whether React's effects have run for the values above
+  \* What is on screen
   solveStatus,  \* solve.status: "idle" | "busy" | "done" | "error"
-  solvedPlan,   \* plan whose RouteMap is stored in solved, or "none" if null
-  errorPlan,    \* ghost: plan that produced solve.error, or "none"
-  solvedKind,   \* "draft" (solved.improving when it arrived) | "final" | "none" without a route
-  betterPlan,   \* plan of the better route waiting in solved.better, or "none"
-  workerState,  \* "none" | "debouncing" (250ms timer) | "running" (Worker) | "improving" (Worker, draft on screen)
-  workerPlan,   \* plan captured in the active useEffect closure
-  deadline,     \* plan whose timer is pending, or "none"
-  deadlineKind, \* what that timer calls: "fail" (SOLVE_TIMEOUT_MS) or "settle" (IMPROVE_TIMEOUT_MS); "none" without one
-  followPlan,   \* plan whose situation id is in active = trail[trail.length - 1]
-  followKind,   \* and which of its routes: a draft and its better version have different situations
-  draftShown,   \* ghost: the current solve has put a draft on screen
-  crashed       \* TRUE if onLocale looks up a missing #s-<active> node
+  solved,       \* route in `solved`
+  improving,    \* solved.improving
+  better,       \* route in solved.better
+  starts,       \* route that solved.starts was computed from
+  betterStarts, \* the same for solved.better.starts
+  errorFor,     \* ghost: goal that produced solve.error
+  follow,       \* route the player is in the middle of (inRoute)
+  followBy,     \* "trail" (trail) | "picks" (pathPicks) | "none"
+  view,         \* routeView: "steps" | "path"
+  \* The solve effect's refs and timers
+  debounce,     \* goal of the pending 250 ms timer (debounceRef)
+  live,         \* TRUE while solveGenRef equals the `gen` in the worker's handlers and in the deadline
+  deadline,     \* deadlineRef: "none" | "fail" (SOLVE_TIMEOUT_MS or LONG_TIMEOUT_MS) | "settle" (IMPROVE_TIMEOUT_MS)
+  idleRef,      \* workerIdleRef
+  idleTimer,    \* TRUE while idleTimerRef (WORKER_IDLE_MS) is pending
+  \* The worker. topologyKeyRef is not a variable: while idleRef is TRUE it is the plan of workerFor.
+  phase,        \* "none" without a worker, "idle", or what it is working on, see below
+  workerFor,    \* goal of the request it is working on
+  lastKind,     \* kind of the last route it posted
+  queued,       \* goal of a RESOLVE that waits until the worker is done with STARTS
+  \* Ghosts
+  draftShown,   \* the current solve has put a draft on screen
+  interrupted,  \* prices that landed by themselves took the player out of a route
+  crashed       \* onLocale looked up a missing #s-<active> node
 
-vars == <<plan, effectSynced, solveStatus, solvedPlan, solvedKind, betterPlan, errorPlan,
-          workerState, workerPlan, deadline, deadlineKind, followPlan, followKind, draftShown, crashed>>
+\* A worker's phase is the message it will post next. One variable is enough for its output: messages arrive in the
+\* order they were posted, and terminate() drops those that have not arrived.
+\*   solve        SOLVED or ERROR
+\*   draftStarts  STARTS of the draft (cost mode: show calls listStarts)
+\*   improve      the second SOLVED, or DRAFT_KEPT
+\*   starts       STARTS of the last route (cost mode)
+\*   refine       REFINED
+\*   lateStarts   STARTS after REFINED (steps mode: finish calls listStarts)
+Phases == {"none", "solve", "draftStarts", "improve", "starts", "refine", "lateStarts", "idle"}
+
+inputs == <<plan, mode, prices, effectSynced>>
+screen == <<solveStatus, solved, improving, better, starts, betterStarts, errorFor, draftShown>>
+following == <<follow, followBy>>
+timers == <<debounce, live, deadline, idleRef, idleTimer>>
+worker == <<phase, workerFor, lastKind, queued>>
+vars == <<inputs, screen, following, view, timers, worker, interrupted, crashed>>
 
 TypeOK ==
   /\ plan \in OptPlans
-  /\ effectSynced \in BOOLEAN
+  /\ mode \in {"steps", "cost"}
+  /\ prices \in {"stale", "loading", "fresh"}
+  /\ {effectSynced, improving, live, idleRef, idleTimer, draftShown, interrupted, crashed} \subseteq BOOLEAN
   /\ solveStatus \in {"idle", "busy", "done", "error"}
-  /\ solvedPlan \in OptPlans
-  /\ errorPlan \in OptPlans
-  /\ solvedKind \in {"none", "draft", "final"}
-  /\ betterPlan \in OptPlans
-  /\ workerState \in {"none", "debouncing", "running", "improving"}
-  /\ deadlineKind \in {"none", "fail", "settle"}
-  /\ followKind \in {"none", "draft", "final"}
-  /\ draftShown \in BOOLEAN
-  /\ workerPlan \in OptPlans
-  /\ deadline \in OptPlans
-  /\ followPlan \in OptPlans
-  /\ crashed \in BOOLEAN
+  /\ {solved, better, starts, betterStarts, follow} \subseteq AllRoutes \cup {NoRoute}
+  /\ followBy \in {"none", "trail", "picks"}
+  /\ view \in {"steps", "path"}
+  /\ {errorFor, debounce, workerFor, queued} \subseteq Goals \cup {NoGoal}
+  /\ deadline \in {"none", "fail", "settle"}
+  /\ phase \in Phases
+  /\ lastKind \in {"none", "draft", "final"}
 
-\* A freshly mounted Planner. planFromHash reads its plan from the address bar, so a shared link
-\* starts on a non-empty plan whose solve effect has not run yet.
+\* The goal the solve effect would send now.
+Wanted ==
+  IF plan = "none" THEN NoGoal
+  ELSE <<plan, IF mode = "steps" THEN "steps" ELSE IF prices = "fresh" THEN "new" ELSE "old">>
+
+\* --- Shared helpers, one per function in App.tsx ---
+
+\* leaveRoute: setTrail([]) and setPathPicks({})
+LeaveRoute == follow' = NoRoute /\ followBy' = "none"
+
+NoWorker == phase' = "none" /\ workerFor' = NoGoal /\ lastKind' = "none" /\ queued' = NoGoal
+
+\* stopWorker: clears the deadline and the idle timer, and terminates the worker
+StopWorker == deadline' = "none" /\ idleTimer' = FALSE /\ idleRef' = FALSE /\ NoWorker
+
+NothingSolved ==
+  /\ solved' = NoRoute /\ improving' = FALSE /\ better' = NoRoute
+  /\ starts' = NoRoute /\ betterStarts' = NoRoute
+
+\* A freshly mounted Planner. planFromHash reads its plan from the address bar, so a shared link starts on a non-empty
+\* plan. loadRouteView and loadCachedSnapshot read the view and the prices from the browser.
 Init ==
   /\ plan \in OptPlans
-  /\ effectSynced = (plan = "none")
-  /\ solveStatus = "idle"
-  /\ solvedPlan = "none"
-  /\ solvedKind = "none"
-  /\ betterPlan = "none"
-  /\ errorPlan = "none"
-  /\ workerState = "none"
-  /\ workerPlan = "none"
-  /\ deadline = "none"
-  /\ deadlineKind = "none"
-  /\ followPlan = "none"
-  /\ followKind = "none"
-  /\ draftShown = FALSE
-  /\ crashed = FALSE
+  /\ mode \in {"steps", "cost"}
+  /\ prices \in {"stale", "fresh"}
+  /\ view \in {"steps", "path"}
+  /\ effectSynced = FALSE
+  /\ solveStatus = "idle" /\ solved = NoRoute /\ improving = FALSE /\ better = NoRoute
+  /\ starts = NoRoute /\ betterStarts = NoRoute /\ errorFor = NoGoal
+  /\ follow = NoRoute /\ followBy = "none"
+  /\ debounce = NoGoal /\ live = FALSE /\ deadline = "none" /\ idleRef = FALSE /\ idleTimer = FALSE
+  /\ phase = "none" /\ workerFor = NoGoal /\ lastKind = "none" /\ queued = NoGoal
+  /\ draftShown = FALSE /\ interrupted = FALSE /\ crashed = FALSE
 
-SelectPlanA ==
+\* --- The player and the prices ---
+
+PlayerChanges ==
   /\ ~crashed
-  /\ plan # "A"
-  /\ plan' = "A"
   /\ effectSynced' = FALSE
-  /\ UNCHANGED <<solveStatus, solvedPlan, solvedKind, betterPlan, errorPlan, workerState, workerPlan, deadline, deadlineKind, followPlan, followKind, crashed, draftShown>>
+  /\ UNCHANGED <<prices, screen, following, view, timers, worker, interrupted, crashed>>
 
-SelectPlanB ==
+\* Any change of topologyKey, including a start picked from Starts (startWith), which only sets the item and the picks.
+SelectPlan == (\E p \in Plans \ {plan} : plan' = p) /\ UNCHANGED mode /\ PlayerChanges
+
+\* Removing the last affix, or any other change that leaves nothing to solve.
+ClearPlan == plan # "none" /\ plan' = "none" /\ UNCHANGED mode /\ PlayerChanges
+
+\* selectPlanMode. Editing the base price or asking for new prices takes the same path: a new goal on the same graph.
+SwitchMode == mode' \in {"steps", "cost"} \ {mode} /\ UNCHANGED plan /\ PlayerChanges
+
+\* The automatic fetch of refreshPrices succeeds: setPriceSnapshot, a dependency of the solve effect in every mode.
+\* The effect then leaves the route the player is in (leaveRoute). `interrupted` notes that here, and only for a route
+\* that is not .stale: leaving that one is the player's own doing.
+PricesLand ==
   /\ ~crashed
-  /\ plan # "B"
-  /\ plan' = "B"
+  /\ prices = "loading"
+  /\ prices' = "fresh"
   /\ effectSynced' = FALSE
-  /\ UNCHANGED <<solveStatus, solvedPlan, solvedKind, betterPlan, errorPlan, workerState, workerPlan, deadline, deadlineKind, followPlan, followKind, crashed, draftShown>>
+  /\ interrupted' = (interrupted \/ (follow # NoRoute /\ effectSynced /\ solveStatus = "done"))
+  /\ UNCHANGED <<plan, mode, screen, following, view, timers, worker, crashed>>
 
-\* Removing the last affix, or any other change that leaves nothing to solve: clearing one of a Magic
-\* item's two modifiers (magicIncomplete), or wanting only what is already on it (nothingToMake).
-ClearPlan ==
-  /\ ~crashed
-  /\ plan # "none"
-  /\ plan' = "none"
-  /\ effectSynced' = FALSE
-  /\ UNCHANGED <<solveStatus, solvedPlan, solvedKind, betterPlan, errorPlan, workerState, workerPlan, deadline, deadlineKind, followPlan, followKind, crashed, draftShown>>
+\* --- The solve effect and its debounce timer ---
 
-\* React cleanup clears the debounce timer and the deadline, and terminates any live Worker (HTML DedicatedWorker.terminate),
-\* then runs the solve effect body: setTrail([]), keeping solved (.stale) when busy.
+CanReuse(goal) == phase # "none" /\ idleRef /\ workerFor[1] = goal[1]
+
+\* The solve effect (and, in the same flush, the effect that fetches stale prices once in cost mode). It clears the
+\* debounce and idle timers, raises solveGenRef, leaves the route, and stops the worker unless it is idle and has the
+\* graph of this plan. `solved` stays as the .stale route when busy.
 RunSolveEffect ==
   /\ ~crashed
   /\ ~effectSynced
   /\ effectSynced' = TRUE
-  /\ followPlan' = "none"
-  /\ followKind' = "none"
+  /\ prices' = IF prices = "stale" /\ mode = "cost" THEN "loading" ELSE prices
+  /\ live' = FALSE
+  /\ debounce' = Wanted
+  /\ LeaveRoute
+  /\ errorFor' = NoGoal
   /\ draftShown' = FALSE
-  /\ deadline' = "none"
-  /\ deadlineKind' = "none"
   /\ IF plan = "none"
-       THEN /\ solveStatus' = "idle"
-            /\ solvedPlan' = "none"
-            /\ solvedKind' = "none"
-            /\ betterPlan' = "none"
-            /\ errorPlan' = "none"
-            /\ workerState' = "none"
-            /\ workerPlan' = "none"
+       THEN solveStatus' = "idle" /\ NothingSolved
        ELSE /\ solveStatus' = "busy"
-            /\ errorPlan' = "none"
-            /\ workerState' = "debouncing"
-            /\ workerPlan' = plan
-            /\ UNCHANGED <<solvedPlan, solvedKind, betterPlan>>
-  /\ UNCHANGED <<plan, crashed>>
+            /\ UNCHANGED <<solved, improving, better, starts, betterStarts>>
+  /\ IF CanReuse(Wanted)
+       THEN idleTimer' = FALSE /\ UNCHANGED <<deadline, idleRef, worker>>
+       ELSE StopWorker
+  /\ UNCHANGED <<plan, mode, view, interrupted, crashed>>
 
-\* 250ms debounce timer fires, spawns a Worker that receives SOLVE and starts the 30 s deadline.
+\* The 250 ms timer fires. An idle worker with the right graph gets RESOLVE, which waits in its queue while it is still
+\* computing STARTS of the last solve. Otherwise a new worker gets SOLVE. Both install new handlers and a deadline.
 FireDebounceTimer ==
   /\ ~crashed
-  /\ workerState = "debouncing"
-  /\ workerState' = "running"
-  /\ deadline' = workerPlan
-  /\ deadlineKind' = "fail"
-  /\ UNCHANGED <<plan, effectSynced, solveStatus, solvedPlan, solvedKind, betterPlan, errorPlan, workerPlan, followPlan, followKind, crashed, draftShown>>
+  /\ debounce # NoGoal
+  /\ debounce' = NoGoal
+  /\ live' = TRUE
+  /\ deadline' = "fail"
+  /\ idleRef' = FALSE
+  /\ IF CanReuse(debounce) /\ phase = "lateStarts"
+       THEN queued' = debounce /\ UNCHANGED <<phase, workerFor, lastKind, idleTimer>>
+       ELSE /\ phase' = "solve" /\ workerFor' = debounce /\ lastKind' = "none" /\ queued' = NoGoal
+            /\ idleTimer' = IF CanReuse(debounce) THEN idleTimer ELSE FALSE
+  /\ UNCHANGED <<inputs, screen, following, view, interrupted, crashed>>
 
-\* Worker posts its only SOLVED; onmessage clears the deadline and trail, then updates solved and solve.
+\* --- Messages from the worker ---
+\* onmessage returns at once unless `live`, then clears the deadline for a message of any type.
+
+\* SOLVED without `improving` as the first answer. It replaces a .stale route even while the player follows that one.
 WorkerSolved ==
   /\ ~crashed
-  /\ workerState = "running"
-  /\ solvedPlan' = workerPlan
-  /\ solvedKind' = "final"
-  /\ betterPlan' = "none"
+  /\ phase = "solve"
+  /\ live
+  /\ solved' = Route(workerFor, "final") /\ improving' = FALSE /\ better' = NoRoute
+  /\ starts' = NoRoute /\ betterStarts' = NoRoute
   /\ solveStatus' = "done"
-  /\ errorPlan' = "none"
-  /\ workerState' = "none"
-  /\ workerPlan' = "none"
+  /\ LeaveRoute
   /\ deadline' = "none"
-  /\ deadlineKind' = "none"
-  /\ followPlan' = "none"
-  /\ followKind' = "none"
-  /\ UNCHANGED <<plan, effectSynced, crashed, draftShown>>
+  /\ lastKind' = "final"
+  /\ phase' = IF workerFor[2] = "steps" THEN "refine" ELSE "starts"
+  /\ UNCHANGED <<inputs, errorFor, draftShown, view, debounce, live, idleRef, idleTimer, workerFor, queued, interrupted, crashed>>
 
-\* Worker posts SOLVED with `improving`: the same, but the Worker goes on and the timer now calls settle.
+\* SOLVED with `improving` (a SOLVE, or a RESOLVE whose essences no longer match): the timer now calls settle.
 WorkerDraft ==
   /\ ~crashed
-  /\ workerState = "running"
-  /\ solvedPlan' = workerPlan
-  /\ solvedKind' = "draft"
-  /\ betterPlan' = "none"
+  /\ phase = "solve"
+  /\ live
+  /\ solved' = Route(workerFor, "draft") /\ improving' = TRUE /\ better' = NoRoute
+  /\ starts' = NoRoute /\ betterStarts' = NoRoute
   /\ solveStatus' = "done"
-  /\ errorPlan' = "none"
-  /\ workerState' = "improving"
-  /\ deadline' = workerPlan
-  /\ deadlineKind' = "settle"
-  /\ followPlan' = "none"
-  /\ followKind' = "none"
   /\ draftShown' = TRUE
-  /\ UNCHANGED <<plan, effectSynced, workerPlan, crashed>>
+  /\ LeaveRoute
+  /\ deadline' = "settle"
+  /\ lastKind' = "draft"
+  /\ phase' = IF workerFor[2] = "steps" THEN "improve" ELSE "draftStarts"
+  /\ UNCHANGED <<inputs, errorFor, view, debounce, live, idleRef, idleTimer, workerFor, queued, interrupted, crashed>>
 
-\* The second SOLVED. While the player follows a route (following.current) it only goes to solved.better.
+\* The second SOLVED (hasDraft). While the player is in a route (following.current) it only goes to solved.better.
 WorkerBetter ==
   /\ ~crashed
-  /\ workerState = "improving"
-  /\ IF followPlan = "none"
-       THEN /\ solvedPlan' = workerPlan
-            /\ solvedKind' = "final"
-            /\ betterPlan' = "none"
-       ELSE /\ betterPlan' = workerPlan
-            /\ UNCHANGED <<solvedPlan, solvedKind>>
+  /\ phase = "improve"
+  /\ live
+  /\ improving' = FALSE
+  /\ betterStarts' = NoRoute
+  /\ IF follow = NoRoute
+       THEN solved' = Route(workerFor, "final") /\ starts' = NoRoute /\ better' = NoRoute
+       ELSE better' = Route(workerFor, "final") /\ UNCHANGED <<solved, starts>>
   /\ solveStatus' = "done"
-  /\ workerState' = "none"
-  /\ workerPlan' = "none"
   /\ deadline' = "none"
-  /\ deadlineKind' = "none"
-  /\ UNCHANGED <<plan, effectSynced, errorPlan, followPlan, followKind, draftShown, crashed>>
+  /\ lastKind' = "final"
+  /\ phase' = IF workerFor[2] = "steps" THEN "refine" ELSE "starts"
+  /\ UNCHANGED <<inputs, errorFor, draftShown, following, view, debounce, live, idleRef, idleTimer, workerFor, queued, interrupted, crashed>>
 
-\* DRAFT_KEPT, or the Worker crashes after the draft (settle): the draft stays.
 WorkerKeepsDraft ==
   /\ ~crashed
-  /\ workerState = "improving"
-  /\ workerState' = "none"
-  /\ workerPlan' = "none"
+  /\ phase = "improve"
+  /\ live
+  /\ improving' = FALSE
   /\ deadline' = "none"
-  /\ deadlineKind' = "none"
-  /\ UNCHANGED <<plan, effectSynced, solveStatus, solvedPlan, solvedKind, betterPlan, errorPlan, followPlan, followKind, draftShown, crashed>>
+  /\ phase' = "refine"
+  /\ UNCHANGED <<inputs, solveStatus, solved, better, starts, betterStarts, errorFor, draftShown, following, view,
+                 debounce, live, idleRef, idleTimer, workerFor, lastKind, queued, interrupted, crashed>>
 
-\* showBetter: the button in #bar while following, or the effect on `better` once the trail is empty.
-ShowBetter ==
+\* The page's half of STARTS: updateLatest puts them on the better route if there is one.
+HearStarts ==
+  /\ IF live
+       THEN /\ deadline' = "none"
+            /\ IF better # NoRoute
+                 THEN betterStarts' = Route(workerFor, lastKind) /\ UNCHANGED starts
+                 ELSE starts' = Route(workerFor, lastKind) /\ UNCHANGED betterStarts
+       ELSE UNCHANGED <<deadline, starts, betterStarts>>
+  /\ UNCHANGED <<inputs, solveStatus, solved, improving, better, errorFor, draftShown, following, view,
+                 debounce, live, idleRef, idleTimer, interrupted, crashed>>
+
+\* Cost mode: show posts STARTS right after each SOLVED, so also while it goes on to improve the draft.
+WorkerDraftStarts ==
   /\ ~crashed
-  /\ betterPlan # "none"
-  /\ solvedPlan' = betterPlan
-  /\ solvedKind' = "final"
-  /\ betterPlan' = "none"
-  /\ followPlan' = "none"
-  /\ followKind' = "none"
-  /\ UNCHANGED <<plan, effectSynced, solveStatus, errorPlan, workerState, workerPlan, deadline, deadlineKind, draftShown, crashed>>
+  /\ phase = "draftStarts"
+  /\ phase' = "improve"
+  /\ HearStarts
+  /\ UNCHANGED <<workerFor, lastKind, queued>>
 
-\* Worker posts ERROR or crashes; fail clears the deadline, trail and solved, and sets error.
+WorkerStarts ==
+  /\ ~crashed
+  /\ phase = "starts"
+  /\ phase' = "refine"
+  /\ HearStarts
+  /\ UNCHANGED <<workerFor, lastKind, queued>>
+
+\* Steps mode: finish posts STARTS after REFINED. The worker then takes the RESOLVE that came in the meantime.
+WorkerLateStarts ==
+  /\ ~crashed
+  /\ phase = "lateStarts"
+  /\ HearStarts
+  /\ IF queued = NoGoal
+       THEN phase' = "idle" /\ UNCHANGED <<workerFor, lastKind, queued>>
+       ELSE phase' = "solve" /\ workerFor' = queued /\ lastKind' = "none" /\ queued' = NoGoal
+
+\* REFINED: the page takes the worker for idle and keeps it for WORKER_IDLE_MS.
+WorkerRefined ==
+  /\ ~crashed
+  /\ phase = "refine"
+  /\ live
+  /\ deadline' = "none"
+  /\ idleRef' = TRUE
+  /\ idleTimer' = TRUE
+  /\ phase' = IF workerFor[2] = "steps" THEN "lateStarts" ELSE "idle"
+  /\ UNCHANGED <<inputs, screen, following, view, debounce, live, workerFor, lastKind, queued, interrupted, crashed>>
+
+\* fail: stopWorker, leaveRoute, setSolved(null) and the error. draftShown stays, so that failing after a draft shows.
+Fail(goal) ==
+  /\ StopWorker
+  /\ LeaveRoute
+  /\ NothingSolved
+  /\ solveStatus' = "error"
+  /\ errorFor' = goal
+  /\ UNCHANGED draftShown
+
+\* settle: stopWorker, and the route on screen stays
+Settle ==
+  /\ StopWorker
+  /\ improving' = FALSE
+  /\ UNCHANGED <<solveStatus, solved, better, starts, betterStarts, errorFor, draftShown, following>>
+
+\* ERROR, or worker.onerror before the first SOLVED of this solve.
 WorkerError ==
   /\ ~crashed
-  /\ workerState = "running"
-  /\ solvedPlan' = "none"
-  /\ solvedKind' = "none"
-  /\ betterPlan' = "none"
-  /\ solveStatus' = "error"
-  /\ errorPlan' = workerPlan
-  /\ workerState' = "none"
-  /\ workerPlan' = "none"
-  /\ deadline' = "none"
-  /\ deadlineKind' = "none"
-  /\ followPlan' = "none"
-  /\ followKind' = "none"
-  /\ draftShown' = FALSE
-  /\ UNCHANGED <<plan, effectSynced, crashed>>
+  /\ phase = "solve" \/ queued # NoGoal
+  /\ live
+  /\ Fail(IF queued # NoGoal THEN queued ELSE workerFor)
+  /\ UNCHANGED <<inputs, view, debounce, live, interrupted, crashed>>
 
-\* The 30 s deadline fires and calls fail, which terminates the Worker. Its guard is only the pending timer,
-\* not a running Worker, so a path that forgets clearTimeout(deadline) fails the plan on screen.
+\* worker.onerror = settle, from the first SOLVED on.
+WorkerCrashesLater ==
+  /\ ~crashed
+  /\ phase \in {"draftStarts", "improve", "starts", "refine", "lateStarts"}
+  /\ queued = NoGoal
+  /\ live
+  /\ Settle
+  /\ UNCHANGED <<inputs, view, debounce, live, interrupted, crashed>>
+
+\* --- Timers. Their guard is only the pending timer, so a path that forgets to clear one shows. ---
+
 SolveTimesOut ==
   /\ ~crashed
-  /\ deadlineKind = "fail"
-  /\ solvedPlan' = "none"
-  /\ solvedKind' = "none"
-  /\ betterPlan' = "none"
-  /\ solveStatus' = "error"
-  /\ errorPlan' = deadline
-  /\ workerState' = "none"
-  /\ workerPlan' = "none"
-  /\ deadline' = "none"
-  /\ deadlineKind' = "none"
-  /\ followPlan' = "none"
-  /\ followKind' = "none"
-  /\ draftShown' = FALSE
-  /\ UNCHANGED <<plan, effectSynced, crashed>>
+  /\ deadline = "fail"
+  /\ IF live
+       THEN Fail(IF queued # NoGoal THEN queued ELSE workerFor)
+       ELSE deadline' = "none" /\ UNCHANGED <<screen, following, idleRef, idleTimer, worker>>
+  /\ UNCHANGED <<inputs, view, debounce, live, interrupted, crashed>>
 
-\* The improve timer fires and calls settle, which terminates the Worker and keeps the draft.
 ImproveTimesOut ==
   /\ ~crashed
-  /\ deadlineKind = "settle"
-  /\ workerState' = "none"
-  /\ workerPlan' = "none"
-  /\ deadline' = "none"
-  /\ deadlineKind' = "none"
-  /\ UNCHANGED <<plan, effectSynced, solveStatus, solvedPlan, solvedKind, betterPlan, errorPlan, followPlan, followKind, draftShown, crashed>>
+  /\ deadline = "settle"
+  /\ IF live
+       THEN Settle
+       ELSE deadline' = "none" /\ UNCHANGED <<screen, following, idleRef, idleTimer, worker>>
+  /\ UNCHANGED <<inputs, view, debounce, live, interrupted, crashed>>
 
-\* Clicking "Follow along" (#bar .go, goTo(startSit)) or an Outcome (src/ui/nodes.tsx),
-\* both remain clickable while the displayed route is .stale (solveStatus = "busy").
+\* The idle timer calls stopWorker without looking at the generation.
+IdleTimesOut ==
+  /\ ~crashed
+  /\ idleTimer
+  /\ StopWorker
+  /\ UNCHANGED <<inputs, screen, following, view, debounce, live, interrupted, crashed>>
+
+\* --- Following a route ---
+
+\* "Follow along" in #bar or an Outcome (goTo), or an outcome in the step-by-step view (pickOnPath).
+\* All stay clickable while the route is .stale.
 StartFollow ==
   /\ ~crashed
-  /\ solvedPlan # "none"
-  /\ followPlan = "none"
-  /\ followPlan' = solvedPlan
-  /\ followKind' = solvedKind
-  /\ UNCHANGED <<plan, effectSynced, solveStatus, solvedPlan, solvedKind, betterPlan, errorPlan, workerState, workerPlan, deadline, deadlineKind, crashed, draftShown>>
+  /\ solved # NoRoute
+  /\ follow = NoRoute
+  /\ follow' = solved
+  /\ followBy' = IF view = "steps" THEN "trail" ELSE "picks"
+  /\ UNCHANGED <<inputs, screen, view, timers, worker, interrupted, crashed>>
 
-\* Clicking "Step back" (to empty trail) or "Stop following", or picking a step in #bar.
+\* "Step back" to an empty trail, "Stop following", a step in #bar, or "usual path".
 StopFollow ==
   /\ ~crashed
-  /\ followPlan # "none"
-  /\ followPlan' = "none"
-  /\ followKind' = "none"
-  /\ UNCHANGED <<plan, effectSynced, solveStatus, solvedPlan, solvedKind, betterPlan, errorPlan, workerState, workerPlan, deadline, deadlineKind, crashed, draftShown>>
+  /\ follow # NoRoute
+  /\ LeaveRoute
+  /\ UNCHANGED <<inputs, screen, view, timers, worker, interrupted, crashed>>
 
-\* Clicking the language toggle calls hold(active ? (document.getElementById('s-' + active)?.querySelector('.n') ?? null) : null)
-\* (onLocale). The optional chain no longer throws, but a missing #s-<active> would still lose the
-\* scroll anchor, so the invariant keeps treating that lookup as a failure.
+\* switchView
+SwitchView ==
+  /\ ~crashed
+  /\ solved # NoRoute
+  /\ view' \in {"steps", "path"} \ {view}
+  /\ LeaveRoute
+  /\ UNCHANGED <<inputs, screen, timers, worker, interrupted, crashed>>
+
+\* showBetter: the button in #bar while following, or the effect on `better` once the player is in no route.
+ShowBetter ==
+  /\ ~crashed
+  /\ better # NoRoute
+  /\ solved' = better /\ starts' = betterStarts
+  /\ better' = NoRoute /\ betterStarts' = NoRoute /\ improving' = FALSE
+  /\ LeaveRoute
+  /\ UNCHANGED <<inputs, solveStatus, errorFor, draftShown, view, timers, worker, interrupted, crashed>>
+
+\* The language toggle holds on to #s-<active>, which only the "steps" view of the followed route has (onLocale).
+\* The optional chain no longer throws, but a missing node would still lose the scroll anchor, so it counts as a failure.
 SwitchLocale ==
   /\ ~crashed
-  /\ crashed' = (followPlan # "none" /\ <<followPlan, followKind>> # <<solvedPlan, solvedKind>>)
-  /\ UNCHANGED <<plan, effectSynced, solveStatus, solvedPlan, solvedKind, betterPlan, errorPlan, workerState, workerPlan, deadline, deadlineKind, followPlan, followKind, draftShown>>
+  /\ crashed' = (followBy = "trail" /\ (follow # solved \/ view # "steps"))
+  /\ UNCHANGED <<inputs, screen, following, view, timers, worker, interrupted>>
 
-\* App changes session.id, the key of Planner, so React unmounts it (its cleanup clears both timers
-\* and terminates the Worker) and mounts a new one in the same step. Causes: "Start over" and a pasted item
-\* (onGo), and popstate, which covers Undo, back/forward and a link opened in this tab.
+\* App changes session.id, the key of Planner, so React unmounts it (its cleanups clear the timers, terminate the worker
+\* and drop a price fetch) and mounts a new one in the same step. Causes: "Start over" and a pasted item (onGo), and
+\* popstate, which covers Undo, back/forward and a link opened in this tab.
 RemountPlanner ==
   /\ ~crashed
   /\ plan' \in OptPlans
-  /\ effectSynced' = (plan' = "none")
+  /\ mode' \in {"steps", "cost"}
+  /\ prices' = IF prices = "fresh" THEN "fresh" ELSE "stale"
+  /\ effectSynced' = FALSE
   /\ solveStatus' = "idle"
-  /\ solvedPlan' = "none"
-  /\ solvedKind' = "none"
-  /\ betterPlan' = "none"
-  /\ errorPlan' = "none"
-  /\ workerState' = "none"
-  /\ workerPlan' = "none"
-  /\ deadline' = "none"
-  /\ deadlineKind' = "none"
-  /\ followPlan' = "none"
-  /\ followKind' = "none"
+  /\ errorFor' = NoGoal
   /\ draftShown' = FALSE
-  /\ UNCHANGED crashed
+  /\ NothingSolved
+  /\ LeaveRoute
+  /\ debounce' = NoGoal
+  /\ live' = FALSE
+  /\ StopWorker
+  /\ UNCHANGED <<view, interrupted, crashed>>
 
 \* Stuttering action after crash so NoDeadlock only flags unintended deadlocks.
 CrashedIdle ==
@@ -297,21 +417,29 @@ CrashedIdle ==
   /\ UNCHANGED vars
 
 Next ==
-  \/ SelectPlanA
-  \/ SelectPlanB
+  \/ SelectPlan
   \/ ClearPlan
+  \/ SwitchMode
+  \/ PricesLand
   \/ RunSolveEffect
   \/ FireDebounceTimer
   \/ WorkerSolved
   \/ WorkerDraft
   \/ WorkerBetter
   \/ WorkerKeepsDraft
-  \/ ShowBetter
+  \/ WorkerDraftStarts
+  \/ WorkerStarts
+  \/ WorkerLateStarts
+  \/ WorkerRefined
   \/ WorkerError
+  \/ WorkerCrashesLater
   \/ SolveTimesOut
   \/ ImproveTimesOut
+  \/ IdleTimesOut
   \/ StartFollow
   \/ StopFollow
+  \/ SwitchView
+  \/ ShowBetter
   \/ SwitchLocale
   \/ RemountPlanner
   \/ CrashedIdle
@@ -321,32 +449,43 @@ Spec == Init /\ [][Next]_vars
 \* --- Safety Invariants ---
 
 DoneMatchesCurrentPlan ==
-  (effectSynced /\ solveStatus = "done") => (plan # "none" /\ solvedPlan = plan)
+  (effectSynced /\ solveStatus = "done") => (plan # "none" /\ GoalOf(solved) = Wanted)
 
 ErrorMatchesCurrentPlan ==
-  (effectSynced /\ solveStatus = "error") => (plan # "none" /\ errorPlan = plan)
+  (effectSynced /\ solveStatus = "error") => (plan # "none" /\ errorFor = Wanted)
 
 IdleHasNoRoute ==
-  (effectSynced /\ plan = "none") => (solveStatus = "idle" /\ solvedPlan = "none" /\ followPlan = "none")
+  (effectSynced /\ plan = "none") => (solveStatus = "idle" /\ solved = NoRoute /\ follow = NoRoute)
 
-FollowAlongMatchesRoute ==
-  (followPlan # "none") => (solvedPlan = followPlan /\ solvedKind = followKind)
+FollowAlongMatchesRoute == (follow # NoRoute) => (follow = solved)
 
 LocaleSwitchSafe == ~crashed
 
 \* A finished or cancelled solve leaves no timer behind that could later replace its route with an error.
 DeadlineBelongsToSolve ==
-  
-  /\ (deadlineKind = "fail") => (workerState = "running" /\ deadline = workerPlan)
-  /\ (deadlineKind = "settle") => (workerState = "improving" /\ deadline = workerPlan)
-  /\ (deadline = "none") <=> (deadlineKind = "none")
+  /\ (deadline = "fail") => (live /\ (phase = "solve" \/ queued # NoGoal))
+  /\ (deadline = "settle") => (live /\ phase \in {"draftStarts", "improve"})
 
 \* Failing to improve a route never takes it away.
-DraftIsNeverLost ==
-  draftShown => (solveStatus = "done" /\ solvedPlan # "none")
+DraftIsNeverLost == draftShown => (solveStatus = "done" /\ solved # NoRoute)
 
 \* A waiting route is a better version of the one on screen, never one for another plan.
-BetterMatchesRoute ==
-  (betterPlan # "none") => (solvedPlan = betterPlan)
+BetterMatchesRoute == (better # NoRoute) => (GoalOf(solved) = GoalOf(better))
+
+\* The list of half-made items belongs to the route it is shown with.
+StartsMatchRoute ==
+  /\ (starts # NoRoute) => (starts = solved)
+  /\ (betterStarts # NoRoute) => (betterStarts = better)
+
+\* "Solving…" always ends: in a route, or in an error once the deadline passes.
+SolvingIsBounded ==
+  (effectSynced /\ solveStatus = "busy") => (debounce # NoGoal \/ (live /\ deadline = "fail"))
+
+\* So does "improving".
+ImprovingIsBounded ==
+  (effectSynced /\ solveStatus = "done" /\ improving) => (live /\ deadline = "settle")
+
+\* Only the player's own change takes them out of a route of their current plan.
+FollowingIsNotInterrupted == ~interrupted
 
 ====
