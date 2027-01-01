@@ -45,8 +45,8 @@ import type { RefinedCount } from './solver/refine';
 import type { RouteMap } from './solver/routeMap';
 import type { WorkerRequest, WorkerResponse } from './solver/solver.worker';
 import {
-  accepted, addRareMod, availablePoolSlots, canKeep, canTarget, carryMagic, carryPicks, clashEntriesFor, clashWith, defaultMinReq, effectiveGroups, findHeldById, findOnRare, fitRare, heldMagic, isHeldOnly, plainRare,
-  kindsFor, poolMatchesMod, slotsOf, sourceTaken, toRareStart, toTarget, usedSlots, withSource, type AffixKind, type Clash, type Held, type MagicPlan, type Pick, type RarePlan,
+  accepted, activePicks, addRareMod, availablePoolSlots, canKeep, carryMagic, carryPicks, clashEntriesFor, clashWith, defaultMinReq, effectiveGroups, findHeldById, findOnRare, fitRare, heldMagic, isHeldOnly, picksAfterAdding, picksAfterRemoving, plainRare,
+  kindsFor, poolMatchesMod, slotsOf, sourceTaken, toRareStart, toTarget, usedSlots, withoutAbsorbed, withoutLost, withSource, type AffixKind, type Clash, type Held, type MagicPlan, type Pick, type RarePlan,
 } from './ui/affixes';
 import { useCanvas, useNarrow } from './ui/canvas';
 import { AffixPicker, BaseCard, Branch, HeldAffixPicker, HeldMod, Img, Picked, Rich, SideTag, Step, times, type MagicAffixRole } from './ui/nodes';
@@ -222,14 +222,6 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     [base, resolvedRunes, itemClass]
   );
   const kinds = useMemo(() => (baseId ? kindsFor(data, baseId, ilvl, runeIds) : []), [data, baseId, ilvl, runeIds]);
-  const picked = useMemo(
-    () =>
-      picks.flatMap((pick) => {
-        const kind = kinds.find((k) => k.key === pick.key);
-        return kind ? [{ kind, pick }] : [];
-      }),
-    [picks, kinds]
-  );
 
   const heldMods = useMemo<readonly Held[]>(
     () =>
@@ -237,6 +229,16 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
         (h) => h !== null
       ),
     [magic, rare, kinds]
+  );
+  /** The picks as the player sees them now; the rest wait for a modifier to leave the Magic item. */
+  const ownPicks = useMemo(() => (rare ? picks : activePicks(picks, heldMods)), [picks, heldMods, rare]);
+  const picked = useMemo(
+    () =>
+      ownPicks.flatMap((pick) => {
+        const kind = kinds.find((k) => k.key === pick.key);
+        return kind ? [{ kind, pick }] : [];
+      }),
+    [ownPicks, kinds]
   );
   const heldBySide = (side: AffixSide) => heldMods.filter((h) => h.kind.side === side);
   /**
@@ -278,12 +280,6 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     setMagicSide(null);
     setResolving(null);
   };
-  /** Drops targets nothing can add once the item no longer has them. */
-  const withoutLost = (list: readonly Pick[], of: readonly AffixKind[], item: RarePlan | null) =>
-    list.filter((p) => {
-      const kind = of.find((k) => k.key === p.key);
-      return !kind || canTarget(kind, item);
-    });
 
   const moveTo = (id: string, lvl: number, nextRunes: readonly CraftingRuneId[] = runeIds) => {
     const nextBase = data.bases.find((b) => b.id === id)!;
@@ -474,7 +470,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
         {
           base,
           ilvl,
-          picks,
+          picks: ownPicks,
           mechs,
           disabled,
           orbTier,
@@ -487,7 +483,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
         },
         kinds
       ),
-    [base, ilvl, picks, mechs, disabled, orbTier, magic, rare, runeIds, planMode, priceFallbackFrom, basePrice, basePriceUnit, kinds]
+    [base, ilvl, ownPicks, mechs, disabled, orbTier, magic, rare, runeIds, planMode, priceFallbackFrom, basePrice, basePriceUnit, kinds]
   );
   const linkAt = (path: string) => `${location.origin}${path}${location.search}${hash}`;
   const link = linkAt(pathFor(locale));
@@ -857,7 +853,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                       onTier={(minReq) => {
                         const others = picks.filter((p) => p.key !== kind.key);
                         // Back at the tier on the item, the target follows the item again.
-                        if (held && !rare) setPicks(minReq === held.requiredLevel ? others : [...others, { key: kind.key, minReq }]);
+                        if (held && !rare) setPicks([...others, { key: kind.key, minReq, ...(minReq === held.requiredLevel ? { via: 'follows' as const } : {}) }]);
                         else setPicks(picks.map((p) => (p.key === kind.key ? { ...p, minReq } : p)));
                       }}
                       onPick={(next) => {
@@ -868,7 +864,8 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                               availablePoolSlots(kind, next, chosen, picked, maxSide)
                             )
                           : 1;
-                        setPicks(picks.map((p) => (p.key === kind.key ? { ...next, count: Math.min(next.count ?? 1, maxC) } : p)));
+                        const changed = { ...next, count: Math.min(next.count ?? 1, maxC) };
+                        setPicks(withoutAbsorbed(picks, kinds, kind, changed).map((p) => (p.key === kind.key ? changed : p)));
                       }}
                       onRemove={() => setPicks(picks.filter((p) => p.key !== kind.key))}
                     />
@@ -889,7 +886,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                     disabledEssenceTiers={disabledEssenceTiers}
                     onAdd={(k) => {
                       const next: Pick = k.pool ? { key: k.key, minReq: defaultMinReq(k), count: 1 } : { key: k.key, minReq: defaultMinReq(k) };
-                      setPicks([...picks, next]);
+                      setPicks([...(k.pool ? withoutAbsorbed(picks, kinds, k, next) : picks), next]);
                       setNote(null);
                     }}
                   />
@@ -964,7 +961,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
       taken: (s: typeof x.source) => sourceTaken(rare.mods, kinds, mod.id, s),
       onKeep: (keep: boolean) => {
         const others = picks.filter((p) => p.key !== kind.key);
-        setPicks(keep ? [...others, { key: kind.key, minReq: mod.requiredLevel }] : others);
+        setPicks(keep ? [...others, { key: kind.key, minReq: mod.requiredLevel, via: 'ticked' }] : others);
       },
       onSource: (s: typeof x.source) => setRare({ ...rare, mods: withSource(rare.mods, kinds, mod.id, s) }),
     };
@@ -976,16 +973,19 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   const addMagicMod = (modId: string) => {
     const held = rare && findOnRare(kinds, modId);
     if (held) {
+      setPicks(picksAfterAdding(picks, held.kind, 'rare'));
       return setRare({ mods: addRareMod(rare.mods, kinds, held), unread: rare.unread.filter((_, i) => i !== resolving) });
     }
+    const added = findHeldById(kinds, modId);
+    if (added) setPicks(picksAfterAdding(picks, added.kind, 'magic'));
     const ids = magic?.modIds ?? [];
     setMagic(heldMagic({ modIds: [...ids, modId] }));
   };
   const replaceMagicMod = (oldModId: string, newModId: string) => {
     if (rare) {
       const [from, to] = [findOnRare(kinds, oldModId), findOnRare(kinds, newModId)];
-      // Kept at the tier it has, so it follows a correction of that tier.
-      setPicks(picks.map((p) => (from && to && p.key === from.kind.key && p.minReq === from.mod.requiredLevel ? { ...p, minReq: to.mod.requiredLevel } : p)));
+      // Ticked at the tier it has, so it follows a correction of that tier.
+      setPicks(picks.map((p) => (from && to && p.via === 'ticked' && p.key === from.kind.key && p.minReq === from.mod.requiredLevel ? { ...p, minReq: to.mod.requiredLevel } : p)));
       return setRare({ ...rare, mods: rare.mods.map((x) => (x.modId === oldModId ? { ...x, modId: newModId } : x)) });
     }
     const ids = magic?.modIds ?? [];
@@ -993,8 +993,10 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   };
   const removeMagicMod = (modId: string) => {
     if (rare) {
-      setPicks(picks.filter((p) => p.key !== findOnRare(kinds, modId)?.kind.key));
-      return setRare({ ...rare, mods: rare.mods.filter((x) => x.modId !== modId) });
+      const next = { ...rare, mods: rare.mods.filter((x) => x.modId !== modId) };
+      const removed = findOnRare(kinds, modId);
+      if (removed) setPicks(picksAfterRemoving(picks, kinds, removed.kind, next));
+      return setRare(next);
     }
     const ids = magic?.modIds ?? [];
     setMagic(heldMagic({ modIds: ids.filter((id) => id !== modId) }));
@@ -1436,8 +1438,6 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                       onPick={(k) => {
                         const modId = k.tiers[0].id;
                         addMagicMod(modId);
-                        // A target still at the default tier was not a choice of tier, so let it follow the item.
-                        if (!rare) setPicks(picks.filter((p) => p.key !== k.key || p.minReq !== defaultMinReq(k)));
                         setNote(null);
                         if (resolving !== null) return closeMagicPicker();
                         const sideCountAfter = heldBySide(magicSide).length + 1;
