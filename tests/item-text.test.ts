@@ -92,6 +92,31 @@ describe('pasted item import', () => {
     expect(mace.skipped).toEqual([]);
   });
 
+  it('allows for catalyst quality, which a plain copy adds to the numbers', () => {
+    const ring = (mods: string[], zh = false) => [
+      ...(zh ? ['稀有度: 稀有', 'Rapture Turn', '黃玉戒指'] : ['Rarity: Rare', 'Rapture Turn', 'Topaz Ring']), '--------',
+      zh ? '品質 (魔力詞綴): +20% (augmented)' : 'Quality (Mana Modifiers): +20% (augmented)', '--------',
+      zh ? '物品等級: 82' : 'Item Level: 82', '--------', ...mods,
+    ].join('\n');
+    const ids = (text: string) => {
+      const result = imported(text);
+      expect(result.skipped).toEqual([]);
+      expect(result.rare!.unread).toEqual([]);
+      return result.rare!.mods.map((m) => m.modId);
+    };
+    // A player's report: 15% light radius and 21% regeneration, both raised by a fifth. Fire Damage is not a Mana modifier.
+    expect(ids(ring(['39% increased Fire Damage', '+45% to Cold Resistance', '25% increased Mana Regeneration Rate', '18% increased Light Radius'])))
+      .toEqual(['FireDamagePercent6', 'ColdResist8', 'LightRadiusAndManaRegeneration3']);
+    expect(ids(ring(['增加25%魔力回復率', '增加18%照亮範圍'], true))).toEqual(['LightRadiusAndManaRegeneration3']);
+    // 45% shows as 54%, which without the quality reads as the tier above; the top roll, 69%, fits no tier at all.
+    expect(ids(ring(['54% increased Mana Regeneration Rate']))).toEqual(['ManaRegeneration4']);
+    expect(ids(ring(['82% increased Mana Regeneration Rate']))).toEqual(['ManaRegeneration6']);
+    // Only a Perfect essence adds this one: 6% shows as 7%.
+    expect(ids(ring(['7% increased maximum Mana (crafted)']))).toEqual(['essence:Perfect Essence of the Mind']);
+    // Ctrl+Alt+C prints the rolls from before quality.
+    expect(ids(ring(['{ Suffix Modifier "of Euphoria" (Tier: 2) — Mana — 20% Increased }', '54(50-59)% increased Mana Regeneration Rate']))).toEqual(['ManaRegeneration5']);
+  });
+
   it('reads an item the character cannot use', () => {
     const text = 'Item Class: Quivers\nRarity: Magic\nYou cannot use this item. Its stats will be ignored\n--------\nBroadhead Quiver of the Lynx\n--------\nItem Level: 80\n--------\n+32 to Dexterity\n--------\nCan only be equipped if you are wielding a Bow.';
     const result = imported(text);

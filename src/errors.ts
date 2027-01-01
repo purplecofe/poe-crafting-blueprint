@@ -16,6 +16,8 @@ export type ErrorDetail =
   | { readonly code: 'rareSourcesClash' }
   | { readonly code: 'tooManyStates'; readonly max: number }
   | { readonly code: 'unreachable' }
+  /** The same for the player's own item, which every attempt starts from. Another start may still work. */
+  | { readonly code: 'startUnreachable' }
   /** The item has no replacement, and its locked junk takes a target's place or every way to finish could ruin it. */
   | { readonly code: 'noSafeRoute' }
   | { readonly code: 'badProbabilities'; readonly sum: number }

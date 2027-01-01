@@ -483,6 +483,8 @@ export interface RawWeaponMod {
   readonly textZh?: string;
   /** Ordered [tag, binaryWeight] pairs preserved from RePoE spawn_weights. */
   readonly spawnWeights: readonly (readonly [string, number])[];
+  /** What catalyst quality can enhance this modifier, e.g. `mana`. */
+  readonly tags?: readonly string[];
   /** Bloodvials that can grant this modifier when domain === 'bloodmarked'. */
   readonly bloodvials?: readonly BloodvialId[];
   /** Warping Rune whose item tag unlocks this modifier. */
@@ -639,7 +641,7 @@ export interface CraftingTargetSpec {
   readonly pool?: CraftingTargetPool;
 }
 
-/** A Magic item to start from. When it cannot be saved, crafting restarts with fresh base items. */
+/** A Magic item to start from. When it cannot be saved, crafting restarts from another one like it. */
 export interface MagicStartSpec {
   readonly modIds: readonly string[];
 }
@@ -674,7 +676,7 @@ export interface PriceSnapshot {
 export interface CostModel {
   readonly mode: OptimizeMode;
   readonly prices: PriceBook;
-  /** What one fresh base costs, in Exalted Orbs. */
+  /** What one base to start from costs, in Exalted Orbs: a fresh one, or another item like the player's own. */
   readonly basePrice?: number;
   /** What an hour of the player's time is worth, in Exalted Orbs. Without it, a route may use bases by the ten thousand. */
   readonly timeValue?: number;

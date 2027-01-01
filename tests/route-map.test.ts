@@ -15,7 +15,7 @@ import { resolveGoalContext, type ResolvedGoalContext } from '../src/rules/trans
 import { buildMdpGraph } from '../src/solver/mdpGraph';
 import { runConcreteMonteCarlo } from '../src/solver/monteCarlo';
 import { actionMaterials, extractRouteMap, type LowJunk, type RouteMap } from '../src/solver/routeMap';
-import { routeOf, solvePolicy } from '../src/solver/solveRoute';
+import { solvePolicy } from '../src/solver/solveRoute';
 import { dataset, JUNK_HEAVY_GOALS, SHIFTED_LIMIT_GOALS, solveGoal, TEST_GOALS, TIMELOST_RUBY, TIMELOST_RUBY_TARGETS, type GoalFixture } from './fixtures';
 
 const t = (group: string, side: 'P' | 'S', minReq: number): CraftingTargetSpec => ({
@@ -183,7 +183,7 @@ describe('Route map built from the solved policy', () => {
         console.log(`== ${c.id} E=${map.expectedSteps.toFixed(1)} bases=${map.bases.toFixed(1)} situations=${situations.length}`);
         console.log(map.shopping.map((x) => `${nameOf(x)}×${x.count.toFixed(1)}`).join(' '));
         for (const s of map.steps) {
-          console.log(`# ${m.steps[s.stepId][0]} (${s.id}) uses=${s.uses.toFixed(2)} sits=${s.situations.length}`);
+          console.log(`# ${m.steps[s.id][0]} (${s.id}) uses=${s.uses.toFixed(2)} sits=${s.situations.length}`);
           for (const x of s.situations.slice(0, 3)) {
             console.log('  ', x.visits.toFixed(2), x.materials.map(nameOf).join('+'), [...x.board.prefixes, ...x.board.suffixes].map((b) => m.slot(b, name, String)).join('/'), x.hint ? m.lowJunk(x.hint) : '');
             for (const o of x.outcomes) console.log('      ', (o.prob * 100).toFixed(1), o.tone, m.outcome(o.text, name), '→', o.nextStepId ?? o.kind);
@@ -268,7 +268,7 @@ describe('Concrete items never get stuck on the solved policy', () => {
   for (const [name, [baseId, targets]] of Object.entries(stuck)) {
     it(name, () => {
       const { ctx, graph, sol } = solveGoal({ id: '', title: '', description: '', baseId, ilvl: 82, targets });
-      const mc = runConcreteMonteCarlo(ctx, graph, sol.policyNames, sol.stepV[graph.startId], { trials: 5000 });
+      const mc = runConcreteMonteCarlo(ctx, graph, sol.policyNames, sol.stepV[0], { trials: 5000 });
       expect(mc.timeoutCount).toBe(0);
       expect(mc.missingPolicyHits).toBe(0);
       expect(Math.abs(mc.gapPct)).toBeLessThan(10);
@@ -284,7 +284,7 @@ describe('Concrete items never get stuck on the solved policy', () => {
     readonly maxStepsPerTrial?: number;
   }[] = [
     {
-      name: 'magic start without Transmutation, so no new base',
+      name: 'magic start without Transmutation',
       fixture: { ...TEST_GOALS[0], targets: TEST_GOALS[0].targets.slice(0, 2) },
       magicStart: {
         modIds: ['LocalIncreasedPhysicalDamagePercent7', 'LocalIncreasedCriticalStrikeChance1'],
@@ -347,7 +347,7 @@ describe('Concrete items never get stuck on the solved policy', () => {
         ...(mcCase.magicStart ? { magicStart: mcCase.magicStart } : {}),
         ...(mcCase.off ? { disabledCurrencies: mcCase.off } : {}),
       });
-      const mc = runConcreteMonteCarlo(ctx, graph, sol.policyNames, sol.stepV[graph.startId], {
+      const mc = runConcreteMonteCarlo(ctx, graph, sol.policyNames, sol.stepV[0], {
         trials: mcCase.trials ?? 5000,
         ...(mcCase.maxStepsPerTrial ? { maxStepsPerTrial: mcCase.maxStepsPerTrial } : {}),
       });
@@ -398,79 +398,42 @@ describe('Magic-item starting route maps', () => {
     }
   };
 
-  it('never sends a Magic item back to a white base when Transmutation is off', () => {
-    const magicStart = { modIds: ['LocalIncreasedPhysicalDamagePercent7', 'LocalIncreasedCriticalStrikeChance1'] };
-    const fixture = { ...physBow4, targets: physBow4.targets.slice(0, 2), disabledCurrencies: ['transmute'] };
-    const { graph, sol, map } = solveMagicRoute(fixture, magicStart);
+  const TWO_TARGETS = ['LocalIncreasedPhysicalDamagePercent7', 'GlobalProjectileSkillGemLevelWeapon5'];
+  const NO_OMENS = { ...ALL_MECHANISMS_ENABLED, omens: false };
+
+  it.each<[string, GoalFixture, readonly string[], CraftingGoal['enabledMechanisms']]>([
+    ['two targets', physBow4, TWO_TARGETS, NO_OMENS],
+    ['two targets of six', TEST_GOALS[2], TWO_TARGETS, ALL_MECHANISMS_ENABLED],
+    ['a target and junk', physBow4, ['LocalIncreasedPhysicalDamagePercent7', 'LocalIncreasedCriticalStrikeChance1'], NO_OMENS],
+    ['one target', physBow4, ['LocalIncreasedPhysicalDamagePercent7'], ALL_MECHANISMS_ENABLED],
+    ['Transmutation off', { ...physBow4, disabledCurrencies: ['transmute'] }, TWO_TARGETS, NO_OMENS],
+  ])('starts over from the same Magic item, never from a white base: %s', (_, fixture, modIds, mechanisms) => {
+    const { ctx, graph, sol, map } = solveMagicRoute(fixture, { modIds }, mechanisms);
     expect(sol.converged).toBe(true);
-    expect(graph.actionsByState.flat().some((a) => a.isRestart)).toBe(false);
-    expect(map.magic).toMatchObject({ freshSteps: Infinity, discardFirst: false });
-    expect(map.bases).toBe(0);
-    expect(map.steps.flatMap((s) => s.situations.flatMap((x) => x.outcomes)).some((o) => o.kind === 'restart')).toBe(false);
-    assertBellmanAndUses(map);
-    // Being able to replace the item can only help.
-    const free = solveMagicRoute({ ...fixture, disabledCurrencies: [] }, magicStart).map;
-    expect(map.expectedSteps).toBeGreaterThanOrEqual(free.expectedSteps * 0.999);
-    // With no way to undo a bad modifier, nothing is certain to work.
-    const goal = { ...fixture, magicStart, disabledCurrencies: ['transmute', 'annul', 'chaos'], enabledMechanisms: ALL_MECHANISMS_ENABLED, restartPenalty: 0 };
-    const doomed = buildMdpGraph(resolveGoalContext(resolveWeaponPool(dataset, goal.baseId, goal.ilvl, DEFAULT_COMMUNITY_OVERLAY), goal));
-    expect(doomed.isGoal.includes(1)).toBe(false);
-  });
+    expect(graph.states[0]).toEqual(ctx.ownStart!.state);
+    expect(graph.states.every((st) => st.rarity > 0)).toBe(true);
+    for (const a of graph.actionsByState.flat()) if (a.isRestart) expect([...a.targets]).toEqual([0]);
 
-  it('phys_bow_4 2T magic start (white fallback) starts from the magic item and beats white bases', () => {
-    const { map } = solveMagicRoute(physBow4, {
-      modIds: ['LocalIncreasedPhysicalDamagePercent7', 'GlobalProjectileSkillGemLevelWeapon5'],
-    });
-    expect(map.magic).not.toBeNull();
-    expect(map.expectedSteps).toBeLessThan(map.magic!.freshSteps);
-    expect(map.magic!.discardFirst).toBe(false);
-    expect(map.bases).toBeGreaterThanOrEqual(0);
-    expect(map.steps[0].stepId).toBe('ESSENCE_REGAL');
+    assertRouteMap(ctx, map);
+    assertBellmanAndUses(map);
+    expect(map.ownRarity).toBe(1);
+    expect(map.steps.some((s) => s.id === 'NEW_BASE_TRANSMUTE')).toBe(false);
     expect(map.startSituationId).toBe(map.steps[0].situations[0].id);
-    assertBellmanAndUses(map);
-  });
+    const gaveUp = map.steps.flatMap((s) => s.situations).reduce(
+      (sum, s) => sum + s.visits * s.outcomes.reduce((p, o) => p + (o.kind === 'restart' ? o.prob : 0), 0), 0);
+    expect(map.bases).toBeGreaterThan(0);
+    expect(gaveUp / map.bases).toBeCloseTo(1, 3);
 
-  it('phys_bow_4 2T magic start (omens off) and endgame_bow_6 2T include white-base fallback NEW_BASE_TRANSMUTE', () => {
-    const noOmens = solveMagicRoute(
-      physBow4,
-      {
-        modIds: ['LocalIncreasedPhysicalDamagePercent7', 'GlobalProjectileSkillGemLevelWeapon5'],
-      },
-      { ...ALL_MECHANISMS_ENABLED, omens: false }
-    ).map;
-    const endgame = solveMagicRoute(TEST_GOALS[2], {
-      modIds: ['LocalIncreasedPhysicalDamagePercent7', 'GlobalProjectileSkillGemLevelWeapon5'],
-    }).map;
-
-    for (const map of [noOmens, endgame]) {
-      expect(map.magic).not.toBeNull();
-      expect(map.expectedSteps).toBeLessThan(map.magic!.freshSteps);
-      expect(map.magic!.discardFirst).toBe(false);
-      expect(map.bases).toBeGreaterThan(0);
-      expect(map.steps.some((s) => s.stepId === 'NEW_BASE_TRANSMUTE')).toBe(true);
-      expect(map.startSituationId).toBe(map.steps[0].situations[0].id);
-      const restartSit = map.steps.flatMap((s) => s.situations).find((s) => s.id === map.restartSituationId);
-      expect(restartSit?.stepId).toBe('NEW_BASE_TRANSMUTE');
-      assertBellmanAndUses(map);
-    }
-  });
-
-  it('phys_bow_4 1T + low junk S (white fallback) keeps the rare T2 %Phys prefix under calibrated weights', () => {
-    const { map } = solveMagicRoute(physBow4, {
-      modIds: ['LocalIncreasedPhysicalDamagePercent7', 'LocalIncreasedCriticalStrikeChance1'],
-    });
-    expect(map.magic).not.toBeNull();
-    expect(map.magic!.discardFirst).toBe(false);
-    expect(map.expectedSteps).toBeLessThan(map.magic!.freshSteps);
-    expect(map.steps.length).toBeGreaterThan(0);
-    assertBellmanAndUses(map);
-  });
+    const mc = runConcreteMonteCarlo(ctx, graph, sol.policyNames, sol.stepV[0], { trials: 3000, values: sol.stepV });
+    expect(mc.missingPolicyHits + mc.timeoutCount).toBe(0);
+    expect(Math.abs(mc.gapPct)).toBeLessThan(5);
+  }, 60_000);
 
   it('boots_rib 1T + low-tier FireResistance blocker picks forgemark/annul on the suffix', () => {
     const withAll = solveMagicRoute(bootsRib, {
       modIds: ['MovementVelocity6', 'FireResist1'],
     });
-    expect(withAll.map.steps[0].stepId).toBe('FORGEMARK_S');
+    expect(withAll.map.steps[0].id).toBe('FORGEMARK_S');
     expect(withAll.map.bases).toBe(0);
     assertBellmanAndUses(withAll.map);
 
@@ -481,7 +444,7 @@ describe('Magic-item starting route maps', () => {
       },
       { ...ALL_MECHANISMS_ENABLED, forgemark: false }
     );
-    expect(withOmensNoFm.map.steps[0].stepId).toBe('OMEN_DEXTRAL_ANNUL');
+    expect(withOmensNoFm.map.steps[0].id).toBe('OMEN_DEXTRAL_ANNUL');
     expect(withOmensNoFm.map.bases).toBe(0);
     assertBellmanAndUses(withOmensNoFm.map);
 
@@ -492,152 +455,8 @@ describe('Magic-item starting route maps', () => {
       },
       { ...ALL_MECHANISMS_ENABLED, forgemark: false, omens: false }
     );
-    expect(withoutOmens.map.steps[0].stepId).toBe('ANNUL');
+    expect(withoutOmens.map.steps[0].id).toBe('ANNUL');
     assertBellmanAndUses(withoutOmens.map);
-  });
-
-  it('isolates Magic-start Step 1 from post-restart REGAL on Slipstrike Vest (gyIgpUi)', () => {
-    const slipstrikeFixture: GoalFixture = {
-      id: 'gyIgpUi_slipstrike',
-      title: 'Slipstrike Vest 3P Evasion + Deflection + Any 2 Ele Res T1',
-      description: '',
-      baseId: 'Metadata/Items/Armours/BodyArmours/FourBodyDex6Endgame',
-      ilvl: 82,
-      targets: [
-        t('DefencesPercent', 'P', 75),
-        t('EvasionAppliesToDeflection', 'S', 81),
-        t('BaseLocalDefencesAndDefencePercent', 'P', 78),
-        t('BaseLocalDefences', 'P', 79),
-        { id: 'pool|S|any_res', label: 'Any Resistance', side: 'S', isDesecrated: false, group: 'FireResistance', minReq: 82, pool: { id: 'any_res', count: 2 } },
-      ],
-    };
-    const startMods: MagicStartSpec = {
-      modIds: ['LocalIncreasedEvasionRatingPercent8', 'EvasionGrantsDeflection6'],
-    };
-
-    const { ctx, map } = solveMagicRoute(slipstrikeFixture, startMods);
-    assertRouteMap(ctx, map);
-    expect(map.magic).not.toBeNull();
-    expect(map.magic!.discardFirst).toBe(false);
-    expect(map.bases).toBeGreaterThan(1);
-
-    // Step 1 contains strictly the starting Magic item with 1 use.
-    const step1 = map.steps[0];
-    expect(step1.stepId).toBe('REGAL');
-    expect(step1.isStartOnly).toBe(true);
-    expect(step1.situations).toHaveLength(1);
-    expect(step1.situations[0].id).toBe(map.startSituationId);
-    expect(step1.uses).toBeCloseTo(1, 6);
-    expect(step1.situations[0].visits).toBeCloseTo(1, 6);
-
-    // Post-restart REGAL is a separate step placed in its natural chronological order after NEW_BASE_TRANSMUTE.
-    const regalSteps = map.steps.filter((s) => s.stepId === 'REGAL');
-    expect(regalSteps).toHaveLength(2);
-    const postRegal = regalSteps[1];
-    expect(postRegal.id).not.toBe(step1.id);
-    expect(postRegal.afterRestartOnly).toBe(true);
-    expect(postRegal.situations.length).toBeGreaterThan(1);
-    const transmuteIdx = map.steps.findIndex((s) => s.stepId === 'NEW_BASE_TRANSMUTE');
-    const augmentIdx = map.steps.findIndex((s) => s.stepId === 'AUGMENT');
-    const postRegalIdx = map.steps.findIndex((s) => s.id === postRegal.id);
-    expect(transmuteIdx).toBeGreaterThan(0);
-    expect(augmentIdx).toBeGreaterThan(transmuteIdx);
-    expect(postRegalIdx).toBeGreaterThan(transmuteIdx);
-
-    // Total Regal uses match shopping list and conserve visits across Step 1 + post-restart REGAL.
-    const totalRegalUses = step1.uses + postRegal.uses;
-    const regalMat = map.shopping.filter((m) => m.name.includes('Regal Orb')).reduce((a, m) => a + m.count, 0);
-    expect(regalMat).toBeCloseTo(totalRegalUses, 6);
-
-    // Re-rolling the starting item's exact mods on a fresh base lives in postRegal, not Step 1.
-    const startLook = step1.situations[0].id.split('|')[0];
-    const rerolledStartSit = postRegal.situations.find((s) => s.id.split('|')[0] === startLook);
-    expect(rerolledStartSit).toBeDefined();
-    expect(rerolledStartSit!.id).not.toBe(map.startSituationId);
-
-    // No non-Step-1 situation links back to Step 1; white-base steps reaching startId link to postRegal.
-    const nonStartSits = map.steps.slice(1).flatMap((s) => s.situations);
-    let linksToRerolledStart = 0;
-    for (const s of nonStartSits) {
-      for (const o of s.outcomes) {
-        expect(o.nextStepId).not.toBe(step1.id);
-        expect(o.nextSituationId).not.toBe(map.startSituationId);
-        if (o.nextSituationId === rerolledStartSit!.id) {
-          expect(o.nextStepId).toBe(postRegal.id);
-          linksToRerolledStart++;
-        }
-      }
-    }
-    expect(linksToRerolledStart).toBeGreaterThan(0);
-
-    // Edge case: canRestart = false (Transmutation off) does not create a duplicate REGAL step.
-    const noRestart = solveMagicRoute({ ...slipstrikeFixture, disabledCurrencies: ['transmute'] }, startMods);
-    assertRouteMap(noRestart.ctx, noRestart.map);
-    const noRestartRegals = noRestart.map.steps.filter((s) => s.stepId === 'REGAL');
-    expect(noRestartRegals).toHaveLength(1);
-    expect(noRestartRegals[0].isStartOnly).toBeUndefined();
-    expect(noRestartRegals[0].afterRestartOnly).toBeUndefined();
-    expect(noRestartRegals[0].situations).toHaveLength(1);
-
-    // Edge case: white-base start (startId === 0) is unchanged.
-    const white = solveGoal(slipstrikeFixture);
-    const whiteMap = extractRouteMap(white.graph, white.sol);
-    assertRouteMap(white.ctx, whiteMap);
-    expect(whiteMap.steps[0].stepId).toBe('NEW_BASE_TRANSMUTE');
-    expect(whiteMap.steps.some((s) => s.isStartOnly || s.afterRestartOnly)).toBe(false);
-    expect(whiteMap.steps.filter((s) => s.stepId === 'REGAL')).toHaveLength(1);
-
-    // Edge case: discardFirst = true (worthless double-blocker Magic start with forgemark off) is unchanged.
-    const junkStart = solveMagicRoute(
-      slipstrikeFixture,
-      { modIds: ['LocalIncreasedEvasionRating1', 'FireResist1'] },
-      { ...ALL_MECHANISMS_ENABLED, forgemark: false }
-    );
-    assertRouteMap(junkStart.ctx, junkStart.map);
-    expect(junkStart.map.magic?.discardFirst).toBe(true);
-    expect(junkStart.map.steps[0].stepId).toBe('NEW_BASE_TRANSMUTE');
-    expect(junkStart.map.steps.some((s) => s.isStartOnly || s.afterRestartOnly)).toBe(false);
-  });
-
-  it('handles non-REGAL Magic starts cleanly (ESSENCE_REGAL split and 1-mod AUGMENT start)', () => {
-    // Non-REGAL split: endgame_bow_6 2T starts with ESSENCE_REGAL and restarts onto white bases that also use ESSENCE_REGAL.
-    const { ctx: bowCtx, map: bowMap } = solveMagicRoute(TEST_GOALS[2], {
-      modIds: ['LocalIncreasedPhysicalDamagePercent7', 'GlobalProjectileSkillGemLevelWeapon5'],
-    });
-    assertRouteMap(bowCtx, bowMap);
-    expect(bowMap.steps[0].stepId).toBe('ESSENCE_REGAL');
-    expect(bowMap.steps[0].situations).toHaveLength(1);
-    expect(bowMap.steps[0].situations[0].id).toBe(bowMap.startSituationId);
-    expect(bowMap.steps[0].uses).toBeCloseTo(1, 6);
-    const essSteps = bowMap.steps.filter((s) => s.stepId === 'ESSENCE_REGAL');
-    if (essSteps.length > 1) {
-      expect(bowMap.steps[0].isStartOnly).toBe(true);
-      const transmuteIdx = bowMap.steps.findIndex((s) => s.stepId === 'NEW_BASE_TRANSMUTE');
-      const postEssIdx = bowMap.steps.findIndex((s) => s.id === essSteps[1].id);
-      expect(postEssIdx).toBeGreaterThan(transmuteIdx);
-      for (const s of bowMap.steps.slice(1).flatMap((x) => x.situations)) {
-        for (const o of s.outcomes) {
-          expect(o.nextStepId).not.toBe(bowMap.steps[0].id);
-          expect(o.nextSituationId).not.toBe(bowMap.startSituationId);
-        }
-      }
-    }
-
-    // 1-mod Magic start with AUGMENT (can have non-restarting occB loop via Annul or post-restart AUGMENT).
-    const { ctx: augCtx, map: augMap } = solveMagicRoute(physBow4, {
-      modIds: ['LocalIncreasedPhysicalDamagePercent7'],
-    });
-    assertRouteMap(augCtx, augMap);
-    expect(augMap.magic?.discardFirst).toBe(false);
-    expect(augMap.steps[0].situations).toHaveLength(1);
-    expect(augMap.steps[0].situations[0].id).toBe(augMap.startSituationId);
-    if (augMap.steps[0].isStartOnly) {
-      const sameSteps = augMap.steps.filter((s) => s.stepId === augMap.steps[0].stepId);
-      expect(sameSteps).toHaveLength(2);
-      const transmuteIdx = augMap.steps.findIndex((s) => s.stepId === 'NEW_BASE_TRANSMUTE');
-      const postIdx = augMap.steps.findIndex((s) => s.id === sameSteps[1].id);
-      expect(postIdx).toBeGreaterThan(transmuteIdx);
-    }
   });
 });
 
@@ -787,11 +606,11 @@ describe('Flexible resistance and attribute pool route maps', () => {
     const bootsPool = resolveWeaponPool(dataset, bootsGoal.baseId, bootsGoal.ilvl, DEFAULT_COMMUNITY_OVERLAY);
     const bootsGraph = buildMdpGraph(resolveGoalContext(bootsPool, bootsGoal));
     const bootsSol = solvePolicy(bootsGraph);
-    const bootsMap = routeOf(bootsGraph, bootsSol);
+    const bootsMap = extractRouteMap(bootsGraph, bootsSol);
     expect(ambiguousLowJunk(bootsMap)).toEqual([]);
-    expect(bootsMap.steps[0].stepId).toBe('NEW_BASE_TRANSMUTE');
-    const bootsAugIdx = bootsMap.steps.findIndex((s) => s.stepId === 'AUGMENT');
-    const bootsFmIdx = bootsMap.steps.findIndex((s) => s.stepId === 'FORGEMARK_P' || s.stepId === 'FORGEMARK_S');
+    expect(bootsMap.steps[0].id).toBe('NEW_BASE_TRANSMUTE');
+    const bootsAugIdx = bootsMap.steps.findIndex((s) => s.id === 'AUGMENT');
+    const bootsFmIdx = bootsMap.steps.findIndex((s) => s.id === 'FORGEMARK_P' || s.id === 'FORGEMARK_S');
     expect(bootsAugIdx).toBe(1);
     if (bootsFmIdx !== -1) expect(bootsFmIdx).toBeGreaterThan(bootsAugIdx);
 
@@ -810,11 +629,11 @@ describe('Flexible resistance and attribute pool route maps', () => {
     const jewelPool = resolveWeaponPool(dataset, jewelGoal.baseId, jewelGoal.ilvl, DEFAULT_COMMUNITY_OVERLAY);
     const jewelGraph = buildMdpGraph(resolveGoalContext(jewelPool, jewelGoal));
     const jewelSol = solvePolicy(jewelGraph);
-    const jewelMap = routeOf(jewelGraph, jewelSol);
+    const jewelMap = extractRouteMap(jewelGraph, jewelSol);
     expect(ambiguousLowJunk(jewelMap)).toEqual([]);
-    expect(jewelMap.steps[0].stepId).toBe('NEW_MAGIC_BASE');
-    const jewelRegalIdx = jewelMap.steps.findIndex((s) => s.stepId === 'REGAL');
-    const jewelFmIdx = jewelMap.steps.findIndex((s) => s.stepId === 'FORGEMARK_P' || s.stepId === 'FORGEMARK_S');
+    expect(jewelMap.steps[0].id).toBe('NEW_MAGIC_BASE');
+    const jewelRegalIdx = jewelMap.steps.findIndex((s) => s.id === 'REGAL');
+    const jewelFmIdx = jewelMap.steps.findIndex((s) => s.id === 'FORGEMARK_P' || s.id === 'FORGEMARK_S');
     expect(jewelRegalIdx).toBeGreaterThan(0);
     if (jewelFmIdx !== -1) expect(jewelFmIdx).toBeGreaterThan(jewelRegalIdx);
   }, 60_000);

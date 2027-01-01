@@ -36,7 +36,6 @@ function rareWin(): MdpGraph {
   const act = (isRestart: boolean, targets: number[], probs: number[]) => ({ name: '', isRestart, targets: Int32Array.from(targets), probs: Float64Array.from(probs) });
   return {
     numStates: 4,
-    startId: 0,
     isGoal: Uint8Array.from([0, 0, 1, 0]),
     actionsByState: [[act(false, [0, 1], [0.5, 0.5])], [act(false, [0, 2, 3], [0.5, 0.5 * win, 0.5 * (1 - win)])], [], [act(true, [0], [1])]],
   } as unknown as MdpGraph;

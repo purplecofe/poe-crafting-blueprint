@@ -9,8 +9,8 @@ import type { MdpGraph } from './mdpGraph';
 import { solveStaged, type SolvedGoal } from './stagedSolve';
 import { runConcreteMonteCarlo, type MonteCarloReport } from './monteCarlo';
 import { refineSteps, type RefinedCount } from './refine';
-import type { RouteMap } from './routeMap';
-import { routeOf, solvePolicy } from './solveRoute';
+import { extractRouteMap, type RouteMap } from './routeMap';
+import { solvePolicy } from './solveRoute';
 import { extractPolicyGraph, type PolicyGraphModel } from './policyGraphExtractor';
 
 export type WorkerRequest =
@@ -38,8 +38,8 @@ export type WorkerResponse =
   | { type: 'SOLVED'; model: PolicyGraphModel; route: RouteMap; skippedWhittling: boolean; improving: boolean }
   /** There is no better route than the first one within our limits. */
   | { type: 'DRAFT_KEPT' }
-  /** Follows the last `SOLVED`: the same counts measured on concrete items. Null while unknown, or when there is no such count. */
-  | { type: 'REFINED'; own: RefinedCount | null; fresh: RefinedCount | null; done: boolean }
+  /** Follows the last `SOLVED`: the same count measured on concrete items, or null when there is no such count. */
+  | { type: 'REFINED'; count: RefinedCount | null }
   | { type: 'MC_PROGRESS'; done: number; total: number }
   | { type: 'MC_RESULT'; report: MonteCarloReport }
   | { type: 'ERROR'; error: ErrorDetail };
@@ -47,28 +47,14 @@ export type WorkerResponse =
 /** Refining only sharpens a number already on screen, so it stops here even when it is not done. */
 const REFINE_BUDGET_MS = 60_000;
 
-function refine(graph: MdpGraph, sol: SolverSolution, route: RouteMap) {
-  const post = (own: RefinedCount | null, fresh: RefinedCount | null, done: boolean) => {
-    const response: WorkerResponse = { type: 'REFINED', own, fresh, done };
-    self.postMessage(response);
-  };
-  const start = route.rare ?? route.magic;
-  if (!start) return post(refineSteps(graph, sol, { budgetMs: REFINE_BUDGET_MS }), null, true);
-  const hasFresh = Number.isFinite(start.freshSteps);
-  // Throwing the item away costs nothing, so then both counts are the one from a fresh base.
-  if (start.discardFirst) {
-    const fresh = refineSteps(graph, sol, { fresh: true, budgetMs: REFINE_BUDGET_MS });
-    return post(fresh, fresh, true);
-  }
-  const own = refineSteps(graph, sol, { budgetMs: REFINE_BUDGET_MS });
-  post(own, null, !hasFresh);
-  if (hasFresh) post(own, refineSteps(graph, sol, { fresh: true, budgetMs: REFINE_BUDGET_MS / 2 }), true);
+function refine(graph: MdpGraph, sol: SolverSolution) {
+  const response: WorkerResponse = { type: 'REFINED', count: refineSteps(graph, sol, { budgetMs: REFINE_BUDGET_MS }) };
+  self.postMessage(response);
 }
 
-function keepDraft(route: RouteMap): RouteMap {
+function keepDraft() {
   const response: WorkerResponse = { type: 'DRAFT_KEPT' };
   self.postMessage(response);
-  return route;
 }
 
 let lastDataset: WeaponDataset | null = null;
@@ -91,45 +77,43 @@ function essencesMatch(a: ResolvedGoalContext, b: ResolvedGoalContext): boolean 
 }
 
 /** Post the route of `solved` as the worker's answer, or as a first one that will be improved. */
-function show({ graph, sol, skippedWhittling }: SolvedGoal, improving: boolean): RouteMap {
-  const route = routeOf(graph, sol);
+function show({ graph, sol, skippedWhittling }: SolvedGoal, improving: boolean) {
+  const route = extractRouteMap(graph, sol);
   // The low-weight-first baseline costs another linear solve and the UI never shows it.
   const model = extractPolicyGraph(graph, sol, null);
   const response: WorkerResponse = { type: 'SOLVED', model, route, skippedWhittling, improving };
   self.postMessage(response);
-  return route;
 }
 
 function solveFresh(pool: ResolvedWeaponPool, goal: CraftingGoal) {
   let draft: SolvedGoal | null = null;
-  let draftRoute: RouteMap | null = null;
   let solved: SolvedGoal;
-  let route: RouteMap;
   try {
     solved = solveStaged(pool, goal, {
       onDraft: (d) => {
-        draftRoute = show(d, true);
+        show(d, true);
         draft = d;
       },
     });
-    route = solved === draft ? keepDraft(draftRoute!) : show(solved, false);
+    if (solved === draft) keepDraft();
+    else show(solved, false);
   } catch (err) {
     // A route is on screen already, so failing to improve it is no error.
-    if (!draft || !draftRoute) throw err;
+    if (!draft) throw err;
     solved = draft;
-    route = keepDraft(draftRoute);
+    keepDraft();
   }
-  finish(solved, route);
+  finish(solved);
 }
 
 /** Remember the answer for `RESOLVE` and `RUN_MC`, then sharpen its count. */
-function finish(solved: SolvedGoal, route: RouteMap) {
+function finish(solved: SolvedGoal) {
   last = solved;
   try {
-    refine(solved.graph, solved.sol, route);
+    refine(solved.graph, solved.sol);
   } catch {
     // The route on screen stands on its own; only the sharper number is missing.
-    const failed: WorkerResponse = { type: 'REFINED', own: null, fresh: null, done: true };
+    const failed: WorkerResponse = { type: 'REFINED', count: null };
     self.postMessage(failed);
   }
 }
@@ -152,7 +136,8 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
       if (!essencesMatch(ctx, resolveGoalContext(pool, msg.goal, ctx.forgetAfter))) return solveFresh(pool, msg.goal);
       const graph: MdpGraph = { ...last.graph, ctx: { ...ctx, goal: msg.goal } };
       const solved = { graph, sol: solvePolicy(graph, { warmPolicy: last.sol.policy }), skippedWhittling: last.skippedWhittling };
-      finish(solved, show(solved, false));
+      show(solved, false);
+      finish(solved);
       return;
     }
 
@@ -163,7 +148,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
         graph.ctx,
         graph,
         sol.policyNames,
-        sol.stepV[graph.startId],
+        sol.stepV[0],
         {
           trials: msg.trials,
           seed: msg.seed,

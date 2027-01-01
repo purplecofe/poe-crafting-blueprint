@@ -4,6 +4,7 @@ import type { CompiledAction, MdpGraph } from './mdpGraph';
 
 export interface SolverSolution {
   readonly mode: OptimizeMode;
+  /** What a restart adds, the price of the next item included. */
   readonly restartPenalty: number;
   readonly objective: number;
   /** Actions of the policy, whatever it minimizes. */
@@ -363,7 +364,7 @@ interface PolicyValue {
   readonly steps: Float64Array;
   /** Chance to finish the base. Solved for directly: as 1 - P(restart) a rare win would be mostly rounding error. */
   readonly win: Float64Array;
-  /** Cost from a white base, restart penalties included. */
+  /** Cost from state 0, restart penalties included. */
   readonly objective: number;
   readonly iters: number;
   readonly converged: boolean;
@@ -567,7 +568,7 @@ export function solveMdp(
     guess,
   }: {
     restartPenalty?: number;
-    /** What to minimize; one per action when omitted. */
+    /** What to minimize, restarts included; one per action and nothing per restart when omitted. */
     costOf?: ActionCostFn;
     /** The part of `costOf` that is money, when it also counts time. */
     moneyOf?: ActionCostFn;
@@ -582,6 +583,7 @@ export function solveMdp(
   const rawCosts: Float64Array[] = graph.actionsByState.map((acts, s) =>
     Float64Array.from(acts, (act, a) => (act.isRestart ? 0 : costOf ? costOf(s, a) : 1))
   );
+  const restartCost = restartPenalty + restartCostOf(graph, costOf);
 
   let minAll = Infinity;
   let minZero = Infinity;
@@ -602,8 +604,8 @@ export function solveMdp(
   const cScale = isUnit ? 1 : Number.isFinite(minAll) ? minAll : 1;
   const minZeroNorm = isUnit ? 1 : Number.isFinite(minZero) ? minZero / cScale : 1;
   const costs = cScale === 1 ? rawCosts : rawCosts.map((row) => Float64Array.from(row, (v) => v / cScale));
-  const restartPenaltyNorm = restartPenalty / cScale;
-  const maxNormCost = isUnit ? 1 : maxCost / cScale;
+  const restartPenaltyNorm = restartCost / cScale;
+  const maxNormCost = isUnit ? 1 : Math.max(maxCost, restartCost) / cScale;
 
   const policy = new Int32Array(n);
   let totalMatVecs = 0;
@@ -621,9 +623,7 @@ export function solveMdp(
   const V = new Float64Array(n);
   let value: PolicyValue | undefined;
   let best: { policy: Int32Array; value: PolicyValue; V: Float64Array } | null = null;
-  // Routes are read from a white base and from the player's own item, so both have to be close to optimal.
-  const starts = [0, graph.startId];
-  const lower = [0, 0];
+  let lower = 0;
   let gap = Infinity;
   let outerIters = 0;
 
@@ -643,17 +643,8 @@ export function solveMdp(
     }
 
     const { eps, changed } = improvePolicy(graph, costs, V, restartPenaltyNorm, minZeroNorm, isUnit, policy);
-    gap = 0;
-    for (let i = 0; i < starts.length; i++) {
-      const lb = Number.isFinite(eps) ? V[starts[i]] / (1 + eps) : 0;
-      lower[i] = Math.max(lower[i], lb);
-      if (!graph.isGoal[starts[i]]) {
-        gap =
-          best.V[starts[i]] === 0 && lower[i] === 0
-            ? 0
-            : Math.max(gap, lower[i] > 0 ? best.V[starts[i]] / lower[i] - 1 : Infinity);
-      }
-    }
+    if (Number.isFinite(eps)) lower = Math.max(lower, V[0] / (1 + eps));
+    gap = best.V[0] === 0 && lower === 0 ? 0 : lower > 0 ? Math.max(0, best.V[0] / lower - 1) : Infinity;
     if ((gap <= MAX_GAP || changed === 0) && (value.converged || outerIters > 1)) break;
   }
 
@@ -665,13 +656,13 @@ export function solveMdp(
   const stepV =
     mode === 'steps'
       ? Float64Array.from(chosen.V, (_, s) => (graph.isGoal[s] ? 0 : (steps[s] + (1 - win[s]) * expectedNorm) * cScale))
-      : valuesUnder(graph, chosen.policy, () => 1);
+      : valuesUnder(graph, chosen.policy, (s, a) => (graph.actionsByState[s][a].isRestart ? 0 : 1));
   const costV = moneyOf ? valuesUnder(graph, chosen.policy, moneyOf) : scaledV;
   let nanCount = 0;
   for (const v of scaledV) if (!Number.isFinite(v) || v < -1e-4) nanCount++;
   return {
     mode,
-    restartPenalty,
+    restartPenalty: restartCost,
     objective: chosen.value.objective * cScale,
     expectedSteps: mode === 'steps' ? expectedTotal : stepV[0],
     expectedCost: mode === 'cost' ? (moneyOf ? costV[0] : expectedTotal) : 0,
@@ -690,17 +681,27 @@ export function solveMdp(
   };
 }
 
+/** What `costOf` charges for a restart, which is the same from every state. */
+function restartCostOf(graph: MdpGraph, costOf?: ActionCostFn): number {
+  if (!costOf) return 0;
+  for (let s = 0; s < graph.numStates; s++) {
+    const a = graph.actionsByState[s].findIndex((act) => act.isRestart);
+    if (a >= 0) return costOf(s, a);
+  }
+  return 0;
+}
+
 /** What `policy` costs from each state on when its actions cost `costOf`, whatever it was chosen for. */
 function valuesUnder(graph: MdpGraph, policy: Int32Array, costOf: ActionCostFn): Float64Array {
   const costs = graph.actionsByState.map((acts, s) => Float64Array.from(acts, (act, a) => (act.isRestart ? 0 : costOf(s, a))));
   // Scaled like the main solve, so that the linear solver's stopping check stays relative.
-  let scale = Infinity;
+  const restartCost = restartCostOf(graph, costOf);
+  let scale = restartCost > 0 ? restartCost : Infinity;
   for (const row of costs) for (const c of row) if (c > 0 && c < scale) scale = c;
   if (!Number.isFinite(scale)) return new Float64Array(graph.numStates);
   for (const row of costs) for (let a = 0; a < row.length; a++) row[a] /= scale;
-  const { steps, win } = evalPolicy(graph, policy, costs, 0, EVAL_TOL);
-  const fromFresh = steps[0] / win[0];
-  return Float64Array.from(steps, (v, s) => (graph.isGoal[s] ? 0 : (v + (1 - win[s]) * fromFresh) * scale));
+  const { steps, win, objective } = evalPolicy(graph, policy, costs, restartCost / scale, EVAL_TOL);
+  return Float64Array.from(steps, (v, s) => (graph.isGoal[s] ? 0 : (v + (1 - win[s]) * (objective + restartCost / scale)) * scale));
 }
 
 /** Switch every state to its best action under V and return the dimensionless relative gap bound `eps`. */
@@ -780,10 +781,10 @@ function improvePolicy(
 const VISIT_TOL = 1e-12;
 
 /**
- * Expected visits to every state when `policy` starts from `rootId` and ends at a goal or a restart, and the same
+ * Expected visits to every state when `policy` starts from state 0 and ends at a goal or a restart, and the same
  * visits weighted by how many actions came before. Null when the solver does not get close enough.
  */
-export function visitsUnder(graph: MdpGraph, policy: Int32Array, rootId: number): { visits: Float64Array; time: Float64Array } | null {
+export function visitsUnder(graph: MdpGraph, policy: Int32Array): { visits: Float64Array; time: Float64Array } | null {
   const sys = transposed(compilePolicySystem(graph, policy, graph.actionsByState.map((acts) => new Float64Array(acts.length))));
   const { n, rowOf, steps } = sys;
   const ones = new Float64Array(n).fill(1);
@@ -795,7 +796,7 @@ export function visitsUnder(graph: MdpGraph, policy: Int32Array, rootId: number)
     return converged ? x.map((v, r) => Math.max(v, 0) * (steps[r] || 1)) : null;
   };
   const b = new Float64Array(n);
-  b[rowOf[rootId]] = 1;
+  b[rowOf[0]] = 1;
   const visits = solve(b);
   if (!visits) return null;
   // Every base ends exactly once. A route long enough to magnify the small residuals shows here.

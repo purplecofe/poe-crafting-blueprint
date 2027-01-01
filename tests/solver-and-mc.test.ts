@@ -206,7 +206,7 @@ describe('Layer C: Exact Howard MDP + 50,000-trial concrete MC backtests', () =>
 
       expect(graph.probErrorCount).toBe(0);
       expect(sol.nanCount).toBe(0);
-      const analytical = sol.stepV[graph.startId];
+      const analytical = sol.stepV[0];
       expect(Number.isFinite(analytical) && analytical > 0).toBe(true);
 
       const mc = runConcreteMonteCarlo(ctx, graph, sol.policyNames, analytical, {
@@ -418,7 +418,7 @@ describe('Flexible suffix pools: 50,000-trial concrete MC backtests', () => {
       expect(graph.isGoal.includes(1)).toBe(true);
       expect(graph.probErrorCount).toBe(0);
       expect(sol.nanCount).toBe(0);
-      const analytical = sol.stepV[graph.startId];
+      const analytical = sol.stepV[0];
       expect(Number.isFinite(analytical) && analytical > 0).toBe(true);
 
       const mc = runConcreteMonteCarlo(ctx, graph, sol.policyNames, analytical, {
@@ -456,7 +456,7 @@ describe('Flexible suffix pools: 50,000-trial concrete MC backtests', () => {
     expect(graph.isGoal.includes(1)).toBe(true);
     expect(graph.probErrorCount).toBe(0);
     expect(sol.nanCount).toBe(0);
-    const analytical = sol.stepV[graph.startId];
+    const analytical = sol.stepV[0];
     const mc = runConcreteMonteCarlo(ctx, graph, sol.policyNames, analytical, {
       trials: 50000,
       seed: 20261229,
@@ -489,13 +489,13 @@ describe('Flexible suffix pools: 50,000-trial concrete MC backtests', () => {
     const r36On = solveGoal(ilvl36Goal);
     expect(r36On.graph.probErrorCount).toBe(0);
     expect(r36On.sol.nanCount).toBe(0);
-    const mc36On = runConcreteMonteCarlo(r36On.ctx, r36On.graph, r36On.sol.policyNames, r36On.sol.stepV[r36On.graph.startId], {
+    const mc36On = runConcreteMonteCarlo(r36On.ctx, r36On.graph, r36On.sol.policyNames, r36On.sol.stepV[0], {
       trials: 20000,
       seed: 20261229,
       maxStepsPerTrial: 8000,
     });
     console.log(
-      `[pool_helmet_ilvl36_res2] states=${r36On.graph.numStates} E=${r36On.sol.stepV[r36On.graph.startId].toFixed(2)} MC=${mc36On.meanSteps.toFixed(2)}±${mc36On.ci95HalfWidth.toFixed(2)} gap=${mc36On.gapPct}% miss=${mc36On.missingPolicyHits} timeouts=${mc36On.timeoutCount}`
+      `[pool_helmet_ilvl36_res2] states=${r36On.graph.numStates} E=${r36On.sol.stepV[0].toFixed(2)} MC=${mc36On.meanSteps.toFixed(2)}±${mc36On.ci95HalfWidth.toFixed(2)} gap=${mc36On.gapPct}% miss=${mc36On.missingPolicyHits} timeouts=${mc36On.timeoutCount}`
     );
     expect(mc36On.missingPolicyHits).toBe(0);
     expect(mc36On.timeoutCount).toBe(0);
@@ -503,13 +503,13 @@ describe('Flexible suffix pools: 50,000-trial concrete MC backtests', () => {
     const r36Off = solveGoal(ilvl36Goal, { ...ALL_MECHANISMS_ENABLED, omens: false });
     expect(r36Off.graph.probErrorCount).toBe(0);
     expect(r36Off.sol.nanCount).toBe(0);
-    const mc36Off = runConcreteMonteCarlo(r36Off.ctx, r36Off.graph, r36Off.sol.policyNames, r36Off.sol.stepV[r36Off.graph.startId], {
+    const mc36Off = runConcreteMonteCarlo(r36Off.ctx, r36Off.graph, r36Off.sol.policyNames, r36Off.sol.stepV[0], {
       trials: 20000,
       seed: 20261229,
       maxStepsPerTrial: 8000,
     });
     console.log(
-      `[pool_helmet_ilvl36_res2_no_omens] states=${r36Off.graph.numStates} E=${r36Off.sol.stepV[r36Off.graph.startId].toFixed(2)} MC=${mc36Off.meanSteps.toFixed(2)}±${mc36Off.ci95HalfWidth.toFixed(2)} gap=${mc36Off.gapPct}% miss=${mc36Off.missingPolicyHits} timeouts=${mc36Off.timeoutCount}`
+      `[pool_helmet_ilvl36_res2_no_omens] states=${r36Off.graph.numStates} E=${r36Off.sol.stepV[0].toFixed(2)} MC=${mc36Off.meanSteps.toFixed(2)}±${mc36Off.ci95HalfWidth.toFixed(2)} gap=${mc36Off.gapPct}% miss=${mc36Off.missingPolicyHits} timeouts=${mc36Off.timeoutCount}`
     );
     expect(mc36Off.missingPolicyHits).toBe(0);
     expect(mc36Off.timeoutCount).toBe(0);
@@ -528,7 +528,7 @@ describe('Flexible suffix pools: 50,000-trial concrete MC backtests', () => {
     });
     expect(r37.graph.probErrorCount).toBe(0);
     expect(r37.sol.nanCount).toBe(0);
-    const poolE = r37.sol.stepV[r37.graph.startId];
+    const poolE = r37.sol.stepV[0];
     const mc37 = runConcreteMonteCarlo(r37.ctx, r37.graph, r37.sol.policyNames, poolE, {
       trials: 20000,
       seed: 20261229,
@@ -547,7 +547,7 @@ describe('Flexible suffix pools: 50,000-trial concrete MC backtests', () => {
         { id: 'light', label: 'LightningResistance', side: 'S', isDesecrated: false, group: 'LightningResistance', minReq: 24 },
       ],
     });
-    const expE = r37Explicit.sol.stepV[r37Explicit.graph.startId];
+    const expE = r37Explicit.sol.stepV[0];
     console.log(
       `[pool_helmet_ilvl37_res3] states=${r37.graph.numStates} E=${poolE.toFixed(2)} expE=${expE.toFixed(2)} MC=${mc37.meanSteps.toFixed(2)}±${mc37.ci95HalfWidth.toFixed(2)} gap=${mc37.gapPct}% miss=${mc37.missingPolicyHits} timeouts=${mc37.timeoutCount}`
     );
@@ -654,7 +654,7 @@ describe('Warping Runes and 7-mod (3P+4S) crafting: 50,000-trial concrete MC bac
       const { ctx, graph, sol } = solveGoal(mcCase);
       expect(graph.probErrorCount).toBe(0);
       expect(sol.nanCount).toBe(0);
-      const analytical = sol.stepV[graph.startId];
+      const analytical = sol.stepV[0];
       expect(Number.isFinite(analytical) && analytical > 0).toBe(true);
 
       const mc = runConcreteMonteCarlo(ctx, graph, sol.policyNames, analytical, {

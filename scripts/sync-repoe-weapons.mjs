@@ -21,6 +21,11 @@ const OTHERWORLDLY_TAG = 'breach_desecration';
 /** Tags no base has, whose modifiers an item can still hold. */
 const isAddedTag = (tag) => GENESIS_TAG.test(tag) || tag === OTHERWORLDLY_TAG;
 
+/** Mod tags a catalyst's quality can enhance; matches `CATALYST_TAGS` in `src/ui/itemText.ts`. */
+const CATALYST_TAGS = new Set([
+  'life', 'mana', 'defences', 'physical', 'fire', 'cold', 'lightning', 'chaos', 'attack', 'caster', 'speed', 'attribute', 'minion',
+]);
+
 /** Classes that cannot hold craftable Augment (rune) sockets; matches `src/data/baseRules.ts`. */
 const SOCKETLESS_CLASSES = new Set(['Sceptre', 'Quiver', 'Ring', 'Amulet', 'Belt', 'Jewel']);
 
@@ -1213,6 +1218,8 @@ async function main() {
       .filter((sw) => allWeaponTags.has(sw.tag) || WARPING_TAGS.has(sw.tag) || isAddedTag(sw.tag) || sw.tag === 'default')
       .map((sw) => [sw.tag, sw.weight > 0 ? 1 : 0]);
 
+    const tags = (m.implicit_tags ?? []).filter((t) => CATALYST_TAGS.has(t)).sort();
+
     if (runeId) warpingModCount++;
     if (domain === 'item') itemModCount++;
     else if (domain === 'desecrated') desecratedModCount++;
@@ -1267,6 +1274,7 @@ async function main() {
       stats: (m.stats ?? []).map((s) => s.id).sort(),
       text: unwrap(fullerEnglish(hit?.textEn ?? '') || cleanedText),
       ...(hit?.textZh ? { textZh: hit.textZh } : {}),
+      ...(tags.length > 0 ? { tags } : {}),
       ...(bloodvials.length > 0 ? { bloodvials } : {}),
       ...(runeId ? { runeId } : {}),
       spawnWeights: relevantWeights,

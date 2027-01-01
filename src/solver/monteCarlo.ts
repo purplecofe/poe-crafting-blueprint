@@ -143,8 +143,6 @@ export function runConcreteMonteCarlo(
     seed?: number;
     maxStepsPerTrial?: number;
     onProgress?: (done: number, total: number) => void;
-    /** Start from a fresh base even when the goal starts from the player's own item. */
-    fresh?: boolean;
     /**
      * Values of the graph's states. Each trial then scores V(start) plus, for every step taken, what the step
      * really costs on the concrete item minus what V promised. The mean is still the expected number of actions,
@@ -275,8 +273,8 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
   );
   const vialPools: CompiledPoolSide[] = vialMods.map((list) => compileSide(list, 1));
 
-  const magicSpec = opts.fresh ? undefined : ctx.goal.magicStart;
-  const rareSpec = opts.fresh ? undefined : ctx.goal.rareStart;
+  const magicSpec = ctx.goal.magicStart;
+  const rareSpec = ctx.goal.rareStart;
   /** The concrete modifiers of the player's Rare item, with what the state remembers of each. */
   const rareSlots = (rareSpec?.modIds ?? []).map((id) => {
     const lists: readonly (readonly [CompiledPoolSide, readonly ResolvedMod[]])[] = [
@@ -742,6 +740,13 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
     known = rememberKnown(known, knownFrac(), ctx.known, ctx.forgetAfter);
   };
 
+  /** What every attempt starts from: the player's own item, or a fresh base. */
+  const seedItem = () => {
+    clearItem();
+    if (rareSpec) seedRareItem();
+    else if (magicSpec) seedMagicItem();
+  };
+
   const removeSlot = (pos: number) => {
     const side = slotSide[pos];
     const isDesFlag = slotIsDes[pos];
@@ -956,7 +961,9 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
       }
     : {};
   const concreteActionCost = (name: string, code: number, arg: number, extra: number): number => {
-    if (!costPrices || code === 0) return code === 0 ? 0 : 1;
+    // The player has the first of their own item, and pays for each one after that.
+    if (code === 0) return rareSpec || magicSpec ? freshCost : 0;
+    if (!costPrices) return 1;
     if (code === 36) return rarity === 0 ? freshCost : 0;
     const parsed = parseAction(name);
     let total = 0;
@@ -1296,7 +1303,7 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
     const add = () => meanAfterAdd(-1, minLvl);
     const essence = () => undoAdded(() => { addEssence(arg, extra); return valueNow(); });
     switch (code) {
-      case 0: return V![useBig ? slotOfBig.get(0n)! : slotOf.get(0)!];
+      case 0: return V![0];
       case 1: {
         const hit = state0TransmuteMean.get(minLvl);
         if (hit !== undefined) return hit;
@@ -1345,9 +1352,7 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
   const progressStep = Math.max(1000, Math.floor(trials / 10));
 
   for (let tr = 0; tr < trials; tr++) {
-    clearItem();
-    if (rareSpec) seedRareItem();
-    else if (magicSpec) seedMagicItem();
+    seedItem();
     let steps = 0;
     let rawCost = 0;
     let score = V ? valueNow() : 0;
@@ -1381,7 +1386,7 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
 
       switch (code) {
         case 0:
-          clearItem();
+          seedItem();
           restarts++;
           break;
         case 1:
