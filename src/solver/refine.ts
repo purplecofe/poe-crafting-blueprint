@@ -29,14 +29,12 @@ const MAX_STEPS = 1e7;
 const SEED = 20261225;
 
 interface RefineOptions {
-  /** Count from a fresh base instead of the player's own item. */
-  readonly fresh?: boolean;
   readonly budgetMs?: number;
 }
 
 /** Null when the simulation leaves the graph or a trial never ends, so that nothing misleading is shown. */
 export function refineSteps(graph: MdpGraph, sol: SolverSolution, opts: RefineOptions = {}): RefinedCount | null {
-  const { fresh = false, budgetMs = Infinity } = opts;
+  const { budgetMs = Infinity } = opts;
   const isCost = sol.mode === 'cost';
   const errorTarget = isCost ? COST_REFINE_ERROR : REFINE_ERROR;
   const minTrials = isCost ? COST_MIN_TRIALS : MIN_TRIALS;
@@ -44,11 +42,10 @@ export function refineSteps(graph: MdpGraph, sol: SolverSolution, opts: RefineOp
   const until = performance.now() + budgetMs;
   let batch = 0;
   const run = (trials: number) =>
-    runConcreteMonteCarlo(graph.ctx, graph, sol.policyNames, values[fresh ? 0 : graph.startId], {
+    runConcreteMonteCarlo(graph.ctx, graph, sol.policyNames, values[0], {
       trials,
       seed: SEED + 7919 * batch++,
       maxStepsPerTrial: MAX_STEPS,
-      fresh,
       values,
       ...(isCost ? { costModel: graph.ctx.goal.costModel } : {}),
     });

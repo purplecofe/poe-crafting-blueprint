@@ -71,7 +71,7 @@ function measure(graph: MdpGraph, sol: SolverSolution) {
   const moneyOf = buildActionCostFn(only, goal.costModel);
   const money = solveMdp(only, { costOf: moneyOf, mode: 'cost' });
   const steps = solveMdp(only, {});
-  const route = extractRouteMap(only, money, only.startId, moneyOf);
+  const route = extractRouteMap(only, money);
   return { only, moneyOf, money, steps, route };
 }
 

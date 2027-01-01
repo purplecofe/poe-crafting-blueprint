@@ -9,7 +9,8 @@ import { buildMdpGraph } from '../src/solver/mdpGraph';
 import { runConcreteMonteCarlo } from '../src/solver/monteCarlo';
 import { refineSteps } from '../src/solver/refine';
 import { hoursOfRoute } from '../src/solver/routeMap';
-import { routeOf, solvePolicy } from '../src/solver/solveRoute';
+import { extractRouteMap } from '../src/solver/routeMap';
+import { solvePolicy } from '../src/solver/solveRoute';
 import { dataset, SHIFTED_LIMIT_GOALS, TEST_GOALS, TIMELOST_RUBY, TIMELOST_RUBY_TARGETS, type GoalFixture } from './fixtures';
 
 /*
@@ -33,7 +34,7 @@ function solveWith(fixture: GoalFixture, costModel?: CostModel) {
   const pool = resolveWeaponPool(dataset, full.baseId, full.ilvl, DEFAULT_COMMUNITY_OVERLAY);
   const graph = buildMdpGraph(resolveGoalContext(pool, full));
   const sol = solvePolicy(graph);
-  const route = routeOf(graph, sol);
+  const route = extractRouteMap(graph, sol);
   expect(sol.converged, fixture.id).toBe(true);
   return { graph, sol, route, hours: hoursOfRoute(route) };
 }
@@ -100,14 +101,17 @@ describe('routes with prices', () => {
     expect(Math.abs(mc.gapPct)).toBeLessThan(2);
   }, 90_000);
 
-  it("compares the player's own item with a fresh base on money and uses", () => {
-    const { sol, route, graph } = inMode({ ...BOW, magicStart: { modIds: ['LocalIncreasedPhysicalDamagePercent7'] } }, 'balanced');
-    const fresh = inMode(BOW, 'balanced').route;
-    expect(route.magic!.discardFirst).toBe(false);
-    expect(route.magic!.freshCost / fresh.expectedCost).toBeCloseTo(1, 2);
-    expect(route.magic!.freshSteps / fresh.expectedSteps).toBeCloseTo(1, 1);
-    expect(sol.V[graph.startId]).toBeLessThan(route.magic!.freshTotal);
-    expect(route.expectedCost).toBe(sol.costV[graph.startId]);
-    expect(route.expectedSteps).toBe(sol.stepV[graph.startId]);
+  it("pays for another of the player's own item at every restart, but not for the first", () => {
+    const fixture = { ...BOW, magicStart: { modIds: ['LocalIncreasedPhysicalDamagePercent7'] } };
+    const basePrice = 25;
+    const { graph, sol, route } = inMode(fixture, 'balanced', basePrice);
+    const { prices } = costModelFor('balanced', snapshot, basePrice);
+    expect(route.ownRarity).toBe(1);
+    expect(route.bases).toBeGreaterThan(0.1);
+    const materials = route.shopping.reduce((sum, x) => sum + x.count * prices[x.name], 0);
+    expect((materials + route.bases * basePrice) / route.expectedCost).toBeCloseTo(1, 4);
+    const money = refineSteps(graph, sol, { budgetMs: 15_000 })!;
+    expect(Math.abs(money.steps / sol.costV[0] - 1)).toBeLessThan(0.02 + money.error);
+    expect(inMode(fixture, 'balanced', DIVINE).route.bases).toBeLessThan(route.bases);
   }, 60_000);
 });

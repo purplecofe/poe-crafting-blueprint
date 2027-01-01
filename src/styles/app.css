@@ -63,7 +63,6 @@ small { display: block; font-weight: 400; font-size: 14px; color: #b8b5ae; }
 .tile small { margin-top: 8px; line-height: 1.5; }
 .tile .use { color: #f5b91e; }
 .tile em { display: block; width: fit-content; margin: 0 auto 8px; padding: 3px 10px; border-radius: 8px; background: #f5b91e; color: #111; font-style: normal; font-size: 15px; }
-.tile em.sub { background: #2c2d31; color: #d8d5ce; }
 .rare, .rare .use { color: #b8b5ae; }
 .rare .pic { opacity: .5; }
 .pic { height: 140px; display: grid; place-items: center; margin-top: 8px; position: relative; }

@@ -7,10 +7,8 @@ import type { MdpGraph } from '../src/solver/mdpGraph';
  * a chance to win of one in a million keeps all its digits, where 1 - P(restart) would lose most of them.
  */
 export interface PolicyEvaluation {
-  /** Expected actions from a white base until the item is made; Infinity when the policy can get stuck. */
+  /** Expected actions from the start until the item is made; Infinity when the policy can get stuck. */
   readonly steps: number;
-  /** The same from the item the player starts with. */
-  readonly stepsFromStart: number;
   readonly winBeforeRestart: number;
   readonly settled: boolean;
 }
@@ -20,7 +18,7 @@ const MAX_DENSE = 2200;
 const MAX_SWEEPS = 60_000;
 
 export function evaluate(graph: MdpGraph, policy: Int32Array): PolicyEvaluation {
-  const order = [...new Set([0, graph.startId])];
+  const order = [0];
   const index = new Map(order.map((s, i) => [s, i]));
   const actionAt = (s: number) => graph.actionsByState[s][policy[s]];
   const nextOf = (s: number): ArrayLike<number> => (graph.isGoal[s] || actionAt(s).isRestart ? [] : actionAt(s).targets);
@@ -51,14 +49,13 @@ export function evaluate(graph: MdpGraph, policy: Int32Array): PolicyEvaluation 
       });
       return row;
     });
-    if (rows.every((r) => r.leave === 0)) return { steps: Infinity, stepsFromStart: Infinity, winBeforeRestart: 0, settled: true };
+    if (rows.every((r) => r.leave === 0)) return { steps: Infinity, winBeforeRestart: 0, settled: true };
     const solved = block.length <= MAX_DENSE ? eliminate(rows) : sweep(rows);
     settled &&= solved.settled;
     block.forEach((v, i) => { win[v] = solved.win[i]; cost[v] = solved.cost[i]; });
   }
   const steps = win[0] > 0 ? cost[0] / win[0] : Infinity;
-  const from = index.get(graph.startId)!;
-  return { steps, stepsFromStart: cost[from] + (win[from] < 1 ? (1 - win[from]) * steps : 0), winBeforeRestart: win[0], settled };
+  return { steps, winBeforeRestart: win[0], settled };
 }
 
 interface Row {

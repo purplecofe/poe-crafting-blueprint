@@ -30,7 +30,7 @@ cases.forEach((c, i) => {
   try {
     const ctx = resolveGoalContext(poolOf(c.baseId, c.ilvl).pool, toGoal(c)); const g = buildMdpGraph(ctx, 1e9);
     const s: any = solveMdp(g); const e = evaluate(g, s.policy); const lb = lowerBound(g, s.V);
-    row = { i, states: g.numStates, buildMs: g.buildMs, solveMs: s.solveMs, iters: s.outerIters, matVecs: s.totalMatVecs, said: s.expectedSteps, real: e.steps, settled: e.settled, lower: lb, gap: s.gap, startSaid: s.stepV[g.startId], startReal: e.stepsFromStart, startLower: lowerBound(g, s.V, g.startId) };
+    row = { i, states: g.numStates, buildMs: g.buildMs, solveMs: s.solveMs, iters: s.outerIters, matVecs: s.totalMatVecs, said: s.expectedSteps, real: e.steps, settled: e.settled, lower: lb, gap: s.gap };
   } catch (err) { row.error = String((err as Error).message ?? err).slice(0, 80); }
   fs.appendFileSync(file, JSON.stringify(row) + '\n');
 });
