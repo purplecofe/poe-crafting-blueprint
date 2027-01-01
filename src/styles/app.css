@@ -147,8 +147,6 @@ small { display: block; font-weight: 400; font-size: 14px; color: #b8b5ae; }
 .starts ul { list-style: none; padding: 0; display: grid; gap: 4px; }
 .starts li button { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; min-height: 44px; padding: 6px 12px; border-radius: 9px; background: #1d1e20; font-size: 15px; text-align: left; }
 .starts li button > span { display: grid; }
-.starts .worth { display: grid; justify-items: end; text-align: right; }
-.starts .worth small { margin: 0; font-size: 13px; }
 .starts li b { color: #f5b91e; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .starts .chip { margin-top: 8px; }
 @media (hover: hover) and (pointer: fine) { .starts li button:not(:disabled):hover { background: #34353b; } }
