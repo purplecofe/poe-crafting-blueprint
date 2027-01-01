@@ -192,6 +192,7 @@ function perfectEssenceMods(itemClass: string, ilvl: number): ResolvedMod[] {
       stats: [id],
       text: grant.text,
       textZh: grant.textZh,
+      ...(grant.tags ? { tags: grant.tags } : {}),
       weight: 0,
       provenance: 'repoe_exact' as const,
     }];
