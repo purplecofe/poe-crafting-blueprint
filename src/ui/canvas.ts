@@ -115,11 +115,19 @@ export function useCanvas(narrow: boolean) {
       const kids = w.querySelector(`:scope > .${cls}`);
       if (kids) link(hero, kids, cls === 'choices');
     }
-    // In the step-by-step view each step grows out of the outcome chosen in the one before.
+    // In the step-by-step view the chosen outcome leads around the right side and down to the step below.
     w.querySelectorAll('.path > .situation').forEach((step) => {
       const from = step.querySelector('.out.chosen');
       const to = step.nextElementSibling?.querySelector('.n');
-      if (from && to) wireTo(from, to, false);
+      if (!from || !to) return;
+      const a = box(from);
+      const b = box(to);
+      const [x1, y1] = [a.l + a.w, a.t + a.h / 2];
+      const [lane, x2, turn, r] = [x1 + 30, b.l + b.w / 2, b.t - 40, 12];
+      parts.push(
+        `M${x1} ${y1}H${lane - r}Q${lane} ${y1} ${lane} ${y1 + r}V${turn - r}Q${lane} ${turn} ${lane - r} ${turn}` +
+          `H${x2 + r}Q${x2} ${turn} ${x2} ${turn + r}V${b.t}`
+      );
     });
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     path.setAttribute('d', parts.join(''));
