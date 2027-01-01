@@ -483,6 +483,8 @@ export interface RawWeaponMod {
   readonly textZh?: string;
   /** Ordered [tag, binaryWeight] pairs preserved from RePoE spawn_weights. */
   readonly spawnWeights: readonly (readonly [string, number])[];
+  /** What catalyst quality can enhance this modifier, e.g. `mana`. */
+  readonly tags?: readonly string[];
   /** Bloodvials that can grant this modifier when domain === 'bloodmarked'. */
   readonly bloodvials?: readonly BloodvialId[];
   /** Warping Rune whose item tag unlocks this modifier. */

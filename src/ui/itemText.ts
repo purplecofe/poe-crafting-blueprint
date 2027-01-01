@@ -61,6 +61,24 @@ const CLASS_ALIASES: Readonly<Record<string, readonly string[]>> = {
   盾: ['TowerShield', 'Targe', 'CrestShield'],
 };
 const QUALITY_PREFIX = /^(?:Superior|Exceptional|精良的|卓越)\s*/;
+/** "Quality (Mana Modifiers): +20%": what a catalyst wrote on the item, and how much. */
+const CATALYST_QUALITY = /^(?:Quality|品質)\s*[(（](.+?)[)）]\s*[:：]\s*\+?(\d+)%/m;
+/** The modifier tag behind each quality type. The Chinese words are those of the catalysts' own descriptions. */
+const CATALYST_TAGS: Readonly<Record<string, RegExp>> = {
+  life: /Life|生命/,
+  mana: /Mana|魔力/,
+  defences: /Defen[cs]e|Armour|防禦|護甲/,
+  physical: /Physical|物理/,
+  fire: /Fire|火焰/,
+  cold: /Cold|冰冷/,
+  lightning: /Lightning|閃電/,
+  chaos: /Chaos|混沌/,
+  attack: /Attack|攻擊/,
+  caster: /Caster|法術/,
+  speed: /Speed|速度/,
+  attribute: /Attribute|能力值/,
+  minion: /Minion|召喚物/,
+};
 const TAGGED = /\s*\((fractured|desecrated|crafted|[a-z]+)\)$/;
 const FOOTER = /^(?:Corrupted|Twice Corrupted|Mirrored|Unidentified|Sanctified|Split|Fractured Item|已汙染|雙重汙染|已複製|未鑑定|已聖化)$/;
 const LOCKS: Readonly<Record<ItemLock, RegExp>> = {
@@ -91,6 +109,27 @@ function compile(text: string): Part[] {
     });
     return { key: canonical(key), ranges };
   });
+}
+
+/** Quality that raises the numbers a plain copy shows for modifiers with `tag`. */
+interface Catalyst {
+  readonly tag: string;
+  readonly percent: number;
+}
+
+/** Null without catalyst quality, and for Ctrl+Alt+C, which prints the rolls from before it. */
+function readCatalyst(text: string): Catalyst | null {
+  const [, type, percent] = CATALYST_QUALITY.exec(text) ?? [];
+  if (!type || /^\s*\{.*\}\s*$/m.test(text)) return null;
+  const tag = Object.keys(CATALYST_TAGS).find((t) => CATALYST_TAGS[t].test(type));
+  return tag ? { tag, percent: +percent } : null;
+}
+
+/** What the game shows for a roll in `range` once quality enhances it. It drops the fraction. */
+function enhance(range: Range, percent: number): Range {
+  const unit = range.every(Number.isInteger) ? 1 : 100;
+  const shown = (v: number) => Math.trunc(Math.round(v * unit) * (100 + percent) / 100) / unit;
+  return [shown(range[0]), shown(range[1])];
 }
 
 /** "21(20-23)%更多法術傷害" → key and the rolled values; older Chinese wording puts the number last. */
@@ -204,14 +243,15 @@ function printsRanges(raws: readonly string[], parts: readonly Part[]): boolean 
 }
 
 /** Every way one affix tier can explain lines of the item: each part of its text on a different line. */
-function usesFor(kinds: readonly AffixKind[], lines: readonly Line[]): Use[][] {
+function usesFor(kinds: readonly AffixKind[], lines: readonly Line[], catalyst: Catalyst | null): Use[][] {
   const byLine: Use[][] = lines.map(() => []);
   for (const kind of kinds) {
     if (kind.pool) continue;
     for (const mod of kind.tiers) {
+      const percent = catalyst && mod.tags?.includes(catalyst.tag) ? catalyst.percent : 0;
       for (const text of [mod.text, mod.textZh]) {
         if (!text) continue;
-        const parts = compile(text);
+        const parts = compile(text).map((p) => ({ ...p, ranges: p.ranges.map((r) => enhance(r, percent)) }));
         const options = parts.map((p) =>
           lines.flatMap((l, i) => (l.keys.includes(p.key) && l.values.length === p.ranges.length && ALLOWED[kind.source].includes(l.source) ? [i] : []))
         );
@@ -315,7 +355,7 @@ export function importItem(data: WeaponDataset, text: string): ItemImport | null
   const runes = matchRunes(data, base, runeLines);
   const runeIds = runes.map((r) => r.id);
   const kinds = kindsFor(data, base.id, ilvl, runeIds);
-  const { chosen, skipped } = explain(lines, usesFor(kinds, lines), profileOfBase(base, runes));
+  const { chosen, skipped } = explain(lines, usesFor(kinds, lines, readCatalyst(clean)), profileOfBase(base, runes));
   chosen.sort((a, b) => Math.min(...a.lines) - Math.min(...b.lines));
   skipped.sort((a, b) => a - b);
   // A white base cannot be given a modifier nothing adds.
