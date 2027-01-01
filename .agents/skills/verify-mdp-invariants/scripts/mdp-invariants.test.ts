@@ -187,7 +187,10 @@ function checkCodes(
   const craftedPool = craftedPoolOf(st.craftedId);
   if (st.craftedId === CRAFTED_JUNK) {
     codesSeen.add("crafted junk");
-    const isBlocker = ctx.craftedBlocks >= 0 && blocks(ctx.craftedBlocks) > 0;
+    const pooled = ctx.craftedPoolBlocker;
+    const isBlocker =
+      (ctx.craftedBlocks >= 0 && blocks(ctx.craftedBlocks) > 0) ||
+      (pooled !== null && counts[pooled.poolIdx][pooled.count] > 0);
     if (!isBlocker && !own.some((k) => k.crafted))
       fail("crafted modifier is gone from the item");
   } else if (craftedPool) {
@@ -857,6 +860,25 @@ function buildGeneratedGoals(): CraftingGoal[] {
       },
     },
     {
+      id: "ring_rare_crafted_pool_blocker",
+      baseId: ring,
+      targets: [mind, anyRes(1)],
+      rareStart: {
+        modIds: ["FireResist4", "Dexterity1", "IncreasedLife1"],
+        crafted: "FireResist4",
+      },
+    },
+    // Two blockers of one kind, and only one of them holds the crafted slot.
+    {
+      id: "ring_rare_crafted_pool_blockers",
+      baseId: ring,
+      targets: [mind, anyRes(1)],
+      rareStart: {
+        modIds: ["FireResist4", "ColdResist3", "IncreasedLife1"],
+        crafted: "FireResist4",
+      },
+    },
+    {
       id: "ring_any_res_perfect_essence",
       baseId: ring,
       targets: [mind, anyRes(1)],
@@ -1116,7 +1138,7 @@ describe("MDP graph and solver invariants", () => {
   const goals = buildGeneratedGoals();
   const goalOf = (id: string) => goals.find((g) => g.id === id)!;
   it("generates every goal configuration", () => {
-    expect(goals.length).toBe(37);
+    expect(goals.length).toBe(39);
   });
 
   it("starts from every kind of item", () => {
@@ -1285,16 +1307,6 @@ describe("MDP graph and solver invariants", () => {
       "target of pool 0",
       "target of pool 1",
     ]);
-  });
-
-  // KNOWN BUG, see "Findings History" in SKILL.md. Once it is fixed this fails: add the goal to the list above instead.
-  it("known bug: a crafted modifier that blocks a flexible target is never forgotten", () => {
-    const like = goalOf("ring_rare_crafted_blocker");
-    const pooled = goalOf("ring_any_res_perfect_essence");
-    const graph = graphOf({ ...like, targets: pooled.targets });
-    expect(() => checkGraphInvariants(graph, "crafted pool blocker")).toThrow(
-      "crafted modifier is gone from the item",
-    );
   });
 
   const actionsOf = (graph: MdpGraph) =>

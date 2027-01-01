@@ -50,17 +50,11 @@ npx vitest run --config .agents/skills/verify-mdp-invariants/vitest.verify.confi
 
 In PowerShell 5.1, use `npx.cmd` instead of `npx`.
 
-It takes about a minute, passes 52 tests, does not modify any files and does not run the 50k-trial Monte Carlo suite. It reads `tests/fixtures.ts` and `bench/cost-balance/prices.json`.
-
-A clean run does **not** mean that there is no bug: one test records an open one, below.
+It takes about a minute, passes 53 tests, does not modify any files and does not run the 50k-trial Monte Carlo suite. It reads `tests/fixtures.ts` and `bench/cost-balance/prices.json`.
 
 ## Findings History
 
-**Open** (found at `1c7e760`, introduced in `60bc2c2`, #64): a crafted modifier on the player's Rare item that is too low for a flexible target (`any_res`, `any_attr`) leaves the crafted slot taken forever. `resolveGoalContext` sets `craftedId` to `CRAFTED_JUNK` for it, but no removal of a pool blocker clears that code, neither in `getRemovals` nor in `sacrificeJunkOnSide`. Crafted plain junk and crafted blockers of ordinary targets are cleared.
-
-- Steps: start from a Rare ring (`FourRing5`) with a crafted `FireResist4` (from an Essence of Insulation), `Dexterity1` and `IncreasedLife1`. Ask for Perfect Essence of the Mind and one resistance of level 60 or more. Annul the crafted resistance. The item now has no crafted modifier, but its state still says so, so `ESSENCE_PERFECT` is never offered again.
-- Harm: the player is told that the goal cannot be reached (`startUnreachable`, or `noSafeRoute` on a Rare-only base). The same item with that modifier not marked as crafted takes 3.35 uses. Before #83 a route through a white base hid part of it.
-- The test `known bug: ...` expects this exact failure. When the bug is fixed that test fails: delete it and add the goal to the list instead. Do not exempt pool blockers in `checkCodes`.
+**Fixed** (found at `1c7e760`, present since `60bc2c2`, #64): a crafted modifier on the player's Rare item that was too low for a flexible target (`any_res`, `any_attr`) left the crafted slot taken forever, so `ESSENCE_PERFECT` was never offered again and the goal was reported unreachable. Removing a pool blocker now frees the slot (`ctx.craftedPoolBlocker`).
 
 **Fixed** (found at `2a7cb16`, present since `cb50cd8`, #49): starting from a Magic item with the Orb of Transmutation turned off crashed `warmInitPolicy`, because state `0`, then a white base, had no actions.
 
@@ -72,7 +66,7 @@ A clean run does **not** mean that there is no bug: one test records an open one
 
 ## Scope and Assumptions
 
-- **Verified:** 37 goals. They span bows, two-handed swords, gloves with Warping Runes, a jewel (two modifiers a side), rings and amulets with shifted limits; item levels `60`/`65`/`75`/`82`; orb tiers `normal`/`greater`/`perfect`; subsets of the methods; a perfect essence, a Bloodmark and abyss targets on either side; Magic starts; Rare starts from `tests/fixtures.ts` with plain, locked, desecrated, crafted and blocking junk, Rare-only bases and a kept Otherworldly modifier; both flexible targets; and spare candidates. A test checks that together they offer every step in `STEP_IDS` and reach every kind of state code.
+- **Verified:** 39 goals. They span bows, two-handed swords, gloves with Warping Runes, a jewel (two modifiers a side), rings and amulets with shifted limits; item levels `60`/`65`/`75`/`82`; orb tiers `normal`/`greater`/`perfect`; subsets of the methods; a perfect essence, a Bloodmark and abyss targets on either side; Magic starts; Rare starts from `tests/fixtures.ts` with plain, locked, desecrated, crafted and blocking junk (also of flexible targets), Rare-only bases and a kept Otherworldly modifier; both flexible targets; and spare candidates. A test checks that together they offer every step in `STEP_IDS` and reach every kind of state code.
 - Each goal is solved for uses with restart penalty `0` and `25`, because `V` and `stepV` are identical without one. Six are also solved for money and time (`balanced`, base price 7), one for each way a base is paid for. Five are also solved with each currency they use turned off, one at a time.
 - **Not verified:**
   - Every possible 4–6 affix goal, or two or more currencies turned off together.
@@ -100,7 +94,7 @@ A clean run does **not** mean that there is no bug: one test records an open one
 - `... costs ..., not ...` or `time of ...`: `actionCost.ts` charges a base, a rune or time in the wrong place.
 - `covers every step ... and every kind of state code`: a new step or code has no goal, or a data sync made a goal stop using one. Add or change a goal.
 - `impossible modifier counts`: an action adds to a full side or removes junk that is not there.
-- If a dataset update changes base IDs so fewer than 37 goals generate, or a start is classified differently, update the goals in `scripts/mdp-invariants.test.ts` instead of weakening the assertion.
+- If a dataset update changes base IDs so fewer than 39 goals generate, or a start is classified differently, update the goals in `scripts/mdp-invariants.test.ts` instead of weakening the assertion.
 
 ## Updating After Intended Changes
 
