@@ -951,6 +951,7 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution): RouteMap 
       time: number;
     }
   >();
+  const worseEps = 1e-9 * Math.max(1, sol.V[0]);
 
   for (const d of drafts.values()) {
     const weight = d.entries.reduce((a, e) => a + e.visits, 0);
@@ -961,6 +962,7 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution): RouteMap 
     const lows = new Map<string, LowCount[]>();
     const removed = new Map<string, Set<string | null>>();
     const desecrated = new Map<string, Set<boolean>>();
+    const deltaV = new Map<string, number>();
     for (const entry of d.entries) {
       const s = entry.state;
       const act = actionOf(s);
@@ -984,6 +986,7 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution): RouteMap 
         (lows.get(key) ?? lows.set(key, []).get(key)!).push(lowJunk(graph.states[t], ctx));
         (desecrated.get(key) ?? desecrated.set(key, new Set()).get(key)!).add(hasDesecrated(graph.states[t]));
         (removed.get(key) ?? removed.set(key, new Set()).get(key)!).add(removedOwn(graph.states[s], graph.states[t], ctx));
+        deltaV.set(key, (deltaV.get(key) ?? 0) + (sol.V[t] - sol.V[s]) * prob);
         merged.set(key, {
           id: prev?.id ?? `${d.id}>${merged.size}`,
           tone: kind === 'goal' ? 'good' : kind === 'restart' ? 'brick' : tone,
@@ -1001,15 +1004,20 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution): RouteMap 
     }
 
     const outcomes = [...merged].map(([key, o]) => {
-      const sameWords = keysOfText.get(JSON.stringify(o.text))!;
+      const meanDeltaV = deltaV.get(key)! / o.prob;
+      const scored: RouteOutcome =
+        o.tone === 'good' && o.kind !== 'goal' && meanDeltaV > worseEps ? { ...o, tone: 'neutral' } : o;
+      const sameWords = keysOfText.get(JSON.stringify(scored.text))!;
       const desecratedOf = (k: string) => [...desecrated.get(k)!].sort().join();
       const alike = sameWords.filter((k) => desecratedOf(k) === desecratedOf(key));
       const [kept, mixed] = [...desecrated.get(key)!];
       const told: RouteOutcome =
-        alike.length < sameWords.length && mixed === undefined ? { ...o, desecrated: kept ? 'kept' : 'gone' } : o;
-      return alike.length > 1
-        ? tellApart(told, [...removed.get(key)!], lowJunkHint(lows.get(key)!, alike.map((k) => lows.get(k)!), ctx))
-        : told;
+        alike.length < sameWords.length && mixed === undefined ? { ...scored, desecrated: kept ? 'kept' : 'gone' } : scored;
+      const outcome =
+        alike.length > 1
+          ? tellApart(told, [...removed.get(key)!], lowJunkHint(lows.get(key)!, alike.map((k) => lows.get(k)!), ctx))
+          : told;
+      return { outcome, meanDeltaV };
     });
 
     const materials = actionMaterials(d.action, st, ctx);
@@ -1060,7 +1068,14 @@ export function extractRouteMap(graph: MdpGraph, sol: SolverSolution): RouteMap 
       materials,
       visits: weight,
       remaining: d.entries.reduce((a, e) => a + valV[e.state] * e.visits, 0) / weight,
-      outcomes: outcomes.sort((a, b) => toneRank(a) - toneRank(b) || b.prob - a.prob),
+      outcomes: outcomes
+        .sort(
+          (a, b) =>
+            toneRank(a.outcome) - toneRank(b.outcome) ||
+            b.outcome.prob - a.outcome.prob ||
+            a.meanDeltaV - b.meanDeltaV
+        )
+        .map((x) => x.outcome),
     });
     steps.set(d.stepId, step);
   }
