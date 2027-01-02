@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { costModelFor, DEFAULT_BASE_PRICE } from '../src/data/effort';
 import { resolveWeaponPool } from '../src/data/loader';
+import { toExaltedPriceBook } from '../src/data/prices';
 import {
   ALL_MECHANISMS_ENABLED,
   type CraftingGoal,
@@ -636,5 +637,100 @@ describe('Flexible resistance and attribute pool route maps', () => {
     const jewelFmIdx = jewelMap.steps.findIndex((s) => s.id === 'FORGEMARK_P' || s.id === 'FORGEMARK_S');
     expect(jewelRegalIdx).toBeGreaterThan(0);
     if (jewelFmIdx !== -1) expect(jewelFmIdx).toBeGreaterThan(jewelRegalIdx);
+  }, 60_000);
+
+  it('downgrades non-advancing target hits and locks to neutral and sorts advancing outcomes first', () => {
+    const snapshot: PriceSnapshot = JSON.parse(fs.readFileSync('bench/cost-balance/prices.json', 'utf8'));
+
+    // a. 80-div Magic-start Holy Longsword: hitting flat phys or hybrid on AUGMENT_PERFECT goes straight to ANNUL.
+    const swordGoal: CraftingGoal = {
+      id: 'holy_longsword_80div_magic',
+      title: '',
+      description: '',
+      baseId: 'Metadata/Items/Weapons/TwoHandWeapons/TwoHandSwords/FourTwoHandSword14Endgame',
+      ilvl: 82,
+      targets: [
+        { ...t('PhysicalDamage', 'P', 75), modId: 'LocalAddedPhysicalDamageTwoHand9' },
+        { ...t('MaximumRage', 'S', 75), modId: 'MaximumRageTwoHand2' },
+        { ...t('LocalPhysicalDamagePercent', 'P', 82), modId: 'LocalIncreasedPhysicalDamagePercent8' },
+        { ...t('LocalIncreasedPhysicalDamagePercentAndAccuracyRating', 'P', 81), modId: 'LocalIncreasedPhysicalDamagePercentAndAccuracyRating8' },
+        { ...t('IncreaseSocketedGemLevel', 'S', 81), modId: 'GlobalMeleeSkillGemLevelTwoHandWeapon5' },
+        { ...t('IncreasedAttackSpeed', 'S', 77), modId: 'LocalIncreasedAttackSpeed8' },
+      ],
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+      magicStart: { modIds: ['LocalAddedPhysicalDamageTwoHand9', 'MaximumRageTwoHand2'] },
+      costModel: costModelFor('balanced', snapshot, 80 * snapshot.rates.exalted),
+    };
+    const swordPool = resolveWeaponPool(dataset, swordGoal.baseId, swordGoal.ilvl, DEFAULT_COMMUNITY_OVERLAY);
+    const swordGraph = buildMdpGraph(resolveGoalContext(swordPool, swordGoal));
+    const swordSol = solvePolicy(swordGraph);
+    const swordMap = extractRouteMap(swordGraph, swordSol);
+    expect(swordMap.steps[0].id).toBe('ANNUL');
+    const augStep = swordMap.steps.find((s) => s.id === 'AUGMENT')!;
+    const holdingRage = augStep.situations.find(
+      (s) =>
+        s.rarity === 1 &&
+        s.board.prefixes.every((x) => x.kind === 'empty') &&
+        s.board.suffixes.length === 1 &&
+        s.board.suffixes[0].kind === 'hit' &&
+        s.board.suffixes[0].target === 1 &&
+        s.materials.some((m) => m.name === 'Perfect Orb of Augmentation')
+    );
+    expect(holdingRage).toBeDefined();
+    expect(holdingRage!.outcomes[0].tone).toBe('good');
+    expect(holdingRage!.outcomes[0].text).toMatchObject({ type: 'gained', gained: [2] });
+    expect(holdingRage!.outcomes[0].nextStepId).toBe('REGAL');
+    const setbackFlat = holdingRage!.outcomes.find(
+      (o) => o.text.type === 'gained' && o.text.gained.includes(0)
+    );
+    const setbackHybrid = holdingRage!.outcomes.find(
+      (o) => o.text.type === 'gained' && o.text.gained.includes(3)
+    );
+    expect(setbackFlat).toBeDefined();
+    expect(setbackFlat!.tone).toBe('neutral');
+    expect(setbackFlat!.nextStepId).toBe('ANNUL');
+    expect(holdingRage!.outcomes.indexOf(setbackFlat!)).toBeGreaterThan(0);
+    expect(setbackHybrid).toBeDefined();
+    expect(setbackHybrid!.tone).toBe('neutral');
+    expect(setbackHybrid!.nextStepId).toBe('ANNUL');
+    expect(holdingRage!.outcomes.indexOf(setbackHybrid!)).toBeGreaterThan(0);
+
+    // b. phys_bow_4 Fracture in steps mode: locking target 0 improves expected steps; locking the others increases them.
+    const { graph: bowGraph, sol: bowSol } = solveGoal(TEST_GOALS[0]);
+    const bowMap = extractRouteMap(bowGraph, bowSol);
+    const fracStep = bowMap.steps.find((s) => s.id === 'FRACTURE')!;
+    const fracSit = fracStep.situations.find((s) => s.id === '2.13.0.1.0.-1.0.-1|FRACTURE');
+    expect(fracSit).toBeDefined();
+    expect(fracSit!.outcomes[0].tone).toBe('good');
+    expect(fracSit!.outcomes[0].text).toEqual({ type: 'lockedTarget', target: 0 });
+    const otherLocks = fracSit!.outcomes.filter(
+      (o) => o.text.type === 'lockedTarget' && o.text.target !== 0
+    );
+    expect(otherLocks.length).toBeGreaterThan(0);
+    for (const o of otherLocks) {
+      expect(o.tone).toBe('neutral');
+      expect(fracSit!.outcomes.indexOf(o)).toBeGreaterThan(0);
+    }
+
+    // c. Zero-cost NEW_MAGIC_BASE guard: basePrice=0 and no timeValue must not downgrade advancing hits with deltaV === 0.
+    const jewelGoal: CraftingGoal = {
+      id: 'timelost_ruby_zero_cost',
+      title: '',
+      description: '',
+      baseId: TIMELOST_RUBY,
+      ilvl: 82,
+      targets: TIMELOST_RUBY_TARGETS,
+      enabledMechanisms: ALL_MECHANISMS_ENABLED,
+      restartPenalty: 0,
+      costModel: { mode: 'cost', prices: toExaltedPriceBook(snapshot), basePrice: 0 },
+    };
+    const jewelPool = resolveWeaponPool(dataset, jewelGoal.baseId, jewelGoal.ilvl, DEFAULT_COMMUNITY_OVERLAY);
+    const jewelGraph = buildMdpGraph(resolveGoalContext(jewelPool, jewelGoal));
+    const jewelSol = solvePolicy(jewelGraph);
+    const jewelMap = extractRouteMap(jewelGraph, jewelSol);
+    const newMagicSit = jewelMap.steps.find((s) => s.id === 'NEW_MAGIC_BASE')!.situations[0];
+    const goodHits = newMagicSit.outcomes.filter((o) => o.text.type === 'gained' && o.tone === 'good');
+    expect(goodHits.length).toBeGreaterThan(0);
   }, 60_000);
 });

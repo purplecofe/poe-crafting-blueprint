@@ -252,6 +252,39 @@ describe('Layer A: RePoE weapon dataset & pluggable weight overlay', () => {
     expect(intPool.prefixes.some((m) => m.id.startsWith('LocalIncreasedEnergyShieldPercent'))).toBe(true);
     expect(intPool.prefixes.some((m) => m.id.startsWith('LocalIncreasedPhysicalDamageReductionRatingPercent'))).toBe(false);
   });
+
+  it('applies CoE tier weight overrides to two-handed flat physical damage mods while preserving manual group overrides', () => {
+    const swordId = 'Metadata/Items/Weapons/TwoHandWeapons/TwoHandSwords/FourTwoHandSword14Endgame';
+    const bowId = 'Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow7Endgame';
+    const swordPool = resolveWeaponPool(dataset, swordId, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const bowPool = resolveWeaponPool(dataset, bowId, 82, DEFAULT_COMMUNITY_OVERLAY);
+    const expected = [1000, 1000, 1000, 1000, 1000, 600, 400, 200, 100];
+    for (let tier = 1; tier <= 9; tier++) {
+      const twoHand = swordPool.prefixes.find((m) => m.id === `LocalAddedPhysicalDamageTwoHand${tier}`);
+      const oneHandOrBow = bowPool.prefixes.find((m) => m.id === `LocalAddedPhysicalDamage${tier}`);
+      expect(twoHand, `LocalAddedPhysicalDamageTwoHand${tier}`).toBeDefined();
+      expect(twoHand!.weight).toBe(expected[tier - 1]);
+      expect(twoHand!.weight).toBe(oneHandOrBow!.weight);
+      expect(twoHand!.provenance).toBe('community_estimated');
+    }
+
+    const manualGroupOverride = {
+      'group:PhysicalDamage': { weight: 321, provenance: 'manual_override' as const },
+    };
+    const manualGroupPool = resolveWeaponPool(dataset, swordId, 82, {
+      ...DEFAULT_COMMUNITY_OVERLAY,
+      overrides: { ...DEFAULT_COMMUNITY_OVERLAY.overrides, ...manualGroupOverride },
+    });
+    const manualOnlyPool = resolveWeaponPool(dataset, swordId, 82, {
+      ...DEFAULT_COMMUNITY_OVERLAY,
+      overrides: manualGroupOverride,
+    });
+    const overridden = manualGroupPool.prefixes.find((m) => m.id === 'LocalAddedPhysicalDamageTwoHand9');
+    const manualOnly = manualOnlyPool.prefixes.find((m) => m.id === 'LocalAddedPhysicalDamageTwoHand9');
+    expect(overridden?.provenance).toBe('manual_override');
+    expect(overridden?.weight).toBe(manualOnly?.weight);
+    expect(overridden?.weight).not.toBe(100);
+  });
 });
 
 describe('Layer B: Declarative action transition engine invariants', () => {
