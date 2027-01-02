@@ -3,7 +3,7 @@ import { hoursOf, isReforgeAction } from '../data/effort';
 import { WEAPON_ESSENCES } from '../data/essences';
 import { cheapestSymPoolEssence, poolSymEssenceWeights } from '../data/prices';
 import { desPoolHitOf, desPoolJunkOf, fracPoolOf, getPoolCounts, type DesPoolJamKind } from '../data/pools';
-import type { AffixSide, LevelCState, OptimizeMode } from '../data/types';
+import { checkLevelCFields, type AffixSide, type LevelCState, type OptimizeMode } from '../data/types';
 import {
   getEssenceNameZh,
   ORB_BASE_EN,
@@ -475,6 +475,23 @@ function lowJunkHint(counts: readonly LowCount[], group: readonly (readonly LowC
   const overlap = ranges.some((r, i) => i > 0 && r.min <= ranges[i - 1].max);
   return { below: ctx.whittleRefReq, ...totalRange(counts), sides: overlap ? splitBySide(counts) : null };
 }
+
+checkLevelCFields({
+  rarity: 'visible',
+  mask: 'visible',
+  lowP: 'merged',
+  highP: 'merged',
+  lowS: 'merged',
+  highS: 'merged',
+  blk: 'visible',
+  blk2: 'visible',
+  fracId: 'visible',
+  desSlot: 'visible',
+  craftedId: 'visible',
+  known: 'visible',
+  kfrac: 'visible',
+  poolBits: 'visible',
+});
 
 /** What the player can see of an item. Whether junk is low is left out; the hint covers it. */
 const lookOf = (st: LevelCState) => {

@@ -803,6 +803,9 @@ export interface LevelCState {
   readonly poolBits?: number;
 }
 
+/** Compile-time check that every `LevelCState` field is accounted for at each serializer/packer site. */
+export const checkLevelCFields = <V extends string>(fields: Readonly<Record<keyof LevelCState, V>>) => fields;
+
 export interface ActionTransitionOutcome {
   readonly state: LevelCState;
   readonly key: string;

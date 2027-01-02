@@ -8,7 +8,7 @@ import {
   isFracDeadPoolBlocker,
   setPoolCounts,
 } from '../data/pools';
-import { ALL_MIN_MOD_LEVELS, DESECRATED_SLOT_SHARE, lichOfModId, type BloodvialId, type CostModel, type LichId, type ResolvedMod } from '../data/types';
+import { ALL_MIN_MOD_LEVELS, checkLevelCFields, DESECRATED_SLOT_SHARE, lichOfModId, type BloodvialId, type CostModel, type LichId, type ResolvedMod } from '../data/types';
 import { ORB_BASE_EN, parseAction, TIER_PREFIX_EN, type StepId } from '../rules/mechanicsRegistry';
 import {
   CRAFTED_JUNK,
@@ -128,6 +128,101 @@ function cdfPick(cdf: Float64Array, total: number, n: number, rng: () => number)
   }
   return lo;
 }
+
+const FRAC_HIGH_P = fracJunkCode('P', false);
+const FRAC_HIGH_S = fracJunkCode('S', false);
+const FRAC_LOW_P = fracJunkCode('P', true);
+const FRAC_LOW_S = fracJunkCode('S', true);
+const FRAC_BLOCK_BASE = fracBlockCode(0);
+
+// Flat Level C policy lookup table (53-bit Number when no pools, BigInt when pools are present)
+export const encodeFrac = (f: number): number =>
+  f === -1 ? 0 : f === FRAC_HIGH_P ? 14 : f === FRAC_HIGH_S ? 15 : f === FRAC_DEAD ? 13 : f === FRAC_LOW_P ? 11 : f === FRAC_LOW_S ? 12 : f + 1;
+
+export const encodeFracBig = (f: number): number =>
+  f === -1
+    ? 0
+    : f === FRAC_HIGH_P
+      ? 21
+      : f === FRAC_HIGH_S
+        ? 22
+        : f === FRAC_DEAD
+          ? 23
+          : f === FRAC_LOW_P
+            ? 24
+            : f === FRAC_LOW_S
+              ? 25
+              : f >= FRAC_BLOCK_BASE
+                ? 26 + f - FRAC_BLOCK_BASE
+                : f + 1;
+
+export const encodeCrafted = (c: number, big: boolean): number => (c === CRAFTED_JUNK && !big ? 15 : c + 1);
+
+checkLevelCFields({
+  rarity: 'packed',
+  mask: 'packed',
+  lowP: 'packed',
+  highP: 'packed',
+  lowS: 'packed',
+  highS: 'packed',
+  blk: 'packed',
+  blk2: 'packed',
+  fracId: 'packed',
+  desSlot: 'packed',
+  craftedId: 'packed',
+  known: 'packed',
+  kfrac: 'packed',
+  poolBits: 'packed',
+});
+
+export const packC = (
+  r: number,
+  m: number,
+  lP: number,
+  hP: number,
+  lS: number,
+  hS: number,
+  fC: number,
+  dS: number,
+  b: number,
+  b2: number,
+  cC: number,
+  kn: number,
+  kf: number
+): number => ((((((((((kn * 8 + kf) * 3 + r) * 128 + m) * 8 + lP) * 8 + hP) * 8 + lS) * 8 + hS) * 16 + fC) * 64 + dS) * 128 + b) * 32 + b2 * 16 + cC;
+
+export const packCBig = (
+  r: number,
+  m: number,
+  lP: number,
+  hP: number,
+  lS: number,
+  hS: number,
+  fC: number,
+  dS: number,
+  b: number,
+  b2: number,
+  cC: number,
+  kn: number,
+  kf: number,
+  pb: number
+): bigint => {
+  let v = BigInt(pb);
+  v = (v << 7n) | BigInt(kn);
+  v = (v << 3n) | BigInt(kf);
+  v = (v << 2n) | BigInt(r);
+  v = (v << 10n) | BigInt(m);
+  v = (v << 3n) | BigInt(lP);
+  v = (v << 3n) | BigInt(hP);
+  v = (v << 3n) | BigInt(lS);
+  v = (v << 3n) | BigInt(hS);
+  v = (v << 6n) | BigInt(fC);
+  v = (v << 7n) | BigInt(dS);
+  v = (v << 10n) | BigInt(b);
+  v = (v << 10n) | BigInt(b2);
+  v = (v << 5n) | BigInt(cC);
+  return v;
+};
 
 /**
  * Independent concrete-item Monte Carlo validator.
@@ -395,68 +490,17 @@ const LICH_CODE: Readonly<Record<LichId, number>> = { ulaman: 1, amanamu: 2, kur
     )
   );
 
-  // Flat Level C policy lookup table (53-bit Number when no pools, BigInt when pools are present)
-  const encodeFrac = (f: number) => (f === -1 ? 0 : f === 100 ? 14 : f === 101 ? 15 : f === FRAC_DEAD ? 13 : f === 103 ? 11 : f === 104 ? 12 : f + 1);
-  const encodeFracBig = (f: number) =>
-    f === -1 ? 0 : f === 100 ? 21 : f === 101 ? 22 : f === FRAC_DEAD ? 23 : f === 103 ? 24 : f === 104 ? 25 : f >= 110 ? 26 + f - 110 : f + 1;
   const encFrac = useBig ? encodeFracBig : encodeFrac;
-  const encCrafted = (c: number) => (c === CRAFTED_JUNK && !useBig ? 15 : c + 1);
+  const encCrafted = (c: number) => encodeCrafted(c, useBig);
   /**
    * Items whose locked junk leaves no way to finish share one graph state per kind of lock and rarity.
    * By encoded lock: 0 when the item can go on, otherwise that kind. By kind * 3 + rarity: the state, or -1.
    */
   const deadKindOf = new Uint8Array(64);
-  [[FRAC_DEAD], requiredP >= maxP ? [100, 103] : [], requiredS >= maxS ? [101, 104] : []].forEach((codes, i) => {
+  [[FRAC_DEAD], requiredP >= maxP ? [FRAC_HIGH_P, FRAC_LOW_P] : [], requiredS >= maxS ? [FRAC_HIGH_S, FRAC_LOW_S] : []].forEach((codes, i) => {
     for (const f of codes) deadKindOf[encFrac(f)] = i + 1;
   });
   const deadState = new Int32Array(12).fill(-1);
-  const packC = (
-    r: number,
-    m: number,
-    lP: number,
-    hP: number,
-    lS: number,
-    hS: number,
-    fC: number,
-    dS: number,
-    b: number,
-    b2: number,
-    cC: number,
-    kn: number,
-    kf: number
-  ) => ((((((((((kn * 8 + kf) * 3 + r) * 128 + m) * 8 + lP) * 8 + hP) * 8 + lS) * 8 + hS) * 16 + fC) * 64 + dS) * 128 + b) * 32 + b2 * 16 + cC;
-  const packCBig = (
-    r: number,
-    m: number,
-    lP: number,
-    hP: number,
-    lS: number,
-    hS: number,
-    fC: number,
-    dS: number,
-    b: number,
-    b2: number,
-    cC: number,
-    kn: number,
-    kf: number,
-    pb: number
-  ): bigint => {
-    let v = BigInt(pb);
-    v = (v << 7n) | BigInt(kn);
-    v = (v << 3n) | BigInt(kf);
-    v = (v << 2n) | BigInt(r);
-    v = (v << 10n) | BigInt(m);
-    v = (v << 3n) | BigInt(lP);
-    v = (v << 3n) | BigInt(hP);
-    v = (v << 3n) | BigInt(lS);
-    v = (v << 3n) | BigInt(hS);
-    v = (v << 6n) | BigInt(fC);
-    v = (v << 7n) | BigInt(dS);
-    v = (v << 10n) | BigInt(b);
-    v = (v << 10n) | BigInt(b2);
-    v = (v << 5n) | BigInt(cC);
-    return v;
-  };
 
   const slotOf = new Map<number, number>();
   const slotOfBig = new Map<bigint, number>();
