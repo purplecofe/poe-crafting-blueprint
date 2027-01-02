@@ -54,6 +54,8 @@ export const STEP_IDS = [
 ] as const;
 export type StepId = (typeof STEP_IDS)[number];
 
+export const isStepId = (s: string): s is StepId => (STEP_IDS as readonly string[]).includes(s);
+
 /** `ESSENCE_REGAL:2` acts on target 2; `:extra` / `:extra2` act on asymmetric pool members. */
 export type TargetedAction = StepId | `${StepId}:${number}` | `${StepId}:${number}:extra` | `${StepId}:${number}:extra2`;
 
@@ -349,7 +351,7 @@ export function listPriceableMaterials(runes: readonly CraftingRuneMeta[]): read
   return out;
 }
 
-const STATIC_ACTIONS: Readonly<Record<string, Omit<ActionMeta, 'key'>>> = {
+const SENTINEL_ACTIONS = {
   GOAL: {
     labelZh: '打造完成',
     ruleSummary: '裝備已同時滿足所有指定目標詞綴與階級條件。',
@@ -358,6 +360,9 @@ const STATIC_ACTIONS: Readonly<Record<string, Omit<ActionMeta, 'key'>>> = {
     labelZh: '放棄並換新底子',
     ruleSummary: '當前狀態繼續補救成本高於從頭製作，建議直接換新的普通基底重來。',
   },
+} as const satisfies Readonly<Record<'GOAL' | 'RESTART', Omit<ActionMeta, 'key'>>>;
+
+const STATIC_STEP_ACTIONS = {
   NEW_BASE_TRANSMUTE: {
     labelZh: '蛻變石（白底 → 魔法 1 詞）',
     ruleSummary: '對普通基底使用 [蛻變石]，升級為魔法裝備並隨機獲得 1 條前綴或後綴。',
@@ -442,7 +447,11 @@ const STATIC_ACTIONS: Readonly<Record<string, Omit<ActionMeta, 'key'>>> = {
     labelZh: '熔爐標記（重鑄並鎖定後綴）',
     ruleSummary: '犧牲 1 條未保留後綴雜詞，重鑄並永久鎖定 1 條新後綴（保留稀有度）。',
   },
-};
+} as const satisfies Readonly<Partial<Record<StepId, Omit<ActionMeta, 'key'>>>>;
+
+type StaticStepId = keyof typeof STATIC_STEP_ACTIONS;
+type DynamicStepId = Exclude<StepId, StaticStepId>;
+const isStaticStepId = (step: StepId): step is StaticStepId => Object.hasOwn(STATIC_STEP_ACTIONS, step);
 
 export const TIER_PREFIX_ZH: Readonly<Record<CurrencyTier, string>> = {
   normal: '',
@@ -503,81 +512,88 @@ export function describeAction(
 ): ActionMeta {
   const parsed = parseAction(actionName);
   const { baseKey: step, targetIdx } = parsed;
-  const staticHit = STATIC_ACTIONS[step];
-  if (staticHit) {
+  if (step === 'GOAL' || step === 'RESTART') {
+    return { key: actionName, ...SENTINEL_ACTIONS[step] };
+  }
+  if (!isStepId(step)) {
+    return {
+      key: actionName,
+      labelZh: actionName,
+      ruleSummary: '執行對應做裝步驟。',
+    };
+  }
+  if (isStaticStepId(step)) {
+    const staticHit = STATIC_STEP_ACTIONS[step];
     if (parsed.family) {
       return withTierMeta(actionName, staticHit, parsed.tier, parsed.family);
     }
     return { key: actionName, ...staticHit };
   }
 
+  const dynStep: DynamicStepId = step;
   const tLabel = targetLabels[targetIdx] ?? `目標 #${targetIdx}`;
   const essName = targetEssenceNames?.[targetIdx] ?? null;
   const essNameZh = getEssenceNameZh(essName);
+  const [turn, sideZh] = dynStep.includes('SINISTRAL') ? ['左旋', '前綴'] : ['右旋', '後綴'];
+  const bone = abyssBone.nameZh;
 
-  if (step === 'BLOODMARK') {
-    return {
-      key: actionName,
-      labelZh: `血瓶標記（鎖定後綴）`,
-      ruleSummary: `犧牲 1 條未保留後綴雜詞，使用血瓶重鑄並永久鎖定 {${tLabel}}（保留稀有度）。`,
-    };
-  }
-  if (step === 'ESSENCE_REGAL') {
-    return {
-      key: actionName,
-      labelZh: `${essNameZh}（點黃）`,
-      ruleSummary: `以 [${essNameZh}] 將魔法裝備升級為稀有，必定獲得 {${tLabel}}。`,
-    };
-  }
-  if (step === 'ESSENCE_PERFECT') {
-    return {
-      key: actionName,
-      labelZh: essNameZh,
-      ruleSummary: `對稀有裝備使用 [${essNameZh}]，隨機移除 1 條未鎖定詞綴並必定獲得 {${tLabel}}。`,
-    };
-  }
-
-  const [turn, sideZh] = step.includes('SINISTRAL') ? ['左旋', '前綴'] : ['右旋', '後綴'];
-  if (step.endsWith('_CRYST')) {
-    return {
-      key: actionName,
-      labelZh: `${turn}結晶之兆 + ${essNameZh}`,
-      ruleSummary: `啟動 [${turn}結晶之兆] 並使用 [${essNameZh}]，移除 1 條未鎖定${sideZh}並必定注入 {${tLabel}}。`,
-    };
-  }
-  if (step.startsWith('DESECRATE_')) {
-    const bone = abyssBone.nameZh;
-    const isLich = step.includes('_LICH');
-    const isEcho = step.endsWith('_ECHOES');
-    if (isLich) {
-      return isEcho
-        ? {
-            key: actionName,
-            labelZh: `氏族之兆 + 深淵迴響之兆 + ${bone}`,
-            ruleSummary: `搭配氏族之兆、[深淵迴響之兆] 與 [${bone}] 進行 2 次三選一揭示${sideZh}，鎖定 {${tLabel}}。`,
-          }
-        : {
-            key: actionName,
-            labelZh: `氏族之兆 + ${bone}（深淵${sideZh}）`,
-            ruleSummary: `搭配氏族之兆與 [${bone}] 揭示深淵${sideZh}（首項必出該氏族），鎖定 {${tLabel}}。`,
-          };
+  switch (dynStep) {
+    case 'BLOODMARK':
+      return {
+        key: actionName,
+        labelZh: `血瓶標記（鎖定後綴）`,
+        ruleSummary: `犧牲 1 條未保留後綴雜詞，使用血瓶重鑄並永久鎖定 {${tLabel}}（保留稀有度）。`,
+      };
+    case 'ESSENCE_REGAL':
+      return {
+        key: actionName,
+        labelZh: `${essNameZh}（點黃）`,
+        ruleSummary: `以 [${essNameZh}] 將魔法裝備升級為稀有，必定獲得 {${tLabel}}。`,
+      };
+    case 'ESSENCE_PERFECT':
+      return {
+        key: actionName,
+        labelZh: essNameZh,
+        ruleSummary: `對稀有裝備使用 [${essNameZh}]，隨機移除 1 條未鎖定詞綴並必定獲得 {${tLabel}}。`,
+      };
+    case 'ESSENCE_SINISTRAL_CRYST':
+    case 'ESSENCE_DEXTRAL_CRYST':
+      return {
+        key: actionName,
+        labelZh: `${turn}結晶之兆 + ${essNameZh}`,
+        ruleSummary: `啟動 [${turn}結晶之兆] 並使用 [${essNameZh}]，移除 1 條未鎖定${sideZh}並必定注入 {${tLabel}}。`,
+      };
+    case 'DESECRATE_SINISTRAL':
+    case 'DESECRATE_DEXTRAL':
+      return {
+        key: actionName,
+        labelZh: `${bone}（深淵${sideZh}）`,
+        ruleSummary: `使用 [${bone}] 注入深淵${sideZh}，三選一揭示尋找 {${tLabel}}。`,
+      };
+    case 'DESECRATE_SINISTRAL_ECHOES':
+    case 'DESECRATE_DEXTRAL_ECHOES':
+      return {
+        key: actionName,
+        labelZh: `深淵迴響之兆 + ${bone}`,
+        ruleSummary: `搭配 [深淵迴響之兆] 與 [${bone}] 進行 2 次三選一揭示${sideZh}，鎖定 {${tLabel}}。`,
+      };
+    case 'DESECRATE_SINISTRAL_LICH':
+    case 'DESECRATE_DEXTRAL_LICH':
+      return {
+        key: actionName,
+        labelZh: `氏族之兆 + ${bone}（深淵${sideZh}）`,
+        ruleSummary: `搭配氏族之兆與 [${bone}] 揭示深淵${sideZh}（首項必出該氏族），鎖定 {${tLabel}}。`,
+      };
+    case 'DESECRATE_SINISTRAL_LICH_ECHOES':
+    case 'DESECRATE_DEXTRAL_LICH_ECHOES':
+      return {
+        key: actionName,
+        labelZh: `氏族之兆 + 深淵迴響之兆 + ${bone}`,
+        ruleSummary: `搭配氏族之兆、[深淵迴響之兆] 與 [${bone}] 進行 2 次三選一揭示${sideZh}，鎖定 {${tLabel}}。`,
+      };
+    default: {
+      const _exhaustive: never = dynStep;
+      throw new Error(`Unhandled StepId: ${_exhaustive}`);
     }
-    return isEcho
-      ? {
-          key: actionName,
-          labelZh: `深淵迴響之兆 + ${bone}`,
-          ruleSummary: `搭配 [深淵迴響之兆] 與 [${bone}] 進行 2 次三選一揭示${sideZh}，鎖定 {${tLabel}}。`,
-        }
-      : {
-          key: actionName,
-          labelZh: `${bone}（深淵${sideZh}）`,
-          ruleSummary: `使用 [${bone}] 注入深淵${sideZh}，三選一揭示尋找 {${tLabel}}。`,
-        };
   }
-
-  return {
-    key: actionName,
-    labelZh: actionName,
-    ruleSummary: '執行對應做裝步驟。',
-  };
 }

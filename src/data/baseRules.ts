@@ -1,3 +1,5 @@
+import syncConstants from './syncConstants.json';
+
 /**
  * Curated drop-layer and release rules that RePoE does not encode.
  *
@@ -41,39 +43,7 @@ export function minRarityOfClass(itemClass: string): 0 | 1 {
  * Corruption sockets are excluded because corrupted items cannot be crafted further.
  * Classes at 0 cannot hold runes.
  */
-export const MAX_RUNE_SOCKETS_BY_CLASS: Readonly<Record<string, number>> = {
-  // Socketless classes
-  Sceptre: 0,
-  Quiver: 0,
-  Ring: 0,
-  Amulet: 0,
-  Belt: 0,
-  Jewel: 0,
-  // 1 default + 1 Exceptional
-  'One Hand Mace': 2,
-  'One Hand Sword': 2,
-  Spear: 2,
-  Dagger: 2,
-  Wand: 2,
-  Helmet: 2,
-  Gloves: 2,
-  Boots: 2,
-  TowerShield: 2,
-  Buckler: 2,
-  Targe: 2,
-  CrestShield: 2,
-  Focus: 2,
-  // 2 default + 1 Exceptional
-  'Body Armour': 3,
-  Bow: 3,
-  Crossbow: 3,
-  Staff: 3,
-  Warstaff: 3,
-  'Two Hand Mace': 3,
-  'Two Hand Sword': 3,
-  Talisman: 3,
-  TrapTool: 3,
-};
+export const MAX_RUNE_SOCKETS_BY_CLASS: Readonly<Record<string, number>> = syncConstants.maxRuneSocketsByClass;
 
 export function maxRuneSocketsOfClass(itemClass: string): number {
   return MAX_RUNE_SOCKETS_BY_CLASS[itemClass] ?? 0;

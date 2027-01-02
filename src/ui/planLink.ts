@@ -1,4 +1,5 @@
 import { resolveWeaponPool } from '../data/loader';
+import type { PlanOptionalParam } from '../planHashParams';
 import {
   ALL_MECHANISMS_ENABLED,
   canStartFromMagic,
@@ -84,6 +85,8 @@ const ID_PREFIX = 'Metadata/';
 const SOURCE_CODE: Readonly<Record<ModSource, string>> = { plain: '', fractured: ':f', desecrated: ':d', crafted: ':c' };
 const UNREAD = '-';
 const isOrbTier = (s: string | null): s is CurrencyTier => CURRENCY_TIER_ORDER.some((t) => t === s);
+const setParam = (q: URLSearchParams, key: PlanOptionalParam, value: string) => q.set(key, value);
+const getParam = (q: URLSearchParams, key: PlanOptionalParam) => q.get(key);
 
 /**
  * URL fragment for a plan, or '' before a base is chosen. Each affix is stored as the id of its lowest
@@ -103,9 +106,9 @@ export function planToHash(plan: Plan, kinds: readonly AffixKind[]): string {
     }
     return low;
   });
-  if (mods.length) q.set('mods', mods.join(','));
+  if (mods.length) setParam(q, 'mods', mods.join(','));
   const need = SIDES.flatMap((side) => (plan.need?.[side] ? [`${side.toLowerCase()}${plan.need[side]}`] : []));
-  if (need.length) q.set('need', need.join(','));
+  if (need.length) setParam(q, 'need', need.join(','));
   const offSet = offSetOfPlan(plan);
   const offTokens: string[] = [];
   for (const g of ['essences', 'omens', 'desecration', 'forgemark', 'bloodmark', 'orbs'] as const) {
@@ -121,8 +124,8 @@ export function planToHash(plan: Plan, kinds: readonly AffixKind[]): string {
       offTokens.push(...offItems.map((i) => i.id));
     }
   }
-  if (offTokens.length) q.set('off', offTokens.join(','));
-  if (plan.orbTier !== DEFAULT_PLAN.orbTier) q.set('orb', plan.orbTier);
+  if (offTokens.length) setParam(q, 'off', offTokens.join(','));
+  if (plan.orbTier !== DEFAULT_PLAN.orbTier) setParam(q, 'orb', plan.orbTier);
   if (plan.magic !== null && plan.magic.modIds.length > 0) {
     const held = plan.magic.modIds
       .map((id) => findHeldById(kinds, id))
@@ -131,22 +134,22 @@ export function planToHash(plan: Plan, kinds: readonly AffixKind[]): string {
       ...held.filter((h) => h.kind.side === 'P'),
       ...held.filter((h) => h.kind.side === 'S'),
     ];
-    if (ordered.length > 0) q.set('blue', ordered.map((h) => h.mod.id).join(','));
+    if (ordered.length > 0) setParam(q, 'blue', ordered.map((h) => h.mod.id).join(','));
   }
   if (plan.rare) {
-    q.set('rare', [...plan.rare.mods.map((x) => x.modId + SOURCE_CODE[x.source]), ...plan.rare.unread.map(() => UNREAD)].join(','));
+    setParam(q, 'rare', [...plan.rare.mods.map((x) => x.modId + SOURCE_CODE[x.source]), ...plan.rare.unread.map(() => UNREAD)].join(','));
   }
-  if (plan.runes?.length) q.set('runes', plan.runes.join(','));
+  if (plan.runes?.length) setParam(q, 'runes', plan.runes.join(','));
   const effectiveMode: PlanMode = plan.mode ?? DEFAULT_PLAN_MODE;
   if (effectiveMode !== DEFAULT_PLAN_MODE) {
-    q.set('mode', MODE_CODE[effectiveMode]);
+    setParam(q, 'mode', MODE_CODE[effectiveMode]);
   }
   if (effectiveMode !== 'steps') {
     const unit = plan.basePriceUnit ?? 'exalted';
     const price = plan.basePrice ?? DEFAULT_BASE_PRICE;
     const entered = plan.basePrice !== undefined && ownsItem(plan);
     if (entered || price !== DEFAULT_BASE_PRICE || unit !== 'exalted') {
-      q.set('baseprice', `${price}${BASE_PRICE_SUFFIX[unit]}`);
+      setParam(q, 'baseprice', `${price}${BASE_PRICE_SUFFIX[unit]}`);
     }
   }
   return `#${q.toString().replace(/%2F/g, '/').replace(/%2C/g, ',').replace(/%3A/g, ':').replace(/%2B/g, '+')}`;
@@ -188,7 +191,7 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
 
   const level = Number(q.get('ilvl') ?? DEFAULT_PLAN.ilvl);
   const ilvl = Number.isInteger(level) && level >= 1 && level <= MAX_ITEM_LEVEL ? level : DEFAULT_PLAN.ilvl;
-  const rawRunes = q.get('runes')?.split(',').filter(Boolean);
+  const rawRunes = getParam(q, 'runes')?.split(',').filter(Boolean);
   const resolvedRunes = resolveRunes(data, base, rawRunes);
   const runeIds = resolvedRunes.map((r) => r.id);
   const pool = resolveWeaponPool(data, base.id, ilvl, DEFAULT_COMMUNITY_OVERLAY, runeIds);
@@ -196,7 +199,7 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
   const profile = profileOfBase(base, resolvedRunes);
   let rare: RarePlan | null = null;
   let rareLost = 0;
-  const rawRare = q.get('rare')?.split(',').filter(Boolean);
+  const rawRare = getParam(q, 'rare')?.split(',').filter(Boolean);
   if (rawRare) {
     const mods = rawRare.filter((s) => s !== UNREAD).map((s) => {
       const source = (Object.keys(SOURCE_CODE) as ModSource[]).find((k) => SOURCE_CODE[k] && s.endsWith(SOURCE_CODE[k])) ?? 'plain';
@@ -207,7 +210,7 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
     rareLost = lost.length;
   }
 
-  const ids = q.get('mods')?.split(',').filter(Boolean) ?? [];
+  const ids = getParam(q, 'mods')?.split(',').filter(Boolean) ?? [];
   const picking = pickingProfile(profile);
   const chosenEntries: { kind: AffixKind; pick: Pick }[] = [];
   const picks: Pick[] = [];
@@ -243,7 +246,7 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
   }
 
   const need: Partial<Record<AffixSide, number>> = {};
-  for (const token of q.get('need')?.split(',') ?? []) {
+  for (const token of getParam(q, 'need')?.split(',') ?? []) {
     const side = SIDES.find((s) => s.toLowerCase() === token[0]);
     const count = Number(token.slice(1));
     if (side && Number.isInteger(count) && count >= 1 && count <= profile.rareLimits[side]) need[side] = count;
@@ -251,7 +254,7 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
 
   let magic: MagicPlan | null = null;
   let magicLost = 0;
-  const rawBlue = q.get('blue');
+  const rawBlue = getParam(q, 'blue');
   if (rawBlue !== null && !rare) {
     const rawIds = rawBlue.split(',').filter(Boolean);
     const canHold = canStartFromMagic(profile);
@@ -281,11 +284,11 @@ export function planFromHash(data: WeaponDataset, hash: string): { plan: Plan; n
     }
   }
   const { mechs, disabled } = normalizeOffSet(offSet);
-  const orb = q.get('orb');
-  const rawMode = q.get('mode');
+  const orb = getParam(q, 'orb');
+  const rawMode = getParam(q, 'mode');
   const mode = (Object.keys(MODE_CODE) as (keyof typeof MODE_CODE)[]).find((k) => MODE_CODE[k] === rawMode);
   const effectiveMode: PlanMode = mode ?? DEFAULT_PLAN_MODE;
-  const rawPrice = q.get('baseprice');
+  const rawPrice = getParam(q, 'baseprice');
   const priceMatch = effectiveMode !== 'steps' && rawPrice ? /^(\d+(?:\.\d+)?)(ex|div|c)?$/i.exec(rawPrice) : null;
   const parsedPrice = priceMatch ? Number(priceMatch[1]) : NaN;
   const parsedUnit = priceMatch ? BASE_PRICE_UNIT[(priceMatch[2] ?? '').toLowerCase()] : undefined;

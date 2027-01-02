@@ -94,7 +94,7 @@ const sharedPlan = withBrowser(async (browser) => {
   checkCanvas('shared plan, until solved', [await record(browser, page, `${site.url}/${plan}`, { network: 'fast', until: `!!document.querySelector('.route .step')` })]);
   // Each of these replaces the planner, which places its canvas anew.
   for (const [name, act] of Object.entries({
-    reset: `[...document.querySelectorAll('#top button')].find((b) => b.textContent === '重新開始').click()`,
+    reset: `document.querySelector('#top button[data-act="reset"]').click()`,
     back: 'history.back()',
     forward: 'history.forward()',
   })) {

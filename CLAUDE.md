@@ -12,9 +12,11 @@ The player picks what a route minimizes (`PlanMode` in `data/effort.ts`):
 ```bash
 npm run dev          # Vite dev server
 npm run typecheck    # fast; strict, with noUnusedLocals/noUnusedParameters
-npm test             # full suite, ~45 s (50k-trial Monte Carlo backtests)
-npm run build        # typecheck + vite build
-npm run check:loading  # after a build: the loading screen does not flash, the canvas opens in place (needs Chrome, ~40 s)
+npm test                 # full suite, ~45 s (50k-trial Monte Carlo backtests)
+npm run test:invariants  # MDP graph and solver invariants (~60 s)
+npm run build            # typecheck + vite build
+npm run check            # exact CI command: typecheck + test + test:invariants + build
+npm run check:loading    # after a build: the loading screen does not flash, the canvas opens in place (needs Chrome, ~40 s)
 npm run sync-data    # regenerate public/data/poe2-weapons.json (network)
 
 npx vitest run tests/data-and-rules.test.ts            # rules only, under a second
@@ -47,22 +49,17 @@ Set `ROUTE_DUMP=1` (Chinese) or `ROUTE_DUMP=en` when running `tests/route-map.te
 - `whittleRefReq` comes from the best targets that are enough for the goal, not from all of them, so a low-level candidate does not spoil Omen of Whittling for the others. While such a candidate is held, the omen is off.
 - Junk is split into low and high (`trackLow`) only while Omen of Whittling can be used, because it multiplies the states.
 - Without a replacement (`canRestart` false: the bases in `RARE_ONLY_BASES`, or a kept Genesis Tree or Otherworldly target) the graph drops every action that could ruin the item.
-- A new `LevelCState` field or code must also reach `stateKeyC`, and `packC`/`encodeFrac` in `monteCarlo.ts`, which have fixed ranges per field.
+- A new `LevelCState` field is enforced at compile time by `checkLevelCFields` across `stateKeyC`, `monteCarlo.ts`, `routeMap.ts`, and `stagedSolve.ts`; state-code disjointness, decoder round-trips, and `packC`/`encodeFrac` bit-packing bounds are enforced by `tests/state-codes.test.ts` and `npm run test:invariants`.
 - `monteCarlo.ts` deliberately reimplements the rules on concrete mods to check the solver. Change both when a rule changes, and don't make it share transition code. If the gap grows, find the modelling error rather than loosening the test tolerance.
 - In cost mode `sol.V` is what the solver minimizes (money and time). Show the player `costV` (money) and `stepV` (actions), never `V`. The Monte Carlo checks each of those two on its own.
 - Transition probabilities must sum to 1; `normalizeTransitions` throws otherwise.
 
-Action names are strings: `CHAOS`, `CHAOS_PERFECT` (orb tier suffix), `ESSENCE_REGAL:2` (target index). Adding one means updating:
-
-- `enumerateActionsC` in `transitionEngine.ts`
-- `STEP_IDS`, and `STATIC_ACTIONS` or `describeAction`, in `mechanicsRegistry.ts` (and `TIERED_ACTION_BASES` if tiered)
-- `ACTION_CODES` and the simulation in `monteCarlo.ts`
-- `actionMaterials` in `routeMap.ts`, and `steps` in both `i18n` catalogs
+Action names are strings: `CHAOS`, `CHAOS_PERFECT` (orb tier suffix), `ESSENCE_REGAL:2` (target index). Adding or removing a `StepId` requires updating `enumerateActionsC` in `transitionEngine.ts`, and TypeScript exhaustiveness enforces `mechanicsRegistry.ts`, `routeMap.ts`, `monteCarlo.ts`, and both `i18n` catalogs (`TIERED_ACTION_BASES` still applies if tiered).
 
 ## Data
 
 - `public/data/poe2-weapons.json` is generated and committed. Never edit it by hand; change `scripts/sync-repoe-weapons.mjs`.
-- The sync script prefers a hard-coded local RePoE cache (`PROTO_CACHE_DIR`) over the network when it exists, so a re-sync can silently reuse old game data. Check the `Source:` line it prints.
+- `scripts/sync-repoe-weapons.mjs` fetches live RePoE by default; local cache is opt-in via `--cache-dir=<path>` or `REPOE_CACHE_DIR=<path>`. Catalyst tags, Warping Rune IDs, and rune socket caps share one source of truth in `src/data/syncConstants.json`.
 - RePoE only exposes 0/1 spawn weights. Real weights are **community estimates** in `data/weightOverlay.ts`; don't present the resulting odds as exact.
 - Genesis Tree modifiers (domain `item` in `pool.heldOnlyMods`) can be on a ring, amulet or belt but have weight 0: nothing adds them, so they are only a target while the item has one. That they cannot roll is inferred from the spawn tags.
 - Otherworldly desecrated modifiers (domain `desecrated` in the same list, RePoE tag `breach_desecration`) work the same way: only an Altered Collarbone adds them, and routes do not support it yet. They fill the item's one desecrated slot.
@@ -79,9 +76,25 @@ Action names are strings: `CHAOS`, `CHAOS_PERFECT` (orb tier suffix), `ESSENCE_R
 - `/` is the Chinese page and `/en/` the English one (`en/index.html`); keep their meta tags in step. The FAQ (`src/faq.tsx`, `ui/faq.tsx`) has its own pair, `/faq/` and `/en/faq/`; update its text when a feature it calls missing is added. `i18n/locale.ts` picks the language: saved choice, then `/en/`, then the browser. Copied links always use `/`, so they open in the recipient's language.
 - `ui/itemText.ts` never guesses about a Rare start: a line it cannot read, or whose header disagrees, goes to `unread` and blocks solving until the player picks the modifier or dismisses the line. Items from before 1.0 often have such lines.
 - Catalyst quality ("Quality (Mana Modifiers): +20%") is already in the numbers of a Ctrl+C copy but not in those of Ctrl+Alt+C. `ui/itemText.ts` scales the ranges of modifiers with the matching tag for the first only.
-- "Copy link" sends the plan fragment to `functions/s/` (Pages Functions + D1), which stores it under a short code and redirects `/s/<code>` to `/#<plan>`. It copies the full link when that fails, as it does under `npm run dev`. A new `planToHash` parameter must be added to `PLAN` in `functions/s/index.ts`, or every plan that uses it falls back.
+- "Copy link" sends the plan fragment to `functions/s/` (Pages Functions + D1), which stores it under a short code and redirects `/s/<code>` to `/#<plan>`. It copies the full link when that fails, as it does under `npm run dev`. `src/planHashParams.ts` is the single source of truth for optional plan parameters shared by `src/ui/planLink.ts` and `functions/s/index.ts`.
 - Loading, error and 404 screens share `ui/blueprint.svg` and `styles/status.css`. `vite.config.ts` inlines both into every page, because they must work when nothing under `/assets/` loads. The `#boot` markup in the HTML files must match `ui/status.tsx`; `bootGuard.js` fills in its texts. The loading state stays hidden for its first 400 ms, so that a fast load never flashes it; error states show at once. Run `npm run check:loading` after changing any of this.
 - Route text uses `[currency] {modifier} !warning!` markup, parsed in `ui/nodes.tsx`.
 - `ui/canvas.ts` draws wires from the DOM shape `.row > .n-wrap > .n` and `.row > .kids`; keep that structure. The first camera placement runs in a layout effect without the glide; later or animated, the page visibly jumps in from the left (`npm run check:loading`). At 760px and below the same DOM becomes a plain scrolling outline.
 - The route has two views (`ui/routeView.ts`, saved in the browser, never in links): by method (`Step`), and one path step by step (`ui/path.ts`, `.path > .situation`). Picks on the path count as following, so a better route waits for them too.
 - Icons load from the RePoE and poe2db CDNs via `data/assets.ts`.
+
+## Rule enforcement
+
+| Rule | Enforced by |
+|---|---|
+| URL plan parameters match the short-link allowlist | Architecture + Typecheck + Test: `src/planHashParams.ts` shared by `src/ui/planLink.ts` and `functions/s/index.ts`, `tests/short-link.test.ts` |
+| Every `LevelCState` field is handled in keys, packing, route look-alikes, and drafts; codes stay disjoint and inside MC bit widths | Typecheck + Test: `checkLevelCFields` in `transitionEngine.ts`, `monteCarlo.ts`, `routeMap.ts`, `stagedSolve.ts`; `tests/state-codes.test.ts`; `npm run test:invariants` |
+| Adding or removing a `StepId` updates action metadata, materials, MC codes, and both languages | Typecheck + Test: exhaustive `switch` / `Record` in `mechanicsRegistry.ts`, `routeMap.ts`, `monteCarlo.ts`, `i18n/*`; `npm run test:invariants` |
+| Worker deadlines, follow-along protection, and automatic price updates cannot race or interrupt active routes | Architecture + Typecheck + Test: `src/ui/plannerLifecycle.ts` (exhaustive `WorkerResponse`), `tests/planner-lifecycle.test.ts`, and `verify-planner-lifecycle` TLA+ models |
+| MDP graph invariants, Bellman optimality, cost/base/time accounting, and single-currency toggles hold | CI: `npm run check` runs `npm run test:invariants`; `tests/solver-accuracy.test.ts` checks accuracy |
+| Cost mode always includes player time and never displays solver `V` | Architecture + Test: `solvePolicy` (`src/solver/solveRoute.ts`), `RouteMap` exposes only `expectedCost`/`expectedSteps`, `tests/balanced-routes.test.ts` |
+| Concrete-item rules stay in parity with the solver abstraction | Test: independent Monte Carlo in `tests/solver-and-mc.test.ts`, `tests/rare-start.test.ts`, `tests/candidates.test.ts` |
+| Bilingual UI has no missing messages or CJK leakage outside data/catalogs | Typecheck + Test: `en` typed by `zh`, `tests/i18n.test.ts` |
+| Sync-script constants (catalyst tags, rune IDs, socket caps) stay synced and dataset comes from live RePoE | Architecture + Typecheck + Test: `src/data/syncConstants.json`, startup check in `scripts/sync-repoe-weapons.mjs`, `tests/data-and-rules.test.ts` (`fromCache === undefined`) |
+| Loading screen does not flash and canvas opens in place across locales | Script: `npm run check:loading` (uses `data-act="reset"` instead of localized text; not in CI) |
+| Verify PoE2 game mechanics against poe2db.tw; never hand-edit `public/data/poe2-weapons.json` | Judgment call |

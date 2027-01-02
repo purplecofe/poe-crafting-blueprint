@@ -1,6 +1,6 @@
 import { AppError, errorDetail } from '../errors';
 import { desPoolJunkCode, desPoolJunkOf } from '../data/pools';
-import type { CraftingGoal, LevelCState, ResolvedWeaponPool } from '../data/types';
+import { checkLevelCFields, type CraftingGoal, type LevelCState, type ResolvedWeaponPool } from '../data/types';
 import { desJunkCode, desJunkOf, FORGET_AFTER, fracJunkCode, fracJunkOf, resolveGoalContext, stateKeyC } from '../rules/transitionEngine';
 import type { SolverSolution } from './howardSolver';
 import { buildMdpGraph, MAX_STATES, type MdpGraph } from './mdpGraph';
@@ -88,6 +88,23 @@ function costsFrom(draft: SolvedGoal, graph: MdpGraph): Float64Array {
     return costOf(plain) ?? costOf({ ...plain, known: 0, kfrac: 0 }) ?? V[0] + restartPenalty;
   });
 }
+
+checkLevelCFields({
+  rarity: 'keep',
+  mask: 'keep',
+  lowP: 'clear',
+  highP: 'merge',
+  lowS: 'clear',
+  highS: 'merge',
+  blk: 'keep',
+  blk2: 'keep',
+  fracId: 'clearLow',
+  desSlot: 'clearLow',
+  craftedId: 'keep',
+  known: 'keep',
+  kfrac: 'keep',
+  poolBits: 'keep',
+});
 
 /** The same item when every piece of junk counts as high-level. */
 function withoutLowJunk(st: LevelCState): LevelCState {

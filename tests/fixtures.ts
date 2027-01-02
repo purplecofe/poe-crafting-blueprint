@@ -3,7 +3,7 @@ import { parseWeaponDataset, resolveWeaponPool } from '../src/data/loader';
 import { ALL_MECHANISMS_ENABLED, type CraftingGoal, type CraftingTargetSpec } from '../src/data/types';
 import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
 import { resolveGoalContext } from '../src/rules/transitionEngine';
-import { solveMdp } from '../src/solver/howardSolver';
+import { solvePolicy } from '../src/solver/solveRoute';
 import { buildMdpGraph } from '../src/solver/mdpGraph';
 
 export const dataset = parseWeaponDataset(JSON.parse(fs.readFileSync('public/data/poe2-weapons.json', 'utf8')));
@@ -15,7 +15,7 @@ export function solveGoal(goal: GoalFixture, enabledMechanisms: CraftingGoal['en
   const pool = resolveWeaponPool(dataset, goal.baseId, goal.ilvl, DEFAULT_COMMUNITY_OVERLAY, goal.runes);
   const ctx = resolveGoalContext(pool, { ...goal, enabledMechanisms, restartPenalty: 0 });
   const graph = buildMdpGraph(ctx);
-  return { ctx, graph, sol: solveMdp(graph, { restartPenalty: 0 }) };
+  return { ctx, graph, sol: solvePolicy(graph) };
 }
 
 export const TIMELOST_RUBY = 'Metadata/Items/Jewels/JewelRadiusStr';

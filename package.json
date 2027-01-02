@@ -10,7 +10,9 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
+    "test:invariants": "vitest run --config .agents/skills/verify-mdp-invariants/vitest.verify.config.ts",
     "typecheck": "tsc --noEmit",
+    "check": "npm run typecheck && npm test && npm run test:invariants && npm run build",
     "check:loading": "node scripts/check-loading.mjs"
   },
   "dependencies": {

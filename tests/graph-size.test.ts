@@ -6,7 +6,6 @@ import { ALL_MECHANISMS_ENABLED, type CraftingGoal } from '../src/data/types';
 import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
 import { errorDetail } from '../src/errors';
 import { isDeadItem, resolveGoalContext } from '../src/rules/transitionEngine';
-import { solveMdp } from '../src/solver/howardSolver';
 import { buildMdpGraph } from '../src/solver/mdpGraph';
 import { runConcreteMonteCarlo } from '../src/solver/monteCarlo';
 import { solvePolicy } from '../src/solver/solveRoute';
@@ -60,7 +59,7 @@ describe('Items that cannot be finished', () => {
 
   it('are followed by the simulation on concrete items', () => {
     const graph = build(FULL);
-    const sol = solveMdp(graph, { restartPenalty: 0 });
+    const sol = solvePolicy(graph);
     const locks = sol.policyNames.some((name) => /^(FRACTURE|FORGEMARK)/.test(name ?? ''));
     expect(locks).toBe(true);
     const mc = runConcreteMonteCarlo(graph.ctx, graph, sol.policyNames, sol.stepV[0], { trials: 5000, seed: 1, values: sol.stepV });
@@ -102,7 +101,7 @@ describe('Goals too big to solve exactly', () => {
     const draft = onDraft.mock.calls[0][0];
     expect(draft).toMatchObject({ skippedWhittling: true, graph: { numStates: small.numStates } });
     expect(solved).toMatchObject({ skippedWhittling: false, graph: { numStates: exact }, sol: { converged: true } });
-    const direct = solveMdp(build(ROOMY), { restartPenalty: 0 });
+    const direct = solvePolicy(build(ROOMY));
     expect(solved.sol.stepV[0] / direct.stepV[0]).toBeCloseTo(1, 2);
     expect(solved.sol.V[0]).toBeLessThanOrEqual(draft.sol.V[0] * 1.001);
   });

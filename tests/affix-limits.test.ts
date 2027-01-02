@@ -4,7 +4,7 @@ import { ALL_MECHANISMS_ENABLED, canStartFromMagic, profileOfBase, type Crafting
 import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
 import { AppError } from '../src/errors';
 import { enumerateActionsC, resolveGoalContext, startStateC } from '../src/rules/transitionEngine';
-import { solveMdp } from '../src/solver/howardSolver';
+import { solvePolicy } from '../src/solver/solveRoute';
 import { buildMdpGraph } from '../src/solver/mdpGraph';
 import { carryMagic, carryPicks, clashWith, defaultMinReq, kindsFor, type AffixKind, type MagicPlan } from '../src/ui/affixes';
 import { importItem } from '../src/ui/itemText';
@@ -68,7 +68,7 @@ describe('Affix limits in the rules', () => {
     expect(regals.length).toBeGreaterThan(0);
     expect(regals.every((a) => a.transitions.every((t) => t.state.rarity === 2))).toBe(true);
     const graph = buildMdpGraph(ctx);
-    const sol = solveMdp(graph);
+    const sol = solvePolicy(graph);
     expect(sol.converged).toBe(true);
     expect(Number.isFinite(sol.expectedSteps)).toBe(true);
   });

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,9 +11,9 @@ const POE2DB_TW_BASE = 'https://poe2db.tw/tw/';
 const POE2DB_US_BASE = 'https://poe2db.tw/us/';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 
-// Reuse the local prototype cache if present to avoid redundant downloads.
-const PROTO_CACHE_DIR =
-  'C:\\Users\\user\\.gemini\\antigravity\\brain\\a55fcd91-9f78-4c57-8632-cd9665ff0e59\\scratch\\proto-poe2-craft\\cache';
+const SYNC_CONSTANTS = JSON.parse(
+  readFileSync(path.join(PROJECT_ROOT, 'src', 'data', 'syncConstants.json'), 'utf8')
+);
 
 /** Rings, belts and amulets made at the Genesis Tree can hold modifiers that currency never rolls on them. */
 const GENESIS_TAG = /^genesis_tree_/;
@@ -21,13 +22,15 @@ const OTHERWORLDLY_TAG = 'breach_desecration';
 /** Tags no base has, whose modifiers an item can still hold. */
 const isAddedTag = (tag) => GENESIS_TAG.test(tag) || tag === OTHERWORLDLY_TAG;
 
-/** Mod tags a catalyst's quality can enhance; matches `CATALYST_TAGS` in `src/ui/itemText.ts`. */
-const CATALYST_TAGS = new Set([
-  'life', 'mana', 'defences', 'physical', 'fire', 'cold', 'lightning', 'chaos', 'attack', 'caster', 'speed', 'attribute', 'minion',
-]);
+/** Mod tags a catalyst's quality can enhance; shared via `src/data/syncConstants.json`. */
+const CATALYST_TAGS = new Set(Object.keys(SYNC_CONSTANTS.catalystTags));
 
-/** Classes that cannot hold craftable Augment (rune) sockets; matches `src/data/baseRules.ts`. */
-const SOCKETLESS_CLASSES = new Set(['Sceptre', 'Quiver', 'Ring', 'Amulet', 'Belt', 'Jewel']);
+/** Classes that cannot hold craftable Augment (rune) sockets; derived from `src/data/syncConstants.json`. */
+const SOCKETLESS_CLASSES = new Set(
+  Object.entries(SYNC_CONSTANTS.maxRuneSocketsByClass)
+    .filter(([, count]) => count === 0)
+    .map(([itemClass]) => itemClass)
+);
 
 /** Supported Phase-1 Warping Runes (6 influence tag-adders + Serle's Triumph +1 suffix). */
 const WARPING_RUNE_DEFS = [
@@ -39,6 +42,11 @@ const WARPING_RUNE_DEFS = [
   { id: 'medved', rawId: 'Metadata/Items/SoulCores/RuneWarpingSoulInfluence', slug: 'Medveds_Tending', tag: 'soul' },
   { id: 'serle', rawId: 'Metadata/Items/SoulCores/RuneWarpingAdditionalSuffix', slug: 'Serles_Triumph' },
 ];
+const expectedRuneIds = Object.keys(SYNC_CONSTANTS.warpingRuneIds).sort().join(',');
+const actualRuneIds = WARPING_RUNE_DEFS.map((d) => d.id).sort().join(',');
+if (actualRuneIds !== expectedRuneIds) {
+  throw new Error(`WARPING_RUNE_DEFS (${actualRuneIds}) does not match src/data/syncConstants.json (${expectedRuneIds})`);
+}
 const WARPING_TAG_TO_RUNE_ID = new Map(
   WARPING_RUNE_DEFS.filter((d) => d.tag).map((d) => [d.tag, d.id])
 );
@@ -329,7 +337,12 @@ async function mapWithConcurrency(items, limit, fn) {
   return results;
 }
 
-const USE_LOCAL_CACHE = process.argv.includes('--use-cache');
+const cacheDirFlag = process.argv.find((arg) => arg.startsWith('--cache-dir='))?.slice('--cache-dir='.length);
+const LOCAL_CACHE_DIR = cacheDirFlag || process.env.REPOE_CACHE_DIR || '';
+const USE_LOCAL_CACHE = process.argv.includes('--use-cache') || Boolean(cacheDirFlag);
+if (USE_LOCAL_CACHE && !LOCAL_CACHE_DIR) {
+  throw new Error('Local cache requires --cache-dir=<path> or REPOE_CACHE_DIR=<path>');
+}
 
 function parseLastModifiedIso(headerValue) {
   if (!headerValue) return undefined;
@@ -339,7 +352,7 @@ function parseLastModifiedIso(headerValue) {
 
 async function loadRePoEJson(filename) {
   if (USE_LOCAL_CACHE) {
-    const localPath = path.join(PROTO_CACHE_DIR, filename);
+    const localPath = path.join(LOCAL_CACHE_DIR, filename);
     try {
       const raw = await fs.readFile(localPath, 'utf8');
       if (raw.length > 0) {
@@ -363,7 +376,7 @@ async function loadRePoEJson(filename) {
 
 async function loadRePoEVersion() {
   if (USE_LOCAL_CACHE) {
-    const localPath = path.join(PROTO_CACHE_DIR, 'version.txt');
+    const localPath = path.join(LOCAL_CACHE_DIR, 'version.txt');
     try {
       const raw = (await fs.readFile(localPath, 'utf8')).trim();
       if (/^[0-9A-Za-z._-]{1,32}$/.test(raw)) {
