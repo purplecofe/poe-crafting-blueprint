@@ -48,7 +48,7 @@ export async function serve(dist, { editHtml = (html) => html, intercept = () =>
     res.writeHead(found ? 200 : 404, headers).end(file.body);
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  return { url: `http://127.0.0.1:${server.address().port}`, close: () => (server.closeAllConnections(), server.close()) };
+  return { url: `http://127.0.0.1:${server.address().port}`, close: () => { server.closeAllConnections(); server.close(); server.unref(); } };
 }
 
 function findChrome() {
@@ -111,6 +111,8 @@ export async function launch() {
     send, attach, reader, listeners,
     close: async () => {
       await send('Browser.close').catch(() => {});
+      ws.close();
+      chrome.stderr?.destroy();
       await new Promise((r) => (chrome.exitCode === null ? chrome.on('exit', r) : r()));
       rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     },
