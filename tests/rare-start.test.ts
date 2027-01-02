@@ -224,6 +224,26 @@ describe('routes from a Rare item', () => {
     });
   }
 
+  // Both resistances are too low for the target, and only one of them holds the crafted slot.
+  it('frees the crafted slot with the modifier that blocked a flexible target: 50,000 concrete items agree', () => {
+    const ring = 'Metadata/Items/Rings/FourRing5';
+    const essence = poolOf(ring).essenceMods.find((m) => m.side === 'P')!;
+    const { ctx, graph, sol } = solveGoal({
+      id: '', title: '', description: '', baseId: ring, ilvl: 82,
+      targets: [
+        { id: essence.id, label: essence.id, side: 'P', group: essence.groups[0], modId: essence.id, minReq: essence.requiredLevel, isDesecrated: false, isEssenceOnly: true },
+        { id: 'res', label: 'res', side: 'S', group: 'FireResistance', minReq: 60, isDesecrated: false, pool: { id: 'any_res', count: 1, includeChaos: true } },
+      ],
+      rareStart: { modIds: ['FireResist4', 'ColdResist3', 'IncreasedLife1'], crafted: 'FireResist4' },
+    });
+    expect(graph.isGoal).toContain(1);
+    expect(sol.converged).toBe(true);
+    const mc = runConcreteMonteCarlo(ctx, graph, sol.policyNames, sol.stepV[0], { trials: 50_000, seed: 20261225 });
+    expect(mc.missingPolicyHits).toBe(0);
+    expect(mc.timeoutCount).toBe(0);
+    expect(Math.abs(mc.gapPct)).toBeLessThan(5);
+  });
+
   it('finds no route when locked junk takes the place of a target on a base that cannot be replaced', () => {
     const { goal } = RARE_GOALS.find((x) => x.name === 'Rare-only base')!;
     const { modIds } = goal.rareStart!;
