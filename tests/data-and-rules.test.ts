@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { MAX_RUNE_SOCKETS_BY_CLASS } from '../src/data/baseRules';
 import { costModelFor, DEFAULT_BASE_PRICE, PLAN_MODES } from '../src/data/effort';
+import syncConstants from '../src/data/syncConstants.json';
 import { isoDateOf, parseWeaponDataset, resolveWeaponPool } from '../src/data/loader';
 import { AppError } from '../src/errors';
 import { dataset, TEST_GOALS } from './fixtures';
@@ -15,6 +17,13 @@ import { solvePolicy } from '../src/solver/solveRoute';
 import { availablePoolSlots, canKeep, clashEntriesFor, clashWith, kindsFor, toTarget } from '../src/ui/affixes';
 
 describe('Layer A: RePoE weapon dataset & pluggable weight overlay', () => {
+  it('keeps dataset classes and runes in sync with syncConstants.json', () => {
+    for (const itemClass of dataset.weaponClasses) {
+      expect(Object.hasOwn(MAX_RUNE_SOCKETS_BY_CLASS, itemClass), itemClass).toBe(true);
+    }
+    expect(dataset.runes.map((r) => r.id).sort()).toEqual(Object.keys(syncConstants.warpingRuneIds).sort());
+  });
+
   it('loads released non-unique PoE2 weapon bases and includes desecrated mods', () => {
     expect(dataset.bases.length).toBeGreaterThan(200);
     expect(dataset.bases.some((b) => /Unique/i.test(b.id))).toBe(false);

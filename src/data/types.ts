@@ -1,9 +1,11 @@
 import { maxRuneSocketsOfClass, minRarityOfClass } from './baseRules';
+import syncConstants from './syncConstants.json';
 
 export type AffixSide = 'P' | 'S';
 export type ModDomain = 'item' | 'desecrated' | 'bloodmarked';
 export type BloodvialId = 'komaki' | 'eldra' | 'rithva' | 'sevira';
-export type CraftingRuneId = 'kolr' | 'katla' | 'uhtred' | 'vorana' | 'thrud' | 'medved' | 'serle';
+export type CraftingRuneId = keyof typeof syncConstants.warpingRuneIds;
+export type CatalystTag = keyof typeof syncConstants.catalystTags;
 export type WeightProvenance = 'repoe_exact' | 'community_estimated' | 'manual_override';
 export type CurrencyTier = 'normal' | 'greater' | 'perfect';
 
