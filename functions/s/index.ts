@@ -1,3 +1,5 @@
+import { PLAN_FRAGMENT_RE } from '../../src/planHashParams';
+
 /** The part of Cloudflare's D1 binding used here; the full types clash with the DOM lib the app is checked against. */
 export interface Env {
   /** Missing until the database is bound in the Pages settings. */
@@ -13,9 +15,6 @@ const MIN_CODE = 7;
 const MAX_CODE = 40;
 /** The longest of 1,200 sampled plans was about 410 characters. */
 const MAX_PLAN = 1024;
-/** What `planToHash` writes, without the `#`. Only this is stored, so a short link cannot lead to another site. */
-const PLAN = /^base=[\w/%]+&ilvl=\d{1,3}(&(mods|need|off|orb|blue|rare|runes|mode|baseprice)=[\w/,:%+.-]*)*$/;
-
 /** Base-62 SHA-256: the same plan always gets the same code. */
 async function digest(plan: string): Promise<string> {
   const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(plan)));
@@ -33,7 +32,7 @@ export async function onRequestPost({ request, env }: { request: Request; env: E
   if (Number(request.headers.get('content-length')) > MAX_PLAN) return new Response('Plan too long', { status: 413 });
   const plan = await request.text();
   if (plan.length > MAX_PLAN) return new Response('Plan too long', { status: 413 });
-  if (!PLAN.test(plan)) return new Response('Not a plan', { status: 400 });
+  if (!PLAN_FRAGMENT_RE.test(plan)) return new Response('Not a plan', { status: 400 });
 
   const full = await digest(plan);
   // A code already taken by another plan is left alone; this plan gets a longer one.

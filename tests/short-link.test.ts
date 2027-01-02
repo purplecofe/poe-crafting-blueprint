@@ -3,7 +3,11 @@ import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { onRequestGet } from '../functions/s/[code]';
 import { onRequestPost, type Env } from '../functions/s/index';
+import { ALL_MECHANISMS_ENABLED } from '../src/data/types';
+import { kindsFor } from '../src/ui/affixes';
+import { DEFAULT_PLAN, planToHash, type Plan } from '../src/ui/planLink';
 import { shortLink } from '../src/ui/shortLink';
+import { dataset } from './fixtures';
 
 const PLAN = 'base=Items/Weapons/TwoHandWeapons/Bows/FourBow6Endgame&ilvl=82&mods=LocalIncreasedPhysicalDamagePercent7&off=omens&orb=greater&blue=,';
 
@@ -59,6 +63,75 @@ describe('short links', () => {
     expect((await create(`${runePlan}&mode=steps`)).status).toBe(200);
     expect((await create(`${runePlan}&mode=thrifty&baseprice=1.5div`)).status).toBe(200);
     expect((await create(`${runePlan}&mode=fast&baseprice=15c`)).status).toBe(200);
+  });
+
+  it('accepts every fragment planToHash produces', async () => {
+    const { create } = open();
+    const gloves = dataset.bases.find((b) => b.id === 'Metadata/Items/Armours/Gloves/FourGlovesDex6Endgame')!;
+    const glovesKinds = kindsFor(dataset, gloves.id, 82, ['kolr', 'serle']);
+    const anyRes = glovesKinds.find((k) => k.pool?.id === 'any_res')!;
+    const plain = glovesKinds.filter((k) => !k.pool && k.source === 'roll');
+    const prefix = plain.find((k) => k.side === 'P')!;
+    const suffix = plain.find((k) => k.side === 'S')!;
+    const essDisabled = ['essence_lesser', 'essence_normal', 'essence_greater'];
+    const plans: readonly { readonly label: string; readonly plan: Plan; readonly kinds: typeof glovesKinds }[] = [
+      {
+        label: 'runes+pool+need+off+orb+blue+mode+div',
+        kinds: glovesKinds,
+        plan: {
+          ...DEFAULT_PLAN,
+          base: gloves,
+          runes: ['kolr', 'serle'],
+          picks: [
+            { key: anyRes.key, minReq: 60, count: 4, includeChaos: true },
+            { key: prefix.key, minReq: prefix.tiers[0].requiredLevel },
+          ],
+          need: { P: 1, S: 3 },
+          disabled: essDisabled,
+          orbTier: 'greater',
+          magic: { modIds: [prefix.tiers[0].id, suffix.tiers[0].id] },
+          mode: 'thrifty',
+          basePrice: 1.5,
+          basePriceUnit: 'divine',
+        },
+      },
+      {
+        label: 'rare+mode+chaos',
+        kinds: glovesKinds,
+        plan: {
+          ...DEFAULT_PLAN,
+          base: gloves,
+          mechs: { ...ALL_MECHANISMS_ENABLED, omens: false },
+          rare: {
+            mods: [
+              { modId: prefix.tiers[0].id, source: 'fractured' },
+              { modId: suffix.tiers[0].id, source: 'crafted' },
+            ],
+            unread: [''],
+          },
+          mode: 'fast',
+          basePrice: 15,
+          basePriceUnit: 'chaos',
+        },
+      },
+      {
+        label: 'rare+desecrated+steps',
+        kinds: glovesKinds,
+        plan: {
+          ...DEFAULT_PLAN,
+          base: gloves,
+          rare: {
+            mods: [{ modId: suffix.tiers[0].id, source: 'desecrated' }],
+            unread: [],
+          },
+          mode: 'steps',
+        },
+      },
+    ];
+    for (const { label, plan, kinds } of plans) {
+      const fragment = planToHash(plan, kinds).slice(1);
+      expect((await create(fragment)).status, `${label}: ${fragment}`).toBe(200);
+    }
   });
 
   it('never overwrites a code taken by another plan', async () => {
