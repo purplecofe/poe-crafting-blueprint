@@ -6,6 +6,7 @@ import { desPoolHitOf, desPoolJunkOf, fracPoolOf, getPoolCounts, type DesPoolJam
 import { checkLevelCFields, type AffixSide, type LevelCState, type OptimizeMode } from '../data/types';
 import {
   getEssenceNameZh,
+  isStepId,
   ORB_BASE_EN,
   ORB_BASE_ZH,
   parseAction,
@@ -227,9 +228,8 @@ export { STEP_IDS, type StepId };
 
 function stepOf(action: string): StepId {
   const { baseKey } = parseAction(action);
-  const id = STEP_IDS.find((s) => s === baseKey);
-  if (!id) throw new Error(`No route step for action ${action}`);
-  return id;
+  if (!isStepId(baseKey)) throw new Error(`No route step for action ${action}`);
+  return baseKey;
 }
 
 /** What one use of `action` consumes on an item in state `st`. */
@@ -241,73 +241,109 @@ export function actionMaterials(
   const base = stepOf(action);
   const { targetIdx, extraSlot, family, tier } = parseAction(action);
   const lead = OMEN[base] ?? [];
-  if (family === 'forgemark') {
-    const spec = ctx.profile.forgemark[tier];
-    return spec ? [{ name: spec.name, nameZh: spec.nameZh, iconPath: spec.iconPath }] : [];
-  }
-  if (family) {
-    const name = TIER_PREFIX_EN[tier] + ORB_BASE_EN[family];
-    return [...lead, { name, nameZh: TIER_PREFIX_ZH[tier] + ORB_BASE_ZH[family], iconPath: ICON[family] }];
-  }
-  if (base === 'BLOODMARK') {
-    const vial = ctx.targets[targetIdx].bloodvial;
-    if (vial) return [{ name: vial.name, nameZh: vial.nameZh, iconPath: vial.iconPath }];
-  }
-  if (base === 'FRACTURE') return [{ name: 'Fracturing Orb', nameZh: '破裂石', iconPath: ICON.fracture }];
-  if (base.endsWith('ANNUL')) return [...lead, ANNUL];
-  if (base.startsWith('ESSENCE')) {
-    const pool = ctx.targets[targetIdx]?.pool;
-    if (pool) {
-      if (extraSlot === 2 && pool.extra2Essence) {
-        const name = pool.extra2Essence.name;
-        const ess = WEAPON_ESSENCES.find((e) => e.name === name);
-        return [...lead, { name, nameZh: ess?.nameZh ?? name, iconPath: getEssenceIconPath(name) }];
-      }
-      if (extraSlot === 1 && pool.extraEssence) {
-        const name = pool.extraEssence.name;
-        const ess = WEAPON_ESSENCES.find((e) => e.name === name);
-        return [...lead, { name, nameZh: ess?.nameZh ?? name, iconPath: getEssenceIconPath(name) }];
-      }
-      if (pool.symEssenceTier && pool.symEssences.length > 0) {
-        if (ctx.goal.costModel?.mode === 'cost') {
-          const pc = getPoolCounts(st.poolBits, pool.poolIdx);
-          if (pc.symHave + pc.symBlk === 0) {
-            const cheapest = cheapestSymPoolEssence(pool, ctx.goal.costModel.prices);
-            if (cheapest) {
-              return [...lead, { name: cheapest.name, nameZh: getEssenceNameZh(cheapest.name), iconPath: getEssenceIconPath(cheapest.name) }];
+  switch (base) {
+    case 'NEW_MAGIC_BASE':
+      return [];
+    case 'FORGEMARK_P':
+    case 'FORGEMARK_S': {
+      const spec = ctx.profile.forgemark[tier];
+      return spec ? [{ name: spec.name, nameZh: spec.nameZh, iconPath: spec.iconPath }] : [];
+    }
+    case 'NEW_BASE_TRANSMUTE':
+    case 'AUGMENT':
+    case 'REGAL':
+    case 'EXALT':
+    case 'OMEN_SINISTRAL_EXALT':
+    case 'OMEN_DEXTRAL_EXALT':
+    case 'OMEN_GREATER_EXALT':
+    case 'OMEN_SINISTRAL_GREATER_EXALT':
+    case 'OMEN_DEXTRAL_GREATER_EXALT':
+    case 'CHAOS':
+    case 'OMEN_SINISTRAL_ERASURE_CHAOS':
+    case 'OMEN_DEXTRAL_ERASURE_CHAOS':
+    case 'OMEN_WHITTLING_CHAOS': {
+      if (!family || family === 'forgemark') return [...lead];
+      const name = TIER_PREFIX_EN[tier] + ORB_BASE_EN[family];
+      return [...lead, { name, nameZh: TIER_PREFIX_ZH[tier] + ORB_BASE_ZH[family], iconPath: ICON[family] }];
+    }
+    case 'BLOODMARK': {
+      const vial = ctx.targets[targetIdx].bloodvial;
+      return vial ? [{ name: vial.name, nameZh: vial.nameZh, iconPath: vial.iconPath }] : [];
+    }
+    case 'FRACTURE':
+      return [{ name: 'Fracturing Orb', nameZh: '破裂石', iconPath: ICON.fracture }];
+    case 'ANNUL':
+    case 'OMEN_SINISTRAL_ANNUL':
+    case 'OMEN_DEXTRAL_ANNUL':
+    case 'OMEN_LIGHT_ANNUL':
+      return [...lead, ANNUL];
+    case 'ESSENCE_REGAL':
+    case 'ESSENCE_PERFECT':
+    case 'ESSENCE_SINISTRAL_CRYST':
+    case 'ESSENCE_DEXTRAL_CRYST': {
+      const pool = ctx.targets[targetIdx]?.pool;
+      if (pool) {
+        if (extraSlot === 2 && pool.extra2Essence) {
+          const name = pool.extra2Essence.name;
+          const ess = WEAPON_ESSENCES.find((e) => e.name === name);
+          return [...lead, { name, nameZh: ess?.nameZh ?? name, iconPath: getEssenceIconPath(name) }];
+        }
+        if (extraSlot === 1 && pool.extraEssence) {
+          const name = pool.extraEssence.name;
+          const ess = WEAPON_ESSENCES.find((e) => e.name === name);
+          return [...lead, { name, nameZh: ess?.nameZh ?? name, iconPath: getEssenceIconPath(name) }];
+        }
+        if (pool.symEssenceTier && pool.symEssences.length > 0) {
+          if (ctx.goal.costModel?.mode === 'cost') {
+            const pc = getPoolCounts(st.poolBits, pool.poolIdx);
+            if (pc.symHave + pc.symBlk === 0) {
+              const cheapest = cheapestSymPoolEssence(pool, ctx.goal.costModel.prices);
+              if (cheapest) {
+                return [...lead, { name: cheapest.name, nameZh: getEssenceNameZh(cheapest.name), iconPath: getEssenceIconPath(cheapest.name) }];
+              }
             }
           }
+          const symGroups = pool.symMembers.map((m) => m.group);
+          return [
+            ...lead,
+            {
+              name: poolEssenceName(pool.symEssenceTier, 'en', symGroups),
+              nameZh: poolEssenceName(pool.symEssenceTier, 'zh', symGroups),
+              iconPath: getEssenceIconPath(pool.symEssences[0].name),
+            },
+          ];
         }
-        const symGroups = pool.symMembers.map((m) => m.group);
-        return [
-          ...lead,
-          {
-            name: poolEssenceName(pool.symEssenceTier, 'en', symGroups),
-            nameZh: poolEssenceName(pool.symEssenceTier, 'zh', symGroups),
-            iconPath: getEssenceIconPath(pool.symEssences[0].name),
-          },
-        ];
       }
+      const name = ctx.targets[targetIdx].essence?.name;
+      return [...lead, { name: name ?? 'Essence', nameZh: getEssenceNameZh(name), iconPath: getEssenceIconPath(name) }];
     }
-    const name = ctx.targets[targetIdx].essence?.name;
-    return [...lead, { name: name ?? 'Essence', nameZh: getEssenceNameZh(name), iconPath: getEssenceIconPath(name) }];
+    case 'DESECRATE_SINISTRAL':
+    case 'DESECRATE_DEXTRAL':
+    case 'DESECRATE_SINISTRAL_ECHOES':
+    case 'DESECRATE_DEXTRAL_ECHOES':
+    case 'DESECRATE_SINISTRAL_LICH':
+    case 'DESECRATE_DEXTRAL_LICH':
+    case 'DESECRATE_SINISTRAL_LICH_ECHOES':
+    case 'DESECRATE_DEXTRAL_LICH_ECHOES': {
+      const c = getStateCountsC(st, ctx.targets);
+      const side = ctx.targets[targetIdx].side;
+      const out: RouteMaterial[] = [];
+      // Necromancy is needed unless the other side is the only full side forcing the bone onto `side`.
+      const sideFull = side === 'P' ? c.p >= ctx.maxP : c.s >= ctx.maxS;
+      const otherFull = side === 'P' ? c.s >= ctx.maxS : c.p >= ctx.maxP;
+      if (!otherFull || sideFull) out.push(NECROMANCY[side]);
+      const lich = base.includes('_LICH') ? ctx.targets[targetIdx].lich : null;
+      if (lich) out.push(LICH_OMEN[lich]);
+      if (base.endsWith('ECHOES')) out.push(omen('Abyssal Echoes', '深淵迴響', ICON.omen_abyssal_echoes));
+      const { name, nameZh, iconPath } = ctx.profile.abyssBone;
+      out.push({ name, nameZh, iconPath });
+      return out;
+    }
+    default: {
+      const _exhaustive: never = base;
+      throw new Error(`Unhandled StepId in actionMaterials: ${_exhaustive}`);
+    }
   }
-  if (base.startsWith('DESECRATE')) {
-    const c = getStateCountsC(st, ctx.targets);
-    const side = ctx.targets[targetIdx].side;
-    const out: RouteMaterial[] = [];
-    // Necromancy is needed unless the other side is the only full side forcing the bone onto `side`.
-    const sideFull = side === 'P' ? c.p >= ctx.maxP : c.s >= ctx.maxS;
-    const otherFull = side === 'P' ? c.s >= ctx.maxS : c.p >= ctx.maxP;
-    if (!otherFull || sideFull) out.push(NECROMANCY[side]);
-    const lich = base.includes('_LICH') ? ctx.targets[targetIdx].lich : null;
-    if (lich) out.push(LICH_OMEN[lich]);
-    if (base.endsWith('ECHOES')) out.push(omen('Abyssal Echoes', '深淵迴響', ICON.omen_abyssal_echoes));
-    const { name, nameZh, iconPath } = ctx.profile.abyssBone;
-    out.push({ name, nameZh, iconPath });
-    return out;
-  }
-  return [];
 }
 
 function boardOf(st: LevelCState, ctx: ResolvedGoalContext): RouteBoard {
