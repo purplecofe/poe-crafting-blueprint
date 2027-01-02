@@ -25,6 +25,7 @@ import {
   BLOODMARK_MIN_ILVL,
   BLOODVIALS,
   canStartFromMagic,
+  checkLevelCFields,
   DESECRATED_SLOT_SHARE,
   enabledOrbTiers,
   lichOfModId,
@@ -1883,6 +1884,23 @@ const rareStartMods = (pool: ResolvedWeaponPool): readonly ResolvedMod[] => [
 export function startStateC(): LevelCState {
   return { rarity: 0, mask: 0, lowP: 0, highP: 0, lowS: 0, highS: 0, blk: 0, fracId: -1, desSlot: 0, craftedId: -1 };
 }
+
+checkLevelCFields({
+  rarity: 'key',
+  mask: 'key',
+  lowP: 'key',
+  highP: 'key',
+  lowS: 'key',
+  highS: 'key',
+  blk: 'key',
+  blk2: 'key',
+  fracId: 'key',
+  desSlot: 'key',
+  craftedId: 'key',
+  known: 'key',
+  kfrac: 'key',
+  poolBits: 'key',
+});
 
 export function stateKeyC(st: LevelCState): string {
   if (st.rarity === 0) return 'S';

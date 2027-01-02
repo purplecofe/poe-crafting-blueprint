@@ -7,7 +7,7 @@ import { DEFAULT_COMMUNITY_OVERLAY } from '../src/data/weightOverlay';
 import { errorDetail } from '../src/errors';
 import { WORDS } from '../src/i18n';
 import { resolveGoalContext } from '../src/rules/transitionEngine';
-import { solveMdp } from '../src/solver/howardSolver';
+import { solvePolicy } from '../src/solver/solveRoute';
 import { buildMdpGraph } from '../src/solver/mdpGraph';
 import { runConcreteMonteCarlo } from '../src/solver/monteCarlo';
 import { REFINE_ERROR, refineSteps } from '../src/solver/refine';
@@ -269,7 +269,7 @@ describe('routes from a Rare item', () => {
     const full: CraftingGoal = { ...goal, enabledMechanisms: ALL_MECHANISMS_ENABLED, restartPenalty: 0 };
     const runs = [2, 1, 0].map((forgetAfter) => {
       const graph = buildMdpGraph(resolveGoalContext(poolOf(goal.baseId, goal.ilvl), full, forgetAfter));
-      const sol = solveMdp(graph, { restartPenalty: 0 });
+      const sol = solvePolicy(graph);
       return { states: graph.numStates, steps: refineSteps(graph, sol)!.steps };
     });
     expect(runs[1].states).toBeLessThan(runs[0].states);

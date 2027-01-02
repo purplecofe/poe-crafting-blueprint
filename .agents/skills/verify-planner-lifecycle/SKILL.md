@@ -36,12 +36,12 @@ This skill checks the asynchronous interaction between the React planner UI and 
 - `src/solver/solver.worker.ts` — `self.onmessage`, `solveFresh`, `show`, `finish`: `SOLVE` or `RESOLVE` → `SOLVED` (for a draft followed by a second `SOLVED` or `DRAFT_KEPT`) or `ERROR`, then `REFINED`. `STARTS` follows each `SOLVED` with prices, and `REFINED` in steps mode
 - `src/ui/nodes.tsx` — `Outcome` `onGo` and `on.onPick` click handlers while `.kids.route.stale` is rendered, and the `id` of `Situation` (`s-` or `path-`)
 - `src/ui/path.ts`, `src/ui/routeView.ts`, `src/ui/starts.tsx` and `src/ui/planLink.ts` hold no async state, but feed the state above
-- **Last confirmed sync commit:** `1c7e760824904b8f1fd567c4a0bb2e1425507e4c`. Use a commit on `master`: PRs are squash-merged, so branch commits are missing from other clones. The model also describes the three fixes made after this commit (see the end of Findings History).
+- **Last confirmed sync commit:** `910fe8932dc85316d0999e37c783905dcb2558b8`. Use a commit on `master`: PRs are squash-merged, so branch commits are missing from other clones.
 
 Before trusting a run, check whether covered files moved after the sync commit:
 
 ```sh
-git diff 1c7e760824904b8f1fd567c4a0bb2e1425507e4c -- src/App.tsx src/solver/solver.worker.ts src/ui/nodes.tsx src/ui/path.ts src/ui/routeView.ts src/ui/starts.tsx src/ui/planLink.ts
+git diff 910fe8932dc85316d0999e37c783905dcb2558b8 -- src/App.tsx src/solver/solver.worker.ts src/ui/nodes.tsx src/ui/path.ts src/ui/routeView.ts src/ui/starts.tsx src/ui/planLink.ts
 ```
 
 Move the sync commit forward **only** after confirming `PlannerLifecycle.tla` still matches the changed code and re-running the check.

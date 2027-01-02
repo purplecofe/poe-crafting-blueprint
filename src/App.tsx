@@ -52,6 +52,16 @@ import {
 import { useCanvas, useNarrow } from './ui/canvas';
 import { AffixPicker, BaseCard, Branch, HeldAffixPicker, HeldMod, Img, Picked, Rich, SideTag, Situation, Step, times, type MagicAffixRole } from './ui/nodes';
 import { pathThrough, type PathPicks } from './ui/path';
+import {
+  NOT_REFINED,
+  reducePriceArrival,
+  reducePriceFailure,
+  reduceSelectPlanMode,
+  reduceWorkerMessage,
+  updateLatest,
+  type PriceStatus,
+  type Solved,
+} from './ui/plannerLifecycle';
 import { loadRouteView, saveRouteView, type RouteView } from './ui/routeView';
 import { Starts } from './ui/starts';
 import { StatusScreen } from './ui/status';
@@ -99,22 +109,6 @@ type Open = 'class' | 'base' | 'P' | 'S' | 'limits' | 'mode' | null;
 /** Set in vite.config.ts. */
 declare const __DATA_URL__: string;
 
-/** A route refers to targets by index, so keep the affixes it was solved for while a newer one is computed. */
-type Solved = {
-  readonly map: RouteMap;
-  readonly targets: readonly AffixKind[];
-  readonly refined: Extract<WorkerResponse, { type: 'REFINED' }> | null;
-  readonly skippedWhittling: boolean;
-  /** This is a quick first route and the worker is still looking for a better one. */
-  readonly improving: boolean;
-  /** A better route that arrived while the player was following this one. */
-  readonly better: Solved | null;
-  /** Half-made items that beat a fresh base as the start. */
-  readonly starts: readonly StartValue[];
-};
-/** The same change to whichever route the worker is still working on. */
-const updateLatest = (s: Solved, change: Partial<Solved>): Solved => (s.better ? { ...s, better: { ...s.better, ...change } } : { ...s, ...change });
-const NOT_REFINED: Solved['refined'] = { type: 'REFINED', count: null };
 type Solve = { status: 'idle' | 'busy' | 'done' } | { status: 'error'; error: ErrorDetail };
 
 /** Keeps what is being typed, such as an empty field, and passes on only prices that make sense. */
@@ -166,7 +160,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   const mode = objectiveOf(planMode);
   const [priceUnit, setPriceUnit] = useState<PriceUnit>(loadPriceUnit);
   const [priceSnapshot, setPriceSnapshot] = useState<PriceSnapshot | null>(loadCachedSnapshot);
-  const [priceStatus, setPriceStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>(() =>
+  const [priceStatus, setPriceStatus] = useState<PriceStatus>(() =>
     priceSnapshot ? 'ready' : 'idle'
   );
   /** Prices that arrived by themselves while the player was following a route; they wait until the player leaves it. */
@@ -474,26 +468,31 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
       .then((snap) => {
         if (priceReqIdRef.current !== reqId) return;
         saveCachedSnapshot(snap);
-        const hold = auto && following.current;
-        setHeldPrices(hold ? snap : null);
-        if (!hold) setPriceSnapshot(snap);
-        setPriceStatus('ready');
-        const nextMode = priceFallbackFromRef.current;
-        if (nextMode) {
-          setPriceFallbackFrom(null);
-          setPlanMode(nextMode);
-        }
+        const next = reducePriceArrival(
+          {
+            priceSnapshot: priceSnapshotRef.current,
+            planMode: planModeRef.current,
+            priceFallbackFrom: priceFallbackFromRef.current,
+          },
+          snap,
+          { auto, inRoute: following.current }
+        );
+        setHeldPrices(next.heldPrices);
+        if (next.priceSnapshot !== priceSnapshotRef.current) setPriceSnapshot(next.priceSnapshot);
+        setPriceStatus(next.priceStatus);
+        if (next.priceFallbackFrom !== priceFallbackFromRef.current) setPriceFallbackFrom(next.priceFallbackFrom);
+        if (next.planMode !== planModeRef.current) setPlanMode(next.planMode);
       })
       .catch(() => {
         if (priceReqIdRef.current !== reqId) return;
-        setPriceStatus('error');
-        if (!priceSnapshotRef.current) {
-          const wanted = planModeRef.current !== 'steps' ? planModeRef.current : priceFallbackFromRef.current;
-          if (wanted) {
-            setPriceFallbackFrom(wanted);
-            setPlanMode('steps');
-          }
-        }
+        const next = reducePriceFailure({
+          priceSnapshot: priceSnapshotRef.current,
+          planMode: planModeRef.current,
+          priceFallbackFrom: priceFallbackFromRef.current,
+        });
+        setPriceStatus(next.priceStatus);
+        if (next.priceFallbackFrom !== priceFallbackFromRef.current) setPriceFallbackFrom(next.priceFallbackFrom);
+        if (next.planMode !== planModeRef.current) setPlanMode(next.planMode);
       });
   }, []);
   useEffect(() => () => {
@@ -511,16 +510,10 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     setHeldPrices(null);
   }, [heldPrices, inRoute]);
   const selectPlanMode = (next: PlanMode) => {
-    if (next === 'steps') {
-      setPriceFallbackFrom(null);
-      setPlanMode('steps');
-      return;
-    }
-    setPriceFallbackFrom(null);
-    setPlanMode(next);
-    if (!priceSnapshot && !heldPrices && priceStatus !== 'loading') {
-      refreshPrices();
-    }
+    const res = reduceSelectPlanMode({ priceSnapshot, heldPrices, priceStatus }, next);
+    setPriceFallbackFrom(res.priceFallbackFrom);
+    setPlanMode(res.planMode);
+    if (res.shouldFetchPrices) refreshPrices();
   };
   const updateUnit = (next: PriceUnit) => {
     setPriceUnit(next);
@@ -658,41 +651,46 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
       }
       const worker = workerRef.current!;
       let hasDraft = false;
+      // The route is there; if improving it or sharpening its count goes wrong, it simply stays as it is.
+      const settle = () => {
+        if (solveGenRef.current !== gen) return;
+        stopWorker();
+        setSolved((s) => s && updateLatest(s, { improving: false, refined: NOT_REFINED }));
+      };
       worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
         if (solveGenRef.current !== gen) return;
-        // Not for STARTS: it can come from the last solve, or while the first route is being improved.
-        if (e.data.type === 'SOLVED' || e.data.type === 'DRAFT_KEPT') clearTimeout(deadlineRef.current);
-        if (e.data.type === 'ERROR') fail(e.data.error);
-        if (e.data.type === 'SOLVED') {
-          const { route: map, skippedWhittling, improving } = e.data;
-          const next: Solved = { map, targets: targetsRef.current, refined: null, skippedWhittling, improving, better: null, starts: [] };
-          if (hasDraft && following.current) {
+        const eff = reduceWorkerMessage(e.data, {
+          hasDraft,
+          inRoute: following.current,
+          targets: targetsRef.current,
+        });
+        if (eff.deadline === 'clear' || eff.deadline === 'startImprove') {
+          clearTimeout(deadlineRef.current);
+        }
+        if (eff.kind === 'fail') {
+          fail(eff.error);
+          return;
+        }
+        if (eff.kind === 'ignore') return;
+        hasDraft = eff.hasDraft;
+        if (eff.kind === 'solved') {
+          if (eff.storeAsBetter) {
             // Do not take away the steps the player is in the middle of.
-            setSolved((s) => s && { ...s, improving: false, better: next });
+            setSolved((s) => s && { ...s, improving: false, better: eff.solved });
           } else {
-            leaveRoute();
-            setSolved(next);
-            setShown({});
+            if (eff.clearRoute) leaveRoute();
+            setSolved(eff.solved);
+            if (eff.resetShown) setShown({});
           }
-          setSolve({ status: 'done' });
-          // The route is there; if improving it or sharpening its count goes wrong, it simply stays as it is.
-          const settle = () => {
-            if (solveGenRef.current !== gen) return;
-            stopWorker();
-            setSolved((s) => s && updateLatest(s, { improving: false, refined: NOT_REFINED }));
-          };
-          worker.onerror = settle;
-          hasDraft = improving;
-          if (improving) deadlineRef.current = setTimeout(settle, IMPROVE_TIMEOUT_MS);
+          if (eff.setDone) setSolve({ status: 'done' });
+          if (eff.attachSettleOnError) worker.onerror = settle;
+          if (eff.deadline === 'startImprove') {
+            deadlineRef.current = setTimeout(settle, IMPROVE_TIMEOUT_MS);
+          }
+          return;
         }
-        if (e.data.type === 'DRAFT_KEPT') setSolved((s) => s && updateLatest(s, { improving: false }));
-        if (e.data.type === 'STARTS') {
-          const { starts } = e.data;
-          setSolved((s) => s && updateLatest(s, { starts }));
-        }
-        if (e.data.type === 'REFINED') {
-          const refined = e.data;
-          setSolved((s) => s && updateLatest(s, { refined }));
+        setSolved((s) => s && updateLatest(s, eff.patch));
+        if (eff.markIdle) {
           workerIdleRef.current = true;
           clearTimeout(idleTimerRef.current);
           idleTimerRef.current = setTimeout(() => stopWorker(), WORKER_IDLE_MS);

@@ -1,4 +1,4 @@
-import { MAX_ITEM_LEVEL, profileOfBase, requiredLevelOf, resolveRunes, type AffixSide, type CraftingRuneMeta, type ItemCategoryProfile, type ResolvedMod, type WeaponBase, type WeaponDataset } from '../data/types';
+import { MAX_ITEM_LEVEL, profileOfBase, requiredLevelOf, resolveRunes, type AffixSide, type CatalystTag, type CraftingRuneMeta, type ItemCategoryProfile, type ResolvedMod, type WeaponBase, type WeaponDataset } from '../data/types';
 import { clashWith, isHeldOnly, kindsFor, SOURCES_OF, type AffixKind, type ModSource, type Pick, type RarePlan } from './affixes';
 import { DEFAULT_PLAN, type Plan } from './planLink';
 
@@ -64,7 +64,7 @@ const QUALITY_PREFIX = /^(?:Superior|Exceptional|精良的|卓越)\s*/;
 /** "Quality (Mana Modifiers): +20%": what a catalyst wrote on the item, and how much. */
 const CATALYST_QUALITY = /^(?:Quality|品質)\s*[(（](.+?)[)）]\s*[:：]\s*\+?(\d+)%/m;
 /** The modifier tag behind each quality type. The Chinese words are those of the catalysts' own descriptions. */
-const CATALYST_TAGS: Readonly<Record<string, RegExp>> = {
+const CATALYST_TAGS: Readonly<Record<CatalystTag, RegExp>> = {
   life: /Life|生命/,
   mana: /Mana|魔力/,
   defences: /Defen[cs]e|Armour|防禦|護甲/,
@@ -121,7 +121,7 @@ interface Catalyst {
 function readCatalyst(text: string): Catalyst | null {
   const [, type, percent] = CATALYST_QUALITY.exec(text) ?? [];
   if (!type || /^\s*\{.*\}\s*$/m.test(text)) return null;
-  const tag = Object.keys(CATALYST_TAGS).find((t) => CATALYST_TAGS[t].test(type));
+  const tag = Object.entries(CATALYST_TAGS).find(([, re]) => re.test(type))?.[0];
   return tag ? { tag, percent: +percent } : null;
 }
 

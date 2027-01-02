@@ -36,7 +36,7 @@ Every solved policy:
 - `src/solver/stagedSolve.ts`: only the guard for graphs without a goal, which the check repeats
 - `src/rules/transitionEngine.ts`: `resolveGoalContext` (including `ownStart`, `canRestart`, `need`, `lockEnds` and `getDesUnveilDist`), `classifyMagicMod`, `enumerateActionsC`, `mergeDeadItem`, `rememberKnown`, `stateKeyC`, `isGoalStateC`
 - `src/data/pools.ts`: the state codes of flexible targets
-- **Last confirmed sync commit:** `1c7e760824904b8f1fd567c4a0bb2e1425507e4c`. Use a commit on `master`: PRs are squash-merged, so branch commits are missing from other clones.
+- **Last confirmed sync commit:** `910fe8932dc85316d0999e37c783905dcb2558b8`. Use a commit on `master`: PRs are squash-merged, so branch commits are missing from other clones.
 
 Move the sync commit forward **only** after confirming the invariants above still match the changed code and running the check command cleanly.
 

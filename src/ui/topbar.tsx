@@ -48,7 +48,7 @@ export function TopBar({ item, link, narrow, canUndo, onItem, onReset, onUndo, o
   const more = (
     <>
       {canUndo && <button onClick={onUndo}>{m.undo}</button>}
-      {(item || !canUndo) && <button disabled={!item} onClick={onReset}>{m.startOver}</button>}
+      {(item || !canUndo) && <button data-act="reset" disabled={!item} onClick={onReset}>{m.startOver}</button>}
       <a className="btn" href={faqPathFor(locale)} onClick={() => rememberPlan(new URL(link).hash)}>{m.help}</a>
     </>
   );
