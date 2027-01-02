@@ -169,6 +169,8 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
   const [priceStatus, setPriceStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>(() =>
     priceSnapshot ? 'ready' : 'idle'
   );
+  /** Prices that arrived by themselves while the player was following a route; they wait until the player leaves it. */
+  const [heldPrices, setHeldPrices] = useState<PriceSnapshot | null>(null);
   const [priceFallbackFrom, setPriceFallbackFrom] = useState<PricedMode | null>(null);
   const priceSnapshotRef = useRef(priceSnapshot);
   priceSnapshotRef.current = priceSnapshot;
@@ -465,16 +467,18 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     map.mode === 'cost'
       ? m.showBetterCost(formatEx(refined?.count?.steps ?? map.expectedCost))
       : m.showBetter(times(refined?.count?.steps ?? map.expectedSteps, m));
-  const refreshPrices = useCallback((restoreMode?: PricedMode) => {
+  const refreshPrices = useCallback((auto = false) => {
     const reqId = ++priceReqIdRef.current;
     setPriceStatus('loading');
     fetchPricesFromApi()
       .then((snap) => {
         if (priceReqIdRef.current !== reqId) return;
         saveCachedSnapshot(snap);
-        setPriceSnapshot(snap);
+        const hold = auto && following.current;
+        setHeldPrices(hold ? snap : null);
+        if (!hold) setPriceSnapshot(snap);
         setPriceStatus('ready');
-        const nextMode = restoreMode ?? priceFallbackFromRef.current;
+        const nextMode = priceFallbackFromRef.current;
         if (nextMode) {
           setPriceFallbackFrom(null);
           setPlanMode(nextMode);
@@ -484,7 +488,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
         if (priceReqIdRef.current !== reqId) return;
         setPriceStatus('error');
         if (!priceSnapshotRef.current) {
-          const wanted = restoreMode ?? (planModeRef.current !== 'steps' ? planModeRef.current : priceFallbackFromRef.current);
+          const wanted = planModeRef.current !== 'steps' ? planModeRef.current : priceFallbackFromRef.current;
           if (wanted) {
             setPriceFallbackFrom(wanted);
             setPlanMode('steps');
@@ -499,8 +503,13 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     if (mode !== 'cost') return;
     if (isSnapshotFresh(priceSnapshot) || autoFetchedRef.current) return;
     autoFetchedRef.current = true;
-    refreshPrices();
+    refreshPrices(true);
   }, [mode, priceSnapshot, refreshPrices]);
+  useEffect(() => {
+    if (!heldPrices || inRoute) return;
+    setPriceSnapshot(heldPrices);
+    setHeldPrices(null);
+  }, [heldPrices, inRoute]);
   const selectPlanMode = (next: PlanMode) => {
     if (next === 'steps') {
       setPriceFallbackFrom(null);
@@ -509,8 +518,8 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
     }
     setPriceFallbackFrom(null);
     setPlanMode(next);
-    if (!priceSnapshot && priceStatus !== 'loading') {
-      refreshPrices(next);
+    if (!priceSnapshot && !heldPrices && priceStatus !== 'loading') {
+      refreshPrices();
     }
   };
   const updateUnit = (next: PriceUnit) => {
@@ -651,7 +660,8 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
       let hasDraft = false;
       worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
         if (solveGenRef.current !== gen) return;
-        clearTimeout(deadlineRef.current);
+        // Not for STARTS: it can come from the last solve, or while the first route is being improved.
+        if (e.data.type === 'SOLVED' || e.data.type === 'DRAFT_KEPT') clearTimeout(deadlineRef.current);
         if (e.data.type === 'ERROR') fail(e.data.error);
         if (e.data.type === 'SOLVED') {
           const { route: map, skippedWhittling, improving } = e.data;
@@ -1374,7 +1384,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                       {priceFallbackFrom !== null && (
                         <p className="bad price-err">
                           {m.priceFallbackNotice}{' '}
-                          <button type="button" className="lim-all" disabled={priceStatus === 'loading'} onClick={() => refreshPrices(priceFallbackFrom)}>
+                          <button type="button" className="lim-all" disabled={priceStatus === 'loading'} onClick={() => refreshPrices()}>
                             {priceStatus === 'loading' ? m.priceLoading : m.retryPrices}
                           </button>
                         </p>
@@ -1646,7 +1656,7 @@ function Planner({ data, canUndo, importNote, onGo, onLocale }: {
                         type="button"
                         className="chip"
                         disabled={priceStatus === 'loading'}
-                        onClick={() => refreshPrices(priceFallbackFrom)}
+                        onClick={() => refreshPrices()}
                       >
                         {priceStatus === 'loading' ? m.priceLoading : m.retryPrices}
                       </button>

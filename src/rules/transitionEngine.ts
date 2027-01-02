@@ -180,6 +180,8 @@ export interface ResolvedGoalContext {
   readonly desPlainTarget: number;
   /** Target that the starting item's crafted modifier keeps out, or -1. */
   readonly craftedBlocks: number;
+  /** The same for a flexible target: the count that holds the crafted modifier, or null. A locked one is left out. */
+  readonly craftedPoolBlocker: { readonly poolIdx: number; readonly count: 'symBlk' | 'extraBlk' | 'extra2Blk' } | null;
   /** Whether an item that goes wrong can be replaced by another one like the start: a fresh base, or the same item again. */
   readonly canRestart: boolean;
   /** What one random modifier can add to a Rare item, by state key, orb minimum level and thinned side. Many removals lead to the same item. */
@@ -1640,6 +1642,7 @@ export function resolveGoalContext(
   const noRoomForLockedJunk = { P: pCount >= maxP, S: sCount >= maxS };
   let desPlainTarget = -1;
   let craftedBlocks = -1;
+  let craftedPoolBlocker: ResolvedGoalContext['craftedPoolBlocker'] = null;
   if (goal.rareStart) {
     const spec = goal.rareStart;
     const possible = rareStartMods(pool);
@@ -1697,6 +1700,9 @@ export function resolveGoalContext(
                 ? craftedPoolCode(pm.pool.poolIdx, 2)
                 : CRAFTED_JUNK,
           };
+          if (!isLocked && (pm.role === 'symBlk' || pm.role === 'extraBlk' || pm.role === 'extra2Blk')) {
+            craftedPoolBlocker = { poolIdx: pm.pool.poolIdx, count: pm.role };
+          }
         }
         continue;
       }
@@ -1847,6 +1853,7 @@ export function resolveGoalContext(
     forgetAfter,
     desPlainTarget,
     craftedBlocks,
+    craftedPoolBlocker,
     rareRolls: new Map(),
     isCurrencyOn,
     canRollWithMinLevel,
@@ -2274,6 +2281,16 @@ export function enumerateActionsC(
       craftedId: clearCrafted ? -1 : base.craftedId,
     };
   };
+  /** Every way to lose one of `n` removable pool blockers of a kind; the crafted one is told apart from the rest. */
+  const losePoolBlocker = (base: LevelCState, p: ResolvedPoolTarget, key: 'symBlk' | 'extraBlk' | 'extra2Blk', n: number) => {
+    const isLow = key === 'symBlk' ? p.symBlockerIsLow : key === 'extraBlk' ? p.extraBlockerIsLow : p.extra2BlockerIsLow;
+    const state = updatePool(addJunk(base, 'S', isLow, -1), p.poolIdx, { [key]: -1 });
+    const crafted = ctx.craftedPoolBlocker;
+    const holdsCrafted = base.craftedId === CRAFTED_JUNK && crafted?.poolIdx === p.poolIdx && crafted.count === key;
+    if (!holdsCrafted) return [{ state, count: n, isLow }];
+    const freed = { state: { ...state, craftedId: -1 }, count: 1, isLow };
+    return n > 1 ? [freed, { state, count: n - 1, isLow }] : [freed];
+  };
   /** Whether a desecration put target `i` on the item. */
   const isFromDes = (base: LevelCState, i: number) =>
     targets[i].isDesecrated || (base.desSlot === DES_PLAIN_TARGET && ctx.desPlainTarget === i);
@@ -2420,32 +2437,12 @@ export function enumerateActionsC(
         const fp = fracPoolOf(base.fracId);
         for (const p of pools) {
           const pc = getPoolCounts(base.poolBits, p.poolIdx);
-          const symBlkRem = pc.symBlk - (fp?.poolIdx === p.poolIdx && fp.kind === 1 ? 1 : 0);
-          if (symBlkRem > 0) {
-            buckets.push({
-              state: updatePool(addJunk(base, 'S', p.symBlockerIsLow, -1), p.poolIdx, { symBlk: -1 }),
-              count: symBlkRem,
-              req: junkReq(p.symBlockerIsLow),
-              min: lowest(p.symBlockerIsLow),
-            });
-          }
-          const extraBlkRem = pc.extraBlk - (fp?.poolIdx === p.poolIdx && fp.kind === 3 ? 1 : 0);
-          if (extraBlkRem > 0) {
-            buckets.push({
-              state: updatePool(addJunk(base, 'S', p.extraBlockerIsLow, -1), p.poolIdx, { extraBlk: -1 }),
-              count: extraBlkRem,
-              req: junkReq(p.extraBlockerIsLow),
-              min: lowest(p.extraBlockerIsLow),
-            });
-          }
-          const extra2BlkRem = pc.extra2Blk - (fp?.poolIdx === p.poolIdx && fp.kind === 5 ? 1 : 0);
-          if (extra2BlkRem > 0) {
-            buckets.push({
-              state: updatePool(addJunk(base, 'S', p.extra2BlockerIsLow, -1), p.poolIdx, { extra2Blk: -1 }),
-              count: extra2BlkRem,
-              req: junkReq(p.extra2BlockerIsLow),
-              min: lowest(p.extra2BlockerIsLow),
-            });
+          for (const [key, lockedKind] of [['symBlk', 1], ['extraBlk', 3], ['extra2Blk', 5]] as const) {
+            const n = pc[key] - (fp?.poolIdx === p.poolIdx && fp.kind === lockedKind ? 1 : 0);
+            if (n <= 0) continue;
+            for (const { state, count, isLow } of losePoolBlocker(base, p, key, n)) {
+              buckets.push({ state, count, req: junkReq(isLow), min: lowest(isLow) });
+            }
           }
         }
       }
@@ -2548,14 +2545,9 @@ export function enumerateActionsC(
     if (side === 'S') {
       for (const p of pools) {
         const pc = getPoolCounts(base.poolBits, p.poolIdx);
-        if (pc.symBlk > 0) {
-          return [{ state: updatePool(addJunk(base, 'S', p.symBlockerIsLow, -1), p.poolIdx, { symBlk: -1 }), prob: 1 }];
-        }
-        if (pc.extraBlk > 0) {
-          return [{ state: updatePool(addJunk(base, 'S', p.extraBlockerIsLow, -1), p.poolIdx, { extraBlk: -1 }), prob: 1 }];
-        }
-        if (pc.extra2Blk > 0) {
-          return [{ state: updatePool(addJunk(base, 'S', p.extra2BlockerIsLow, -1), p.poolIdx, { extra2Blk: -1 }), prob: 1 }];
+        for (const key of ['symBlk', 'extraBlk', 'extra2Blk'] as const) {
+          const n = pc[key];
+          if (n > 0) return losePoolBlocker(base, p, key, n).map(({ state, count }) => ({ state, prob: count / n }));
         }
       }
     }
